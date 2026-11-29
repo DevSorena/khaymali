@@ -57,7 +57,7 @@ English (short): [Jump to English](https://github.com/DevSorena/khaymali#english
 
 ## ۲. قبل از هر کار این را بدانید
 
-1.  سیستمعامل هر دو سرور باید **لینوکس** باشد (Ubuntu 22.04 یا 24.04 راحتتر است). ویندوز سرور نه.
+1.  سیستم عامل هر دو سرور باید **لینوکس** باشد (Ubuntu 22.04 یا 24.04 راحتتر است). ویندوز سرور نه.
 2.  پردازنده **amd64** یا **arm64**.
 3.  روی هر دو سرور باید **root** باشید (`sudo -i`).
 4.  ساعت دو سرور نباید بیشتر از حدود ۲ دقیقه اختلاف داشته باشد. اگر اختلاف زیاد باشد اتصال رد میشود.
@@ -76,7 +76,7 @@ English (short): [Jump to English](https://github.com/DevSorena/khaymali#english
 bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh)
 ```
 
-اگر اینترنت گیتهاب فیلتر است و فایل زیپ سورس را خودتان دارید:
+اگر اینترنت گیت هاب فیلتر است و فایل زیپ سورس را خودتان دارید:
 
 ```shell
 sudo apt update
