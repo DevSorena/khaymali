@@ -165,6 +165,8 @@ impl FecMode {
 }
 
 /// Map a smoothed loss estimate (0.0..=1.0) to an FEC group size for `auto` mode.
+///
+/// Smaller k => more frequent parity => higher overhead, faster single-loss recovery.
 pub fn auto_k_for_loss(loss: f64) -> usize {
     if loss < 0.01 {
         8
@@ -174,6 +176,33 @@ pub fn auto_k_for_loss(loss: f64) -> usize {
         3
     } else {
         2
+    }
+}
+
+/// Auto FEC with hysteresis so group size does not flap every eval tick.
+///
+/// - Loss getting *worse* (target k smaller): switch immediately for protection.
+/// - Loss getting *better* (target k larger): only relax after loss is clearly
+///   inside a safer band, so brief calm windows do not drop protection.
+pub fn auto_k_for_loss_stable(loss: f64, current_k: usize) -> usize {
+    let target = auto_k_for_loss(loss);
+    if target == current_k {
+        return current_k;
+    }
+    if target < current_k {
+        return target;
+    }
+    // Relax thresholds sit below the nominal band edges used by `auto_k_for_loss`.
+    let can_relax = match current_k {
+        2 => loss < 0.08,
+        3 => loss < 0.03,
+        4 => loss < 0.008,
+        _ => true,
+    };
+    if can_relax {
+        target
+    } else {
+        current_k
     }
 }
 
@@ -489,7 +518,7 @@ fn spawn_session_engine(
                         if let Some(loss) = loss_est.update() {
                             stats::UDP_LOSS_PER_MILLE.store((loss * 1000.0).round().clamp(0.0, 1000.0) as u64, Relaxed);
                             if fec_mode == FecMode::Auto {
-                                let nk = auto_k_for_loss(loss);
+                                let nk = auto_k_for_loss_stable(loss, fec_k);
                                 if nk != fec_k {
                                     fec_k = nk;
                                     fec_tx_group.clear();
@@ -1013,6 +1042,13 @@ mod fec_v2_tests {
         assert_eq!(FecMode::Moderate.initial_k(), FEC_GROUP_SIZE);
         let levels: Vec<usize> = [0.0, 0.02, 0.06, 0.3].iter().map(|&l| auto_k_for_loss(l)).collect();
         assert_eq!(levels, vec![8, 4, 3, 2]);
+        // Spike to high loss: protect immediately (k=2).
+        assert_eq!(auto_k_for_loss_stable(0.20, 8), 2);
+        // Brief improvement while still in the aggressive band: hold k=2.
+        assert_eq!(auto_k_for_loss_stable(0.09, 2), 2);
+        // Clear recovery: allow relax toward lighter FEC.
+        assert_eq!(auto_k_for_loss_stable(0.02, 2), 4);
+        assert_eq!(auto_k_for_loss_stable(0.0, 4), 8);
     }
 
     #[test]

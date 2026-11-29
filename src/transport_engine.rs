@@ -452,7 +452,7 @@ impl TransportRegistry {
             let is_camo = d.censor_resistance >= 0.85;
             let is_mux = d.supports_multiplex;
 
-            let already_covered = (is_fec && has_fec) || (is_camo && has_camo && !is_fec);
+            let already_covered = (is_fec && has_fec) || (is_camo && has_camo && !is_fec) || (is_mux && has_mux && !is_fec && !is_camo);
             if already_covered && group.len() >= 2 {
                 continue;
             }
