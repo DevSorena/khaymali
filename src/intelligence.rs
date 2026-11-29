@@ -314,7 +314,7 @@ impl PathIntelligence {
         }
         let p = self.paths.entry(path_id.to_string()).or_default();
         // Fast early learning, then settle; spike loss/RTT gets higher alpha so bad paths demote quickly.
-        let mut alpha = if p.observations == 0 {
+        let mut alpha: f64 = if p.observations == 0 {
             1.0
         } else if p.observations < 8 {
             0.35
