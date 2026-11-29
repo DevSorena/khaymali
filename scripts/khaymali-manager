@@ -470,12 +470,57 @@ menu_manage(){ while true; do header "Manage"
   item 8 "Keys / join code"  "allowed keys, add/delete, new bridge"
   item 9 "Port forwards"     "443 | 2053/udp | 8080=80 | ranges"
   item 10 "Edit config"      "opens editor, auto-rollback on failure"
+  item 11 "Telegram bot"     "paste token + chat id, auto-reconnect service"
   item 0 "Back"              ""
-  case $(choice "[0-10]") in
+  case $(choice "[0-11]") in
     1) status;; 2) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
     3) logs;; 4) r=$(role_pick) && journalctl -u "khaymali-$r" -f -o cat;;
-    5) svc start;; 6) svc restart;; 7) svc stop;; 8) manage_keys;; 9) forwards;; 10) edit_cfg;;
+    5) svc start;; 6) svc restart;; 7) svc stop;; 8) manage_keys;; 9) forwards;; 10) edit_cfg;; 11) menu_tgbot;;
     0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
+
+menu_tgbot(){
+  local role tok admin sock unit
+  role=$(role_pick) || return
+  sock="/run/khaymali/$role.sock"
+  header "Telegram Bot"
+  echo "  1) Get a token from @BotFather on Telegram (send /newbot)"
+  echo "  2) Get your chat id from @userinfobot on Telegram (send /start)"
+  echo
+  tok=$(ask "Bot token" "")
+  [ -n "$tok" ] || { warn "token required"; return 1; }
+  admin=$(ask "Admin chat id(s), comma-separated" "")
+  [ -n "$admin" ] || { warn "admin chat id required"; return 1; }
+
+  unit="$UNIT/khaymali-tgbot.service"
+  mkdir -p "$ETC"
+  umask 077
+  cat >"$ETC/tgbot.env" <<ENVEOF
+KHAYMALI_TGBOT_TOKEN=$tok
+KHAYMALI_TGBOT_ADMIN=$admin
+ENVEOF
+  cat >"$unit" <<UNITEOF
+[Unit]
+Description=Khaymali Telegram bot (managed by khaymali-manager)
+After=network-online.target khaymali-$role.service
+Wants=network-online.target
+BindsTo=khaymali-$role.service
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=$ETC/tgbot.env
+ExecStart=$BIN tgbot --token \${KHAYMALI_TGBOT_TOKEN} --admin \${KHAYMALI_TGBOT_ADMIN} --control $sock
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+  systemctl daemon-reload
+  systemctl enable --now khaymali-tgbot
+  ok "Telegram bot connected (service: khaymali-tgbot, restarts with the $role service and on reboot)"
+  echo "  Open Telegram and send /help to your bot to confirm."
+}
 
 menu_optimize(){ while true; do header "Optimize"
   item 1 "Kernel tuning / BBR" "fq, bbr, big buffers, port range"
