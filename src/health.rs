@@ -262,12 +262,12 @@ impl Exits {
             return base;
         }
         let Some((intel_score, obs)) = s.intel_score else { return base; };
-        // React with fewer observations on harsh networks
-        if obs < 3 || !intel_score.is_finite() {
+        // Need more than 3 samples; a single harsh burst is not a path ranking.
+        if obs <= 3 || !intel_score.is_finite() {
             return base;
         }
-        // Stronger influence (up to ±35%) so path intelligence actually steers selection
-        let norm = ((50.0 - intel_score.clamp(0.0, 100.0)) / 50.0) * 0.35;
+        // Tie-break only (±20%). Larger swings let noisy intel beat a faster path.
+        let norm = ((50.0 - intel_score.clamp(0.0, 100.0)) / 50.0) * 0.20;
         stats::PATH_INTEL_ADJUSTMENTS.fetch_add(1, Relaxed);
         (base * (1.0 + norm)).max(1.0)
     }

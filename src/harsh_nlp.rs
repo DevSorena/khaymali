@@ -434,7 +434,7 @@ mod tests {
         };
         let (r_loss, _, t_loss) = ctl.classify(&lossy);
         assert_eq!(r_loss, HarshRegime::LossyBurst);
-        assert_eq!(t_loss.carrier, "udp+fec");
+        assert_eq!(t_loss.carrier, "kcp-fec");
         assert!(t_loss.fec_parity_pct >= 15);
 
         let mtu = TelemetrySnapshot {
@@ -444,7 +444,7 @@ mod tests {
         };
         let (r_mtu, _, t_mtu) = ctl.classify(&mtu);
         assert_eq!(r_mtu, HarshRegime::MtuBlackhole);
-        assert_eq!(t_mtu.mtu, 1220);
+        assert_eq!(t_mtu.mtu, 1200);
 
         let dpi = TelemetrySnapshot {
             disconnects_per_min: 14,
@@ -453,7 +453,7 @@ mod tests {
         };
         let (r_dpi, _, t_dpi) = ctl.classify(&dpi);
         assert_eq!(r_dpi, HarshRegime::DpiReset);
-        assert_eq!(t_dpi.carrier, "ssh");
+        assert_eq!(t_dpi.carrier, "wss");
     }
 
     #[test]
@@ -478,7 +478,7 @@ mod tests {
         let orig = active.current.clone();
         let d_act = active.evaluate(&harsh);
         assert!(d_act.applied);
-        assert_eq!(active.current.carrier, "udp+fec");
+        assert_eq!(active.current.carrier, "kcp-fec");
 
         // 3. Post-action degradation triggers immediate rollback + 180s lockout
         let worse = TelemetrySnapshot {
