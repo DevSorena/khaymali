@@ -641,6 +641,7 @@ async fn pipe_forwarded_inner(
             lw.send(&hdr).await?;
         }
         let mut buf = vec![0u8; CHUNK];
+        let mut pacer = crate::util::Pacer::new();
         loop {
             if fwd.quota_reached() || !fwd.enabled.load(Relaxed) {
                 let _ = lw.send(&[]).await;
@@ -670,10 +671,7 @@ async fn pipe_forwarded_inner(
             user.bytes_up.fetch_add(n64, Relaxed);
             lw.send(&buf[..n]).await?;
             if let Some(a) = adaptive {
-                let p_us = a.current_pacing_us();
-                if p_us > 0 {
-                    sleep(Duration::from_micros(p_us)).await;
-                }
+                pacer.pace(a.current_pacing_us()).await;
             }
             if fwd.quota_reached() || !fwd.enabled.load(Relaxed) {
                 let _ = lw.send(&[]).await;

@@ -21,11 +21,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{
-    split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf,
+    split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf,
 };
 use tokio::net::TcpStream;
 use tokio::sync::OwnedSemaphorePermit;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 pub const PATTERN: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 const PROLOGUE_LINK: &[u8] = b"khaymali/link/1";
@@ -33,6 +33,9 @@ pub const PROLOGUE_BRIDGE: &[u8] = b"khaymali/bridge/1";
 /// Aligned plaintext chunk: `2 + CHUNK + 16 = 14354` bytes fits in 1 Camo record (15360) and 1 Bound frame (16384).
 pub const CHUNK: usize = 14 * 1024;
 const TAG: usize = 16;
+/// Read buffer per link: a frame is `2-byte length + body`; buffering lets both come from one
+/// `read` syscall instead of two, which cuts syscall count on the receive path roughly in half.
+const LINK_READ_BUF: usize = 32 * 1024;
 
 pub const MAX_HANDSHAKE_FRAME: usize = 2048;
 pub const MAX_LINK_FRAME: usize = 32 * 1024;
@@ -142,7 +145,7 @@ impl BridgeReplayCache {
 }
 
 pub struct LinkReader {
-    s: ReadHalf<BoxRw>,
+    s: BufReader<ReadHalf<BoxRw>>,
     ts: Arc<StatelessTransportState>,
     n: u64,
     frame_buf: Vec<u8>,
@@ -229,7 +232,7 @@ impl Link {
         let now = Instant::now();
         Link {
             rd: LinkReader {
-                s: r,
+                s: BufReader::with_capacity(LINK_READ_BUF, r),
                 ts: ts.clone(),
                 n: 0,
                 frame_buf: vec![0u8; CHUNK + TAG],
@@ -329,6 +332,7 @@ impl Link {
 
         let up = async {
             let mut buf = vec![0u8; CHUNK];
+            let mut pacer = crate::util::Pacer::new();
             loop {
                 let lim = adaptive
                     .map(|a| a.current_chunk_size().min(CHUNK))
@@ -358,10 +362,7 @@ impl Link {
                     return Err(e.context(TunnelSide));
                 }
                 if let Some(a) = adaptive {
-                    let p_us = a.current_pacing_us();
-                    if p_us > 0 {
-                        sleep(Duration::from_micros(p_us)).await;
-                    }
+                    pacer.pace(a.current_pacing_us()).await;
                 }
             }
         };

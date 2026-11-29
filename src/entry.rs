@@ -112,6 +112,10 @@ impl LinkPool {
         })
     }
 
+    fn ready_len(&self) -> usize {
+        self.q.lock().unwrap().len()
+    }
+
     fn try_push(&self, lk: Link) -> Result<(), Link> {
         let mut q = self.q.lock().unwrap();
         if q.len() >= self.cap {
@@ -282,7 +286,11 @@ impl MuxPool {
         adaptive: &AdaptiveRuntime,
     ) -> Option<Arc<MuxCarrier>> {
         if let Some(carrier) = self.pick_least_loaded() {
-            if !self.needs_more() || carrier.load() < 2 {
+            // Growth because of load is done in the background by `warm`: a request must never wait
+            // for a brand-new carrier's handshake when a working one is already there (that made the
+            // first burst of short requests several seconds slower on every carrier type).
+            let below_target = self.carriers.lock().unwrap().len() < self.target_carriers;
+            if !below_target || carrier.load() < 2 {
                 return Some(carrier);
             }
         }
@@ -305,12 +313,8 @@ impl MuxPool {
         direct: Option<&DirectDialer>,
         adaptive: &AdaptiveRuntime,
     ) {
-        {
-            let mut list = self.carriers.lock().unwrap();
-            list.retain(|x| x.is_usable());
-            if list.len() >= self.target_carriers {
-                return;
-            }
+        if !self.needs_more() {
+            return; // at target and not overloaded
         }
         if let Ok(_gate) = self.open_gate.try_acquire() {
             if let Acquired::Link(lk) = acquire(pool, cfg, direct, adaptive, &[3]).await {
@@ -614,6 +618,24 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                 probe,
             ));
         }
+        // Soft optimizer + foreign-path guardian + 2h Telegram digest (never cuts live streams).
+        {
+            let (ex, ad) = (exits.clone(), adaptive.clone());
+            let alerts = crate::alerts::Alerts::new(cfg.alerts.clone());
+            tokio::spawn(crate::live_ops::run_soft_optimizer_with_alerts(
+                ex,
+                ad,
+                crate::live_ops::SOFT_OPT_INTERVAL,
+                alerts,
+            ));
+        }
+        // Startup brief so the operator sees what is running after setup.
+        eprintln!("{}", crate::live_ops::render_brief(
+            "entry",
+            Some(&exits),
+            Some(&adaptive),
+            cfg.autopilot_state.as_deref(),
+        ));
         for idx in 0..dialers {
             let (cfg, pool, exits, tx_impl, adaptive, ctl, adapt) = (
                 cfg.clone(),
@@ -678,7 +700,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
         tokio::spawn(async move {
             while !ctl_w.is_draining() {
                 tokio::select! {
-                    _ = sleep(Duration::from_millis(700)) => {}
+                    _ = sleep(Duration::from_millis(250)) => {}
                     _ = ctl_w.drain_notify.notified() => break,
                 }
                 mp_w.warm(&pool_w, &cfg_w, dir_w.as_deref(), &adp_w).await;
@@ -1319,10 +1341,16 @@ async fn handle_socks(
                     r
                 }
                 Acquired::Refused => {
+                    stats::log_err_rl("[entry] SOCKS CONNECT refused by the exit (target unreachable or refused)");
                     reply(&mut c, 5, None).await;
                     Ok(())
                 }
                 Acquired::Unavailable => {
+                    stats::log_err_rl(&format!(
+                        "[entry] SOCKS CONNECT failed: no usable link after {} ms (pool ready={})",
+                        t_open.elapsed().as_millis(),
+                        pool.ready_len()
+                    ));
                     reply(&mut c, 1, None).await;
                     bail!("no link available")
                 }

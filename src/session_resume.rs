@@ -900,6 +900,11 @@ pub struct SessionOwner {
     pub target_addr: Vec<u8>,
     pub epoch: AtomicU32,
     pub closed: AtomicBool,
+    /// An AttachReq for this session is in flight. The reattach supervisor must leave such a
+    /// session alone: it has no carrier yet only because the ack has not come back, and bumping
+    /// the epoch meanwhile makes the exit reject the original attach as stale (the client then
+    /// gets a SOCKS "connection refused" on any path with real latency).
+    attaching: AtomicBool,
     pub last_activity: Mutex<Instant>,
     pub dataplane: Mutex<ResumeDataPlane>,
     carrier_tx: Mutex<Option<mpsc::Sender<ResumeFrame>>>,
@@ -952,6 +957,7 @@ impl SessionOwner {
             target_addr,
             epoch: AtomicU32::new(1),
             closed: AtomicBool::new(false),
+            attaching: AtomicBool::new(false),
             last_activity: Mutex::new(Instant::now()),
             dataplane: Mutex::new(ResumeDataPlane::new(MAX_UNACKED_BYTES_PER_SESSION)),
             carrier_tx: Mutex::new(None),
@@ -1471,6 +1477,14 @@ impl SessionOwner {
         Ok(self.dataplane.lock().unwrap().current_ack())
     }
 
+    pub fn set_attaching(&self, v: bool) {
+        self.attaching.store(v, Relaxed);
+    }
+
+    pub fn is_attaching(&self) -> bool {
+        self.attaching.load(Relaxed)
+    }
+
     pub fn close(&self) {
         self.closed.store(true, Relaxed);
         self.detach_carrier();
@@ -1537,7 +1551,7 @@ impl SessionRegistry {
             .lock()
             .unwrap()
             .values()
-            .filter(|s| !s.closed.load(Relaxed) && s.is_detached())
+            .filter(|s| !s.closed.load(Relaxed) && s.is_detached() && !s.is_attaching())
             .cloned()
             .collect()
     }

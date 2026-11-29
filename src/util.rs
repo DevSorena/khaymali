@@ -276,3 +276,116 @@ pub async fn resolve_validated(
         .collect();
     validate_resolved_addrs(resolved, allow_private)
 }
+
+/// Sub-millisecond pacing accumulator with a hard burst bound.
+///
+/// tokio's timer wheel has 1 ms resolution, so `sleep(500us)` really sleeps 1-2 ms. Calling it once
+/// per chunk silently caps throughput at roughly one chunk per millisecond no matter what pacing the
+/// adaptive core asked for. `Pacer` accumulates the requested delay as debt and sleeps only once at
+/// least 1 ms is owed. Any oversleep is credited back so the long-run rate matches the request, but
+/// the credit is capped at `MAX_CREDIT_US` so pacing can never turn into a large burst after a long
+/// sleep (at most about two extra chunks go out back-to-back).
+#[derive(Debug, Default)]
+pub struct Pacer {
+    owed_us: i64,
+}
+
+impl Pacer {
+    const MIN_SLEEP_US: i64 = 1_000;
+    const MAX_DEBT_US: i64 = 10_000;
+    const MAX_CREDIT_US: i64 = 2_000;
+
+    pub fn new() -> Self {
+        Self { owed_us: 0 }
+    }
+
+    /// Adds `p_us` of requested pacing. Returns how many microseconds to sleep now, if any.
+    fn account(&mut self, p_us: u64) -> Option<u64> {
+        if p_us == 0 {
+            // pacing switched off: forget old debt, keep no credit either
+            self.owed_us = 0;
+            return None;
+        }
+        let add = p_us.min(Self::MAX_DEBT_US as u64) as i64;
+        self.owed_us = (self.owed_us + add).min(Self::MAX_DEBT_US);
+        if self.owed_us >= Self::MIN_SLEEP_US {
+            Some(self.owed_us as u64)
+        } else {
+            None
+        }
+    }
+
+    /// Records how long the sleep really took (oversleep becomes bounded credit).
+    fn settle(&mut self, slept_us: u64) {
+        let slept = slept_us.min(Self::MAX_DEBT_US as u64 * 2) as i64;
+        self.owed_us = (self.owed_us - slept).max(-Self::MAX_CREDIT_US);
+    }
+
+    /// Accounts for `p_us` microseconds of pacing and sleeps only when it is worth it.
+    pub async fn pace(&mut self, p_us: u64) {
+        if let Some(us) = self.account(p_us) {
+            let start = std::time::Instant::now();
+            tokio::time::sleep(Duration::from_micros(us)).await;
+            self.settle(start.elapsed().as_micros().min(u64::MAX as u128) as u64);
+        }
+    }
+}
+
+#[cfg(test)]
+mod pacer_tests {
+    use super::Pacer;
+
+    #[test]
+    fn zero_pacing_never_sleeps() {
+        let mut p = Pacer::new();
+        for _ in 0..100 {
+            assert_eq!(p.account(0), None);
+        }
+    }
+
+    #[test]
+    fn sub_millisecond_delays_are_batched() {
+        let mut p = Pacer::new();
+        assert_eq!(p.account(500), None);
+        assert_eq!(p.account(500), Some(1_000));
+    }
+
+    #[test]
+    fn oversleep_credit_cannot_create_a_large_burst() {
+        let mut p = Pacer::new();
+        assert_eq!(p.account(500), None);
+        assert_eq!(p.account(500), Some(1_000));
+        // a pathological 100 ms oversleep
+        p.settle(100_000);
+        let mut free_chunks = 0;
+        while p.account(500).is_none() {
+            free_chunks += 1;
+            assert!(free_chunks <= 8, "burst of {free_chunks} chunks without pacing");
+        }
+    }
+
+    #[test]
+    fn long_run_average_matches_request_despite_oversleep() {
+        let mut p = Pacer::new();
+        let calls = 1_000u64;
+        let requested = 500 * calls;
+        let mut actual = 0u64;
+        for _ in 0..calls {
+            if let Some(us) = p.account(500) {
+                let real = us + 1_000; // timer rounds up
+                actual += real;
+                p.settle(real);
+            }
+        }
+        let ratio = actual as f64 / requested as f64;
+        assert!((0.85..=1.15).contains(&ratio), "ratio {ratio}");
+    }
+
+    #[test]
+    fn disabling_pacing_clears_state() {
+        let mut p = Pacer::new();
+        let _ = p.account(900);
+        assert_eq!(p.account(0), None);
+        assert_eq!(p.account(300), None);
+    }
+}

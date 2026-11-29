@@ -172,6 +172,7 @@ impl ResumableMuxStream {
 
         let up = async {
             let mut buf = vec![0u8; max_chunk];
+            let mut pacer = crate::util::Pacer::new();
             loop {
                 let lim = adaptive
                     .map(|a| a.current_chunk_size().min(max_chunk))
@@ -189,10 +190,7 @@ impl ResumableMuxStream {
                     .send_from_socket(buf[..n].to_vec(), DEFAULT_SESSION_DETACH_TTL)
                     .await?;
                 if let Some(a) = adaptive {
-                    let p_us = a.current_pacing_us();
-                    if p_us > 0 {
-                        sleep(Duration::from_micros(p_us)).await;
-                    }
+                    pacer.pace(a.current_pacing_us()).await;
                 }
             }
         };
@@ -294,6 +292,7 @@ impl MuxStream {
 
         let up = async {
             let mut buf = vec![0u8; MUX_MAX_PAYLOAD];
+            let mut pacer = crate::util::Pacer::new();
             loop {
                 let lim = adaptive
                     .map(|a| a.current_chunk_size().min(MUX_MAX_PAYLOAD))
@@ -309,10 +308,7 @@ impl MuxStream {
                     .await
                     .map_err(|_| anyhow::anyhow!("mux carrier closed"))?;
                 if let Some(a) = adaptive {
-                    let p_us = a.current_pacing_us();
-                    if p_us > 0 {
-                        sleep(Duration::from_micros(p_us)).await;
-                    }
+                    pacer.pace(a.current_pacing_us()).await;
                 }
             }
         };
@@ -363,7 +359,8 @@ impl MuxStream {
 
 struct CarrierState {
     pending_syn: HashMap<u32, oneshot::Sender<bool>>,
-    pending_attach: HashMap<SessionId, oneshot::Sender<(bool, u64)>>,
+    /// session -> (epoch of the request, waiter). An ack only completes the request of the same epoch.
+    pending_attach: HashMap<SessionId, (u32, oneshot::Sender<(bool, u64)>)>,
     streams: HashMap<u32, mpsc::Sender<StreamRx>>,
     resumable_owners: HashMap<SessionId, Arc<SessionOwner>>,
 }
@@ -543,13 +540,20 @@ impl MuxCarrier {
                             match rframe {
                                 ResumeFrame::AttachAck {
                                     session_id,
+                                    epoch: ack_epoch,
                                     peer_ack_seq,
                                     accepted,
-                                    ..
                                 } => {
-                                    let waiter =
-                                        c_rd.state.lock().unwrap().pending_attach.remove(&session_id);
-                                    if let Some(w) = waiter {
+                                    // A late ack of an older attempt (e.g. a "stale epoch" rejection)
+                                    // must not complete or fail the attempt that is waiting now.
+                                    let waiter = {
+                                        let mut st = c_rd.state.lock().unwrap();
+                                        match st.pending_attach.get(&session_id) {
+                                            Some((e, _)) if *e == ack_epoch => st.pending_attach.remove(&session_id),
+                                            _ => None,
+                                        }
+                                    };
+                                    if let Some((_, w)) = waiter {
                                         let _ = w.send((accepted, peer_ack_seq));
                                     }
                                 }
@@ -725,13 +729,21 @@ impl MuxCarrier {
         if !self.is_usable() {
             bail!("mux carrier not usable");
         }
+        struct AttachingGuard<'a>(&'a SessionOwner);
+        impl Drop for AttachingGuard<'_> {
+            fn drop(&mut self) {
+                self.0.set_attaching(false);
+            }
+        }
+        owner.set_attaching(true);
+        let _attaching = AttachingGuard(owner);
         let (ack_tx, ack_rx) = oneshot::channel();
         {
             let mut st = self.state.lock().unwrap();
             if !self.alive.load(Relaxed) {
                 bail!("mux carrier closed");
             }
-            st.pending_attach.insert(owner.session_id, ack_tx);
+            st.pending_attach.insert(owner.session_id, (epoch, ack_tx));
             st.resumable_owners.retain(|_, o| !o.closed.load(Relaxed));
             st.resumable_owners.insert(owner.session_id, owner.clone());
         }
@@ -824,6 +836,7 @@ impl MuxCarrier {
             target_addr.to_vec(),
             to_sock_tx,
         );
+        owner.set_attaching(true); // visible to the supervisor only once the first attach is in flight
         if registry.insert(owner.clone()).is_err() {
             return ResumableOpenResult::CarrierDead;
         }
@@ -1037,7 +1050,8 @@ pub async fn serve_exit_with_registry(
                                 &proof,
                                 binding.as_ref().map(|(t, p, c)| (t.as_slice(), p.as_slice(), *c)),
                             );
-                            if authorized.is_err() {
+                            if let Err(e) = &authorized {
+                                stats::log_err_rl(&format!("[exit] resume attach rejected: authorization failed: {e}"));
                                 let rej = ResumeFrame::AttachAck {
                                     session_id,
                                     epoch,
@@ -1047,10 +1061,11 @@ pub async fn serve_exit_with_registry(
                                 let _ = tx.try_send(encode_frame(CMD_RESUME, 0, &rej.encode()));
                                 continue;
                             }
-                            let ledger_ok = session_reg
-                                .ledger()
-                                .validate_and_record(&session_id, epoch, &proof)
-                                .is_ok();
+                            let ledger_res = session_reg.ledger().validate_and_record(&session_id, epoch, &proof);
+                            if let Err(e) = &ledger_res {
+                                stats::log_err_rl(&format!("[exit] resume attach rejected: replay ledger: {e}"));
+                            }
+                            let ledger_ok = ledger_res.is_ok();
                             if !ledger_ok {
                                 let rej = ResumeFrame::AttachAck {
                                     session_id,
@@ -1130,7 +1145,12 @@ pub async fn serve_exit_with_registry(
                                     .await
                                     {
                                         Ok(Ok(t)) => t,
-                                        _ => {
+                                        other => {
+                                            let why = match &other {
+                                                Ok(Err(e)) => e.to_string(),
+                                                _ => "timeout".to_string(),
+                                            };
+                                            stats::log_err_rl(&format!("[exit] resume attach rejected: target connect failed: {why}"));
                                             let rej = ResumeFrame::AttachAck {
                                                 session_id,
                                                 epoch,

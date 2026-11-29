@@ -104,18 +104,20 @@ impl Default for RecoveryController {
 
 impl RecoveryController {
     pub fn observe(&mut self, o: PathObservation, now: Instant) -> RecoveryDecision {
+        // Thresholds tightened for Iranian-style harsh paths (faster reaction to
+        // DPI resets, handshake failures and intermittent loss).
         let (pattern, action, confidence, cooldown) = if o.mtu_probe_failed {
-            (PathPattern::PmtuOrLargeFrameLoss, RecoveryAction::RecommendSmallerFrame, 90, Duration::from_secs(30))
-        } else if o.handshake_timeouts >= 2 || o.connect_failures >= 3 {
-            (PathPattern::HandshakeTimeout, RecoveryAction::TryAlternateExit, 85, Duration::from_secs(20))
-        } else if o.resets >= 2 {
-            (PathPattern::EarlyReset, RecoveryAction::ReconnectWithBackoff, 80, Duration::from_secs(15))
-        } else if o.stalls >= 2 {
-            (PathPattern::MidStreamStall, RecoveryAction::ReconnectWithBackoff, 78, Duration::from_secs(20))
-        } else if o.loss_per_mille >= 80 || (o.baseline_rtt_ms > 0 && o.rtt_ms > o.baseline_rtt_ms.saturating_mul(3)) {
-            (PathPattern::IntermittentLoss, RecoveryAction::RecommendPacing, 75, Duration::from_secs(20))
-        } else if o.queue_depth >= 32 || (o.baseline_rtt_ms > 0 && o.rtt_ms > o.baseline_rtt_ms.saturating_mul(2)) {
-            (PathPattern::CongestionOrQueueing, RecoveryAction::ReduceConcurrency, 70, Duration::from_secs(30))
+            (PathPattern::PmtuOrLargeFrameLoss, RecoveryAction::RecommendSmallerFrame, 92, Duration::from_secs(25))
+        } else if o.handshake_timeouts >= 1 || o.connect_failures >= 2 {
+            (PathPattern::HandshakeTimeout, RecoveryAction::TryAlternateExit, 88, Duration::from_secs(15))
+        } else if o.resets >= 1 {
+            (PathPattern::EarlyReset, RecoveryAction::ReconnectWithBackoff, 84, Duration::from_secs(12))
+        } else if o.stalls >= 1 {
+            (PathPattern::MidStreamStall, RecoveryAction::ReconnectWithBackoff, 80, Duration::from_secs(15))
+        } else if o.loss_per_mille >= 50 || (o.baseline_rtt_ms > 0 && o.rtt_ms > o.baseline_rtt_ms.saturating_mul(2)) {
+            (PathPattern::IntermittentLoss, RecoveryAction::RecommendPacing, 78, Duration::from_secs(15))
+        } else if o.queue_depth >= 24 || (o.baseline_rtt_ms > 0 && o.rtt_ms > o.baseline_rtt_ms.saturating_mul(18) / 10) {
+            (PathPattern::CongestionOrQueueing, RecoveryAction::ReduceConcurrency, 72, Duration::from_secs(25))
         } else {
             (PathPattern::Healthy, RecoveryAction::Keep, 95, Duration::from_secs(5))
         };
@@ -126,7 +128,7 @@ impl RecoveryController {
         }
         self.consecutive_bad = self.consecutive_bad.saturating_add(1);
 
-        // Hysteresis: require repeated observations before triggering disruptive recovery.
+        // Keep a short hysteresis so a single glitch does not thrash the tunnel.
         let action = if self.consecutive_bad < 2 {
             RecoveryAction::Keep
         } else if let Some((previous, at)) = self.last_action {
@@ -585,6 +587,12 @@ impl AdaptiveRuntime {
         self.state.lock().unwrap().intelligence.rank_paths()
     }
 
+    /// Network context for the TransportRegistry optimization core:
+    /// (loss_per_mille, max_rtt_ms, censor_pressure 0.0–1.0).
+    pub fn network_context(&self) -> (u16, f64, f64) {
+        self.state.lock().unwrap().intelligence.network_context()
+    }
+
     pub fn calibration_samples(&self) -> usize {
         self.state.lock().unwrap().intelligence.calibration_samples()
     }
@@ -823,6 +831,11 @@ impl AdaptiveRuntime {
                 st.ewma_goodput_kbps = gp;
             }
             let intelligence_report = path_sample.and_then(|sample| st.intelligence.observe(path_id, sample, now));
+            if intelligence_report.is_some() {
+                let (loss_pm, rtt, pressure) = st.intelligence.network_context();
+                crate::transport_engine::TransportRegistry::global()
+                    .ingest_intelligence_context(loss_pm, rtt, pressure);
+            }
             st.last_intelligence = intelligence_report;
             if let Some(ref report) = st.last_intelligence {
                 stats::INTELLIGENCE_MODE.store(match report.mode {

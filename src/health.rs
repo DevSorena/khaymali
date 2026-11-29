@@ -70,9 +70,13 @@ struct St {
 fn path_intel_active() -> bool {
     static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ACTIVE.get_or_init(|| {
+        // Default ON for best path selection; set KHAYMALI_PATH_INTEL=off to disable.
         std::env::var("KHAYMALI_PATH_INTEL")
-            .map(|v| v.eq_ignore_ascii_case("active") || v == "1")
-            .unwrap_or(false)
+            .map(|v| {
+                let v = v.to_ascii_lowercase();
+                !(v == "off" || v == "0" || v == "false" || v == "shadow")
+            })
+            .unwrap_or(true)
     })
 }
 
@@ -93,6 +97,12 @@ pub struct Snap {
     /// AND false when a `HalfOpen` probe is already in flight).
     pub selectable: bool,
     pub half_open_probe_in_flight: bool,
+    /// Path-intelligence score (0–100, higher is better) when available.
+    pub intel_score: Option<f64>,
+    /// Number of intelligence observations backing `intel_score`.
+    pub intel_observations: u64,
+    /// Composite health score used by `pick()` (lower is better).
+    pub composite_score: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -252,10 +262,12 @@ impl Exits {
             return base;
         }
         let Some((intel_score, obs)) = s.intel_score else { return base; };
-        if obs < 5 || !intel_score.is_finite() {
+        // React with fewer observations on harsh networks
+        if obs < 3 || !intel_score.is_finite() {
             return base;
         }
-        let norm = ((50.0 - intel_score.clamp(0.0, 100.0)) / 50.0) * 0.20;
+        // Stronger influence (up to ±35%) so path intelligence actually steers selection
+        let norm = ((50.0 - intel_score.clamp(0.0, 100.0)) / 50.0) * 0.35;
         stats::PATH_INTEL_ADJUSTMENTS.fetch_add(1, Relaxed);
         (base * (1.0 + norm)).max(1.0)
     }
@@ -645,19 +657,28 @@ impl Exits {
             .unwrap()
             .exits
             .iter()
-            .map(|s| Snap {
-                addr: s.addr.clone(),
-                ewma_ms: s.ewma_ms,
-                jitter_ms: s.jitter_ms,
-                cusum: s.cusum,
-                fails: s.fails,
-                timeout_fails: s.timeout_fails,
-                reset_fails: s.reset_fails,
-                stalls: s.stalls,
-                circuit: s.circuit,
-                up: s.circuit == CircuitState::Closed,
-                selectable: Self::is_selectable_now(s, now),
-                half_open_probe_in_flight: s.circuit == CircuitState::HalfOpen && s.half_open_probe_sent,
+            .map(|s| {
+                let (intel_score, intel_observations) = match s.intel_score {
+                    Some((sc, obs)) => (Some(sc), obs),
+                    None => (None, 0),
+                };
+                Snap {
+                    addr: s.addr.clone(),
+                    ewma_ms: s.ewma_ms,
+                    jitter_ms: s.jitter_ms,
+                    cusum: s.cusum,
+                    fails: s.fails,
+                    timeout_fails: s.timeout_fails,
+                    reset_fails: s.reset_fails,
+                    stalls: s.stalls,
+                    circuit: s.circuit,
+                    up: s.circuit == CircuitState::Closed,
+                    selectable: Self::is_selectable_now(s, now),
+                    half_open_probe_in_flight: s.circuit == CircuitState::HalfOpen && s.half_open_probe_sent,
+                    intel_score,
+                    intel_observations,
+                    composite_score: Self::score(s),
+                }
             })
             .collect()
     }
@@ -668,6 +689,11 @@ impl Exits {
 
     pub fn preferred(&self) -> Option<String> {
         self.inner.lock().unwrap().preferred.clone()
+    }
+
+    /// Soft preference for **new dials only**. Does not kill existing links (zero disruption).
+    pub fn set_preferred(&self, addr: Option<String>) {
+        self.inner.lock().unwrap().preferred = addr;
     }
 
     /// Record a mid-stream stall on an exit to penalize its score without immediately

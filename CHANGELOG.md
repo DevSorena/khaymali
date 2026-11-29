@@ -1,3 +1,41 @@
+## v0.22.15 (2026-11-29)
+
+Unverified build: written without a Rust toolchain. Run `cargo test --locked --lib`, `cargo test --locked --test neg_security` and the harsh-network A/B (`tests/stress_harsh.sh` + `scripts/ab_compare.py`) before any release. No performance claim is made without a before/after benchmark.
+
+### Changed
+- **Pacing** (`util::Pacer`, used by `link.rs`, `mux.rs`, `forward.rs`): sub-millisecond per-chunk delays are accumulated instead of each calling `sleep` (tokio's timer is 1 ms, so `sleep(500us)` was really 1-2 ms and capped throughput). Oversleep credit is capped (about two chunks) so pacing cannot become a burst generator. Unit tests cover batching, burst bound and long-run average.
+- **Link read path**: `LinkReader` uses one long-lived `BufReader` (32 KiB) per link so a frame header and body usually arrive with one `read` syscall instead of two.
+- **Network context**: 70 % best path / 30 % worst path instead of worst-case only; a stale path (no valid sample for 120 s) is not taken as the best path while fresh paths exist; censor-pressure floor for a dead path is 0.60 (not 0.80) when a path scores >= 75.
+- **Goodput EWMA**: fast attack (alpha >= 0.45) only for a measured but collapsed goodput; a zero (idle / not measured) sample no longer demotes a path.
+- `Cargo.toml`: release uses fat LTO; `release-thin` and `release-nolto` profiles added so the three can be benchmarked (roadmap section 27).
+
+### Fixed
+- `Cargo.lock` recorded the package as 0.22.7 while `Cargo.toml` said 0.22.14 (`cargo build --locked` would fail). Versions are in sync again.
+
+### Added
+- `scripts/compare_builds.sh`: ABBA A/B run of two binaries through `tests/stress_harsh.sh` plus A/A noise-floor comparison via `scripts/ab_compare.py`.
+- `scripts/build_lto_profiles.sh`: builds fat/thin/no-LTO and records build time and binary size.
+- `docs/FLOW_CONTROL_DESIGN.md` (design only), `docs/TESTING_GUIDE_FA.md`, `docs/ROADMAP_STATUS_FA.md`.
+
+### Not changed (deliberately)
+- `KHAYMALI_NLP_MODE` stays `shadow` and online learning stays off.
+- The 2 s head-of-line wait in the `mux.rs` demux is unchanged: a real fix is credit-based flow control, which is a protocol change and needs version negotiation. See `docs/ROADMAP_STATUS_FA.md`.
+
+## v0.22.8 (2026-11-29)
+
+### Fixed
+- **Resume attach race on any path with real latency** (the cause of the netem failures `loss5`, `lat150_jit50`, `lossy_mobile` and of curl rc=97 "connection refused" through bridges). The reattach supervisor (every 120 ms) treated a session whose first `AttachReq` was still in flight as "detached" and sent epoch 2 meanwhile; the Exit then rejected epoch 1 as stale ("stale resume epoch 1 <= 2") and the client got a SOCKS refusal. Sessions now carry an `attaching` flag the supervisor skips, and `AttachAck` only completes the request of the same epoch (a late ack of an older attempt is ignored). Userspace emulation, uploaded 0.22.7 vs 0.22.8: direct mode 13/20 and 15/20 vs 20/20, bridge 11/15 vs 15/15.
+- `tests/chaos.sh` left an Exit process on port 4470 after every run, which made the next `server_verify.sh` fail its port preflight (and, with `FORCE=1`, fail 7 of 14 chaos checks against the stale Exit).
+- `tests/integration.sh`: the bridge section waited a fixed 2 s; it now waits until the bridge is really connected.
+
+### Changed
+- Mux carrier growth under load (more carriers when every carrier holds 8+ streams, up to 32) now happens in the background (`warm`, every 250 ms). A request no longer waits for a new carrier's handshake when a working one exists. Throttle profile (256 KiB/s per connection), 9 steps of 200/250/300 clients: no collapse to 0% any more (0.22.7 and the first 0.22.8 build each had steps at 0%).
+
+### Added
+- `tests/protocol_matrix.sh`: one uniform check per userspace carrier (tcp, tcp --no-mux, tcp --no-session-resume, tcp+camo, udp+arq, ktunnel, ws, wss): comes up, 20 sequential requests (p50/p95), 8 MB download speed, 60 concurrent requests; `IMPAIR="--delay .."` runs it through the harsh proxy. Registered as `protocol-matrix` in `scripts/server_verify.sh`.
+- `tests/latency_e2e.sh` (no root, no tc): direct mode under 150 ms +-50 and under delay + 8% loss stalls, and bridge + camouflage over impaired hops; also fails if the Exit logs any rejected resume attach. Registered as `latency-e2e` in `scripts/server_verify.sh`.
+- Entry logs why a SOCKS CONNECT failed (refused by the exit / no usable link, with the wait time); Exit logs why a resume attach was rejected (authorization, replay ledger, target connect).
+
 ## v0.22.7 (2026-11-28)
 
 ### Security

@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "khaymali"
-version = "0.22.7"
+version = "0.22.15"
 dependencies = [
  "anyhow",
  "bytes",
