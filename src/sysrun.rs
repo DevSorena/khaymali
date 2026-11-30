@@ -42,7 +42,7 @@ fn record(s: String) {
     if thread_dry() {
         TL_LOG.with(|l| l.borrow_mut().push(s));
     } else {
-        LOG.lock().unwrap().push(s);
+        LOG.lock().unwrap_or_else(|e| e.into_inner()).push(s);
     }
 }
 
@@ -52,7 +52,7 @@ pub fn take_log() -> Vec<String> {
     if thread_dry() {
         return tl;
     }
-    let mut g = std::mem::take(&mut *LOG.lock().unwrap());
+    let mut g = std::mem::take(&mut *LOG.lock().unwrap_or_else(|e| e.into_inner()));
     let mut out = tl;
     out.append(&mut g);
     out

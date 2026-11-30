@@ -389,3 +389,61 @@ mod pacer_tests {
         assert_eq!(p.account(300), None);
     }
 }
+
+/// Parses a UTC offset such as `+0330`, `-0800` or `+05:30` into minutes east of UTC.
+pub fn parse_utc_offset_min(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'+' => (1i64, &s[1..]),
+        b'-' => (-1i64, &s[1..]),
+        _ => return None,
+    };
+    let digits: String = rest.chars().filter(|c| *c != ':').collect();
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hh: i64 = digits[0..2].parse().ok()?;
+    let mm: i64 = digits[2..4].parse().ok()?;
+    if hh > 14 || mm > 59 {
+        return None;
+    }
+    Some(sign * (hh * 60 + mm))
+}
+
+/// Local UTC offset in minutes for quiet hours. Order: `KHAYMALI_TZ_OFFSET_MIN`,
+/// then the server clock (`date +%z`), then 210 (the historical default) so
+/// existing deployments behave the same when detection is impossible.
+pub fn detect_tz_offset_min() -> i64 {
+    if let Some(v) = std::env::var("KHAYMALI_TZ_OFFSET_MIN").ok().and_then(|v| v.trim().parse::<i64>().ok()) {
+        return v.clamp(-14 * 60, 14 * 60);
+    }
+    std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| parse_utc_offset_min(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(210)
+}
+
+#[cfg(test)]
+mod tz_tests {
+    use super::parse_utc_offset_min;
+
+    #[test]
+    fn parses_offsets_worldwide() {
+        assert_eq!(parse_utc_offset_min("+0330\n"), Some(210));
+        assert_eq!(parse_utc_offset_min("-0800"), Some(-480));
+        assert_eq!(parse_utc_offset_min("+05:30"), Some(330));
+        assert_eq!(parse_utc_offset_min("+0000"), Some(0));
+        assert_eq!(parse_utc_offset_min("+1400"), Some(840));
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert_eq!(parse_utc_offset_min(""), None);
+        assert_eq!(parse_utc_offset_min("0330"), None);
+        assert_eq!(parse_utc_offset_min("+9900"), None);
+        assert_eq!(parse_utc_offset_min("+03x0"), None);
+    }
+}

@@ -7,7 +7,7 @@
 //!   * Deterministic Certificate record size per `--camo-sni` (derived from `Sha256(sni)`) plus
 //!     exact 53-byte TLS 1.3 `Finished` records on both server and client flights.
 //!   * Lossless partial-read fallback handoff and explicit Clock Skew diagnostics (`CLOCK_SKEW_DROPPED`).
-//!   * Hard-capped fail-closed Replay cache (4096 entries).
+//!   * Hard-capped fail-closed Replay cache (65536 entries; only authenticated nonces are stored).
 
 use crate::fallback::{mirror_bidirectional, FallbackLimiter};
 use crate::shaper::TrafficShaper;
@@ -35,6 +35,10 @@ pub struct CamoCfg {
 }
 
 const MAX_SKEW_SECS: u64 = 120;
+/// Replay-cache cap. Only nonces that already passed HMAC auth are inserted, so an attacker cannot
+/// fill it; the cap only bounds legitimate volume. 4096 meant ~17 handshakes/s sustained over the
+/// 240 s window, so a mass reconnect after an outage could push real clients to the decoy.
+const REPLAY_CAP: usize = 65_536;
 const CAMO_HDR_TIMEOUT: Duration = Duration::from_secs(15);
 const CAMO_BODY_TIMEOUT: Duration = Duration::from_secs(15);
 const CAMO_HS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -337,15 +341,15 @@ impl Replay {
 
     pub fn check_and_insert(&self, nonce: &[u8]) -> bool {
         let Ok(key) = <[u8; 16]>::try_from(nonce) else { return false };
-        let mut m = self.0.lock().unwrap();
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if m.contains_key(&key) {
             return false;
         }
-        if m.len() >= 4096 {
+        if m.len() >= REPLAY_CAP {
             let ttl = Duration::from_secs(MAX_SKEW_SECS * 2);
             m.retain(|_, t| t.elapsed() < ttl);
             // Fail closed at the hard cap rather than allowing attacker-controlled growth.
-            if m.len() >= 4096 {
+            if m.len() >= REPLAY_CAP {
                 return false;
             }
         }

@@ -51,7 +51,7 @@ pub struct BridgeHsGuard {
 
 impl Drop for BridgeHsGuard {
     fn drop(&mut self) {
-        let mut g = self.limiter.state.lock().unwrap();
+        let mut g = self.limiter.state.lock().unwrap_or_else(|e| e.into_inner());
         g.0 = g.0.saturating_sub(1);
         if let Some(c) = g.1.get_mut(&self.prefix) {
             *c = c.saturating_sub(1);
@@ -73,7 +73,7 @@ impl BridgeHandshakeLimiter {
 
     pub fn try_acquire(self: &Arc<Self>, ip: IpAddr) -> Option<BridgeHsGuard> {
         let prefix = ip_prefix_key(ip);
-        let mut g = self.state.lock().unwrap();
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if g.0 >= self.max_total {
             stats::BRIDGE_HS_REJECTED.fetch_add(1, Relaxed);
             return None;
@@ -113,11 +113,11 @@ impl LinkPool {
     }
 
     fn ready_len(&self) -> usize {
-        self.q.lock().unwrap().len()
+        self.q.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     fn try_push(&self, lk: Link) -> Result<(), Link> {
-        let mut q = self.q.lock().unwrap();
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         if q.len() >= self.cap {
             return Err(lk);
         }
@@ -148,7 +148,7 @@ impl LinkPool {
     }
 
     fn try_pop(&self) -> Option<Link> {
-        let mut q = self.q.lock().unwrap();
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         let l = q.pop_front();
         stats::LINKS_READY.store(q.len() as i64, Relaxed);
         drop(q);
@@ -171,7 +171,7 @@ impl LinkPool {
     }
 
     fn evict_expired_and_pop_for_check(&self, max_age: Duration, check_after: Duration) -> Option<Link> {
-        let mut q = self.q.lock().unwrap();
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         let before = q.len();
         q.retain(|l| l.age() <= max_age);
         let mut candidate = None;
@@ -256,13 +256,13 @@ impl MuxPool {
     }
 
     fn pick_least_loaded(&self) -> Option<Arc<MuxCarrier>> {
-        let mut list = self.carriers.lock().unwrap();
+        let mut list = self.carriers.lock().unwrap_or_else(|e| e.into_inner());
         list.retain(|c| c.is_usable());
         list.iter().min_by_key(|c| c.load()).cloned()
     }
 
     fn insert(&self, c: Arc<MuxCarrier>) {
-        let mut list = self.carriers.lock().unwrap();
+        let mut list = self.carriers.lock().unwrap_or_else(|e| e.into_inner());
         list.retain(|x| x.is_usable());
         if list.len() < MAX_MUX_CARRIERS.max(self.target_carriers) {
             list.push(c);
@@ -270,7 +270,7 @@ impl MuxPool {
     }
 
     fn needs_more(&self) -> bool {
-        let mut list = self.carriers.lock().unwrap();
+        let mut list = self.carriers.lock().unwrap_or_else(|e| e.into_inner());
         list.retain(|c| c.is_usable());
         if list.len() < self.target_carriers {
             return true;
@@ -289,7 +289,7 @@ impl MuxPool {
             // Growth because of load is done in the background by `warm`: a request must never wait
             // for a brand-new carrier's handshake when a working one is already there (that made the
             // first burst of short requests several seconds slower on every carrier type).
-            let below_target = self.carriers.lock().unwrap().len() < self.target_carriers;
+            let below_target = self.carriers.lock().unwrap_or_else(|e| e.into_inner()).len() < self.target_carriers;
             if !below_target || carrier.load() < 2 {
                 return Some(carrier);
             }
@@ -870,7 +870,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                                     continue;
                                 }
                                 let pkt = buf[..n].to_vec();
-                                let existing = sessions.lock().unwrap().get(&peer).cloned();
+                                let existing = sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&peer).cloned();
                                 if let Some(tx) = existing {
                                     let _ = tx.try_send(pkt);
                                     continue;
@@ -880,7 +880,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                                 };
                                 let (tx_pkt, rx_pkt) = mpsc::channel::<Vec<u8>>(64);
                                 let _ = tx_pkt.try_send(pkt);
-                                sessions.lock().unwrap().insert(peer, tx_pkt);
+                                sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(peer, tx_pkt);
                                 let (pool, cfg, direct, adaptive, fstate, usock_c, sessions_c, prefix_c) = (
                                     pool.clone(),
                                     cfg.clone(),
@@ -907,7 +907,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                                             stats::log_err_rl(&format!("[entry] forward udp {peer}: {e}"));
                                         }
                                     }
-                                    sessions_c.lock().unwrap().remove(&peer);
+                                    sessions_c.lock().unwrap_or_else(|e| e.into_inner()).remove(&peer);
                                 });
                             }
                         }

@@ -62,7 +62,7 @@ struct PeerGuard {
 
 impl Drop for PeerGuard {
     fn drop(&mut self) {
-        let mut m = self.quota.counts.lock().unwrap();
+        let mut m = self.quota.counts.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = m.get_mut(&self.key) {
             *c = c.saturating_sub(1);
             if *c == 0 {
@@ -81,7 +81,7 @@ impl PeerQuota {
     }
 
     fn acquire(self: &Arc<Self>, peer_pub: &[u8]) -> Option<PeerGuard> {
-        let mut m = self.counts.lock().unwrap();
+        let mut m = self.counts.lock().unwrap_or_else(|e| e.into_inner());
         let entry = m.entry(peer_pub.to_vec()).or_insert(0);
         if *entry >= self.max_per_peer {
             return None;

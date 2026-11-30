@@ -266,35 +266,35 @@ impl TransportRegistry {
     }
 
     pub fn list_descriptors(&self) -> Vec<CarrierDescriptor> {
-        let mut v: Vec<_> = self.descriptors.lock().unwrap().values().cloned().collect();
+        let mut v: Vec<_> = self.descriptors.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         v.sort_by_key(|d| d.kind.as_str());
         v
     }
 
     pub fn set_enabled(&self, kind: CarrierKind, enabled: bool) {
-        if let Some(d) = self.descriptors.lock().unwrap().get_mut(&kind) {
+        if let Some(d) = self.descriptors.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&kind) {
             d.enabled = enabled;
         }
     }
 
     pub fn update_context(&self, ctx: NetworkContext) {
-        *self.context.lock().unwrap() = ctx;
+        *self.context.lock().unwrap_or_else(|e| e.into_inner()) = ctx;
     }
 
     pub fn record_benchmark(&self, kind: CarrierKind, sample: BenchmarkSample) {
-        self.results.lock().unwrap().insert(kind, sample);
+        self.results.lock().unwrap_or_else(|e| e.into_inner()).insert(kind, sample);
     }
 
     pub fn get_benchmark(&self, kind: CarrierKind) -> Option<BenchmarkSample> {
-        self.results.lock().unwrap().get(&kind).copied()
+        self.results.lock().unwrap_or_else(|e| e.into_inner()).get(&kind).copied()
     }
 
     /// Core optimization entry-point.
     /// Selects the best carrier using adaptive scoring + hysteresis.
     pub fn select_best(&self, now: Instant) -> CarrierKind {
-        let descs = self.descriptors.lock().unwrap();
-        let results = self.results.lock().unwrap();
-        let ctx = *self.context.lock().unwrap();
+        let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
+        let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = *self.context.lock().unwrap_or_else(|e| e.into_inner());
 
         let mut best: Option<(CarrierKind, f64)> = None;
 
@@ -336,7 +336,7 @@ impl TransportRegistry {
 
         let (cand_kind, cand_score) = best.unwrap_or((CarrierKind::TcpCamo, 50.0));
 
-        let mut sel = self.selected.lock().unwrap();
+        let mut sel = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((cur_kind, since)) = *sel {
             if cur_kind == cand_kind {
                 return cur_kind;
@@ -375,15 +375,15 @@ impl TransportRegistry {
 
     /// Force a re-evaluation ignoring cooldown (used after major path events).
     pub fn force_reselect(&self, now: Instant) -> CarrierKind {
-        *self.selected.lock().unwrap() = None;
+        *self.selected.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.select_best(now)
     }
 
     /// Score every enabled carrier (used by multi-path and diagnostics).
     fn score_all(&self) -> Vec<(CarrierKind, f64)> {
-        let descs = self.descriptors.lock().unwrap();
-        let results = self.results.lock().unwrap();
-        let ctx = *self.context.lock().unwrap();
+        let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
+        let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = *self.context.lock().unwrap_or_else(|e| e.into_inner());
         let mut scored = Vec::with_capacity(descs.len());
 
         for (k, d) in descs.iter() {
@@ -435,7 +435,7 @@ impl TransportRegistry {
         if scored.is_empty() {
             return vec![CarrierKind::TcpCamo];
         }
-        let descs = self.descriptors.lock().unwrap();
+        let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
         let mut group = Vec::new();
         let mut has_fec = false;
         let mut has_camo = false;

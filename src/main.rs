@@ -1684,7 +1684,7 @@ action:     {}",
                             path_test: !a.flag("ap-no-path-test"),
                             quiet,
                             allowed: a.get("ap-carriers").map(|c| c.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
-                            tz_offset_min: std::env::var("KHAYMALI_TZ_OFFSET_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(210),
+                            tz_offset_min: util::detect_tz_offset_min(),
                             monitor_only: false,
                             ..Default::default()
                         })

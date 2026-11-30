@@ -290,7 +290,7 @@ impl CarrierAdvisor {
         if carrier.is_empty() {
             return;
         }
-        let mut g = self.stats.lock().unwrap();
+        let mut g = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         let s = g.entry(carrier.to_string()).or_default();
         match state {
             "healthy" | "up" => s.up += 1,
@@ -306,7 +306,7 @@ impl CarrierAdvisor {
     }
 
     pub fn snapshot(&self) -> HashMap<String, CarrierStat> {
-        self.stats.lock().unwrap().clone()
+        self.stats.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn advise(&self, active: &str, candidates: &[String]) -> CarrierAdvice {

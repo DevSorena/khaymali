@@ -122,7 +122,7 @@ impl BridgeReplayCache {
     pub fn check_and_insert(&self, m1: &[u8]) -> bool {
         let key: [u8; 32] = Sha256::digest(m1).into();
         let now = Instant::now();
-        let mut m = self.seen.lock().unwrap();
+        let mut m = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if m.contains_key(&key) {
             return false;
         }
@@ -140,7 +140,7 @@ impl BridgeReplayCache {
     }
 
     pub fn len(&self) -> usize {
-        self.seen.lock().unwrap().len()
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }
 

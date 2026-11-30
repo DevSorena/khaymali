@@ -41,6 +41,7 @@ pub mod node_cluster;
 pub mod ops_suite;
 pub mod pathtest;
 pub mod pool;
+pub mod porthop;
 pub mod recovery;
 pub mod rescue;
 pub mod revpath;

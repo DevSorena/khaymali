@@ -404,7 +404,7 @@ impl ReplayLedger {
         epoch: u32,
         proof: &[u8; RESUME_PROOF_LEN],
     ) -> Result<()> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.seen.contains(proof) {
             bail!("replayed resume proof rejected");
         }
@@ -990,7 +990,7 @@ impl SessionOwner {
     }
 
     pub fn is_detached(&self) -> bool {
-        let g = self.carrier_tx.lock().unwrap();
+        let g = self.carrier_tx.lock().unwrap_or_else(|e| e.into_inner());
         match g.as_ref() {
             None => true,
             Some(tx) => tx.is_closed(),
@@ -998,7 +998,7 @@ impl SessionOwner {
     }
 
     pub fn has_unacked(&self) -> bool {
-        self.dataplane.lock().unwrap().has_unacked()
+        self.dataplane.lock().unwrap_or_else(|e| e.into_inner()).has_unacked()
     }
 
     pub fn note_reattach_reject(&self) -> u32 {
@@ -1045,13 +1045,13 @@ impl SessionOwner {
     }
 
     pub fn detach_carrier(&self) {
-        *self.carrier_tx.lock().unwrap() = None;
+        *self.carrier_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Drop the carrier only when `tx` is still the live one. A forwarder from a previous
     /// attach must not clear the sender installed by a newer reattach.
     pub fn detach_if_same_sender(&self, tx: &mpsc::Sender<ResumeFrame>) {
-        let mut slot = self.carrier_tx.lock().unwrap();
+        let mut slot = self.carrier_tx.lock().unwrap_or_else(|e| e.into_inner());
         if slot.as_ref().is_some_and(|cur| cur.same_channel(tx)) {
             *slot = None;
         }
@@ -1067,7 +1067,7 @@ impl SessionOwner {
             }
             let force = this.fast_retx.swap(false, Relaxed);
             let due = {
-                let mut dp = this.dataplane.lock().unwrap();
+                let mut dp = this.dataplane.lock().unwrap_or_else(|e| e.into_inner());
                 let now = Instant::now();
                 // `due_retransmits` already drains IsLost pending (up to MAX_LOST_RETX_PER_TICK)
                 // and RTO-expired segments. On force, also ensure at least the oldest hole moves
@@ -1081,14 +1081,14 @@ impl SessionOwner {
             if due.is_empty() {
                 continue;
             }
-            let tx = this.carrier_tx.lock().unwrap().clone();
+            let tx = this.carrier_tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let Some(tx) = tx else { continue };
             if tx.is_closed() {
                 this.detach_if_same_sender(&tx);
                 continue;
             }
             let epoch = this.epoch.load(Relaxed);
-            let ack = this.dataplane.lock().unwrap().current_ack();
+            let ack = this.dataplane.lock().unwrap_or_else(|e| e.into_inner()).current_ack();
             for (seq, payload) in due {
                 if this.closed.load(Relaxed) {
                     return;
@@ -1127,7 +1127,7 @@ impl SessionOwner {
         self.epoch.store(new_epoch, Relaxed);
         self.reset_reattach_rejects();
         let (replay_list, ack_now, sack_ranges) = {
-            let mut dp = self.dataplane.lock().unwrap();
+            let mut dp = self.dataplane.lock().unwrap_or_else(|e| e.into_inner());
             let list = dp.replay_from(peer_ack_seq);
             let ack = dp.current_ack();
             let ranges = dp.sack_blocks();
@@ -1175,8 +1175,8 @@ impl SessionOwner {
             };
             let _ = tokio::time::timeout(LIVE_CARRIER_SEND_TIMEOUT, tx.send(ack_frame)).await;
         }
-        *self.carrier_tx.lock().unwrap() = Some(tx);
-        *self.last_activity.lock().unwrap() = Instant::now();
+        *self.carrier_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         self.reattached_notify.notify_waiters();
         self.window_notify.notify_waiters();
         stats::SESSIONS_RESUMED.fetch_add(1, Relaxed);
@@ -1198,7 +1198,7 @@ impl SessionOwner {
                 bail!("session closed");
             }
             let staged = {
-                let mut dp = self.dataplane.lock().unwrap();
+                let mut dp = self.dataplane.lock().unwrap_or_else(|e| e.into_inner());
                 if dp.unacked_bytes() + payload.len() <= MAX_UNACKED_BYTES_PER_SESSION {
                     Some(dp.stage_outbound(payload.clone())?)
                 } else {
@@ -1224,10 +1224,10 @@ impl SessionOwner {
             if self.closed.load(Relaxed) {
                 bail!("session closed while waiting for carrier");
             }
-            let maybe_tx = self.carrier_tx.lock().unwrap().clone();
+            let maybe_tx = self.carrier_tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(tx) = maybe_tx {
                 let epoch = self.epoch.load(Relaxed);
-                let ack = self.dataplane.lock().unwrap().current_ack();
+                let ack = self.dataplane.lock().unwrap_or_else(|e| e.into_inner()).current_ack();
                 let frame = ResumeFrame::SeqData {
                     session_id: self.session_id,
                     epoch,
@@ -1243,8 +1243,8 @@ impl SessionOwner {
                 };
                 if sent {
                     let now = Instant::now();
-                    *self.last_activity.lock().unwrap() = now;
-                    self.dataplane.lock().unwrap().mark_sent(seq, now);
+                    *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = now;
+                    self.dataplane.lock().unwrap_or_else(|e| e.into_inner()).mark_sent(seq, now);
                     return Ok(());
                 }
                 self.detach_if_same_sender(&tx);
@@ -1277,7 +1277,7 @@ impl SessionOwner {
     /// IsLost flags; pending recovery retransmissions arm `fast_retx`.
     pub fn apply_sack(&self, ack: u64, ranges: &[(u64, u64)]) {
         let (advanced, need_retx) = {
-            let mut dp = self.dataplane.lock().unwrap();
+            let mut dp = self.dataplane.lock().unwrap_or_else(|e| e.into_inner());
             let prev = dp.peer_acked();
             dp.process_ack(ack);
             if ranges.is_empty() {
@@ -1305,7 +1305,7 @@ impl SessionOwner {
 
     /// Cumulative ack and current SACK blocks for building `SeqAck` / `SeqSack`.
     pub fn ack_state(&self) -> (u64, Vec<(u64, u64)>) {
-        let dp = self.dataplane.lock().unwrap();
+        let dp = self.dataplane.lock().unwrap_or_else(|e| e.into_inner());
         (dp.current_ack(), dp.sack_blocks())
     }
 
@@ -1341,9 +1341,9 @@ impl SessionOwner {
 
                 let mut sent_any = false;
                 loop {
-                    let next_chunk = ow.inbound_queue.lock().unwrap().pop_front();
+                    let next_chunk = ow.inbound_queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
                     let Some(chunk) = next_chunk else { break };
-                    let maybe_tx = ow.to_socket_tx.lock().unwrap().clone();
+                    let maybe_tx = ow.to_socket_tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let Some(tx) = maybe_tx else {
                         ow.close();
                         return;
@@ -1360,7 +1360,7 @@ impl SessionOwner {
                 }
 
                 if sent_any {
-                    let maybe_carrier = ow.carrier_tx.lock().unwrap().clone();
+                    let maybe_carrier = ow.carrier_tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(c_tx) = maybe_carrier {
                         let epoch = ow.epoch.load(Relaxed);
                         let ack_f = ow.make_ack_frame(epoch);
@@ -1404,7 +1404,7 @@ impl SessionOwner {
             bail!("stale epoch frame dropped");
         }
         let (chunks, ack_now, ranges, ack_advanced) = {
-            let mut dp = self.dataplane.lock().unwrap();
+            let mut dp = self.dataplane.lock().unwrap_or_else(|e| e.into_inner());
             let prev = dp.peer_acked();
             dp.process_ack(ack);
             let chunks = dp.ingest_inbound(seq, payload)?;
@@ -1416,7 +1416,7 @@ impl SessionOwner {
             self.dup_acks.store(0, Relaxed);
             self.window_notify.notify_waiters();
         }
-        *self.last_activity.lock().unwrap() = Instant::now();
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         if chunks.is_empty() {
             let frame = if ranges.is_empty() {
                 ResumeFrame::SeqAck {
@@ -1435,7 +1435,7 @@ impl SessionOwner {
             return Ok(Some(frame));
         }
         {
-            let mut q = self.inbound_queue.lock().unwrap();
+            let mut q = self.inbound_queue.lock().unwrap_or_else(|e| e.into_inner());
             q.extend(chunks);
         }
         self.ensure_drainer_running();
@@ -1457,13 +1457,13 @@ impl SessionOwner {
         // reassembly until their chunks are queued to the socket.
         let _ordered = self.deliver_lock.lock().await;
         let chunks = {
-            let mut dp = self.dataplane.lock().unwrap();
+            let mut dp = self.dataplane.lock().unwrap_or_else(|e| e.into_inner());
             dp.process_ack(ack);
             dp.ingest_inbound(seq, payload)?
         };
         self.window_notify.notify_waiters();
-        *self.last_activity.lock().unwrap() = Instant::now();
-        let maybe_tx = self.to_socket_tx.lock().unwrap().clone();
+        *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        let maybe_tx = self.to_socket_tx.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some(tx) = maybe_tx else {
             self.close();
             bail!("local socket closed");
@@ -1474,7 +1474,7 @@ impl SessionOwner {
                 bail!("local socket closed");
             }
         }
-        Ok(self.dataplane.lock().unwrap().current_ack())
+        Ok(self.dataplane.lock().unwrap_or_else(|e| e.into_inner()).current_ack())
     }
 
     pub fn set_attaching(&self, v: bool) {
@@ -1488,8 +1488,8 @@ impl SessionOwner {
     pub fn close(&self) {
         self.closed.store(true, Relaxed);
         self.detach_carrier();
-        *self.to_socket_tx.lock().unwrap() = None;
-        self.inbound_queue.lock().unwrap().clear();
+        *self.to_socket_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.inbound_queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.close_notify.notify_waiters();
         self.inbound_notify.notify_waiters();
         self.reattached_notify.notify_waiters();
@@ -1519,7 +1519,7 @@ impl SessionRegistry {
     }
 
     pub fn insert(&self, owner: Arc<SessionOwner>) -> Result<()> {
-        let mut map = self.sessions.lock().unwrap();
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if map.contains_key(&owner.session_id) {
             bail!("session id already registered");
         }
@@ -1532,24 +1532,24 @@ impl SessionRegistry {
     }
 
     pub fn get(&self, id: &SessionId) -> Option<Arc<SessionOwner>> {
-        self.sessions.lock().unwrap().get(id).cloned()
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
     }
 
     pub fn remove(&self, id: &SessionId) -> Option<Arc<SessionOwner>> {
-        let mut map = self.sessions.lock().unwrap();
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let out = map.remove(id);
         stats::RESUMABLE_SESSIONS_ACTIVE.store(map.len() as i64, Relaxed);
         out
     }
 
     pub fn active_count(&self) -> usize {
-        self.sessions.lock().unwrap().len()
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn detached_sessions(&self) -> Vec<Arc<SessionOwner>> {
         self.sessions
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter(|s| !s.closed.load(Relaxed) && s.is_detached() && !s.is_attaching())
             .cloned()
@@ -1565,10 +1565,10 @@ impl SessionRegistry {
     }
 
     pub fn sweep_expired(&self, ttl: Duration) -> usize {
-        let mut map = self.sessions.lock().unwrap();
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let before = map.len();
         map.retain(|_, s| {
-            let idle = s.last_activity.lock().unwrap().elapsed();
+            let idle = s.last_activity.lock().unwrap_or_else(|e| e.into_inner()).elapsed();
             let detached = s.is_detached();
             if s.closed.load(Relaxed) || (detached && idle > ttl) {
                 s.close();
@@ -1936,7 +1936,7 @@ mod tests {
             other => panic!("expected SeqData, got {other:?}"),
         }
         // Frame never reached the peer. Age it so the RTO fires on the next tick.
-        sender.dataplane.lock().unwrap().test_backdate_unacked(Duration::from_secs(5));
+        sender.dataplane.lock().unwrap_or_else(|e| e.into_inner()).test_backdate_unacked(Duration::from_secs(5));
 
         let again = tokio::time::timeout(Duration::from_secs(3), carrier_rx.recv())
             .await

@@ -1,3 +1,59 @@
+## Unreleased (after v0.22.15)
+
+Unverified: edited without a Rust toolchain. Run `cargo test --locked --lib` (new `tz_tests` and `porthop::tests`) before use.
+
+### Changed
+- **Timezone for autopilot quiet hours**: `KHAYMALI_TZ_OFFSET_MIN` is still honoured (now clamped to +-14 h). When it is unset the offset is read from the server clock (`date +%z`), so the quiet window is right in any city. If detection fails the old default (210, Iran) is used, so existing deployments do not change behaviour.
+
+### Tunnel Suite and `ltm` (kmlight + classic tunnels) audit
+Unverified: edited without a Rust toolchain (brackets checked, nothing compiled). Run the tests listed in the release notes.
+- **kmlight, CPU/latency:** both forwarding threads slept 50 us in a loop on EAGAIN, about 20,000 wake-ups per second per thread even when idle. They now block in `poll(2)` (500 ms cap) and wake the moment data arrives. Write-side backpressure keeps the short park.
+- **kmlight, SECURITY:** `/etc/khaymali-light/config.json` (holds the shared key) was written world-readable; it is now written atomically with mode 0600. `hjson::write_atomic` itself now creates the temp file 0600 from the first byte (it chmod-ed after writing, leaving a readable window).
+- **kmlight, SECURITY:** `gen_secret()` was derived from the nanosecond clock only (guessable from install time); now 128 bits from the OS RNG. Setup refuses keys shorter than 8 characters, and `light` warns at start if an old short key is in use.
+- **kmlight config:** save/load now round-trips secrets containing quotes, backslashes, or digits-only values (before, `"00123"` was written bare and `a"b` was truncated on load). Old files still load. Key order is stable.
+- **kmlight robustness:** `validate()` checks role, interface name, inner IPs, prefix, `remote`/`listen` as ip:port at setup and at start (a typo used to become a 2-second systemd crash loop). If the TUN reader thread dies the process now exits so systemd restarts it (before it kept running half-dead). A configured MTU below 1280 no longer truncates every packet read. Repeated `tun write`/`udp send` errors are rate-limited. Socket-buffer sysctls are only raised, never lowered.
+- **classic tunnels (`ltm` drivers):** `setup` starts with `ip link del dev <dev>`, so a typo in an address destroyed the working tunnel and then failed to build the new one. Addresses, inner IPs (must differ) and MTU (576-9000) are validated first.
+- **persistence:** `tunnels.json` is written atomically (a power cut used to truncate it and lose every saved tunnel); the boot restore unit uses the running binary's path instead of a hardcoded `/usr/local/bin/khaymali`; restore retries each tunnel 5 times, 3 s apart (the public address can appear after `network-online`), and exits non-zero if any tunnel never came up.
+- **QoS (`tc`):** interface name and rate are validated before being passed to `tc`.
+- **BBR tuning:** `ops tune` set `tcp_congestion_control=bbr` without loading `tcp_bbr` (the sysctl failed silently and BBR never became active, also after reboot). It now runs `modprobe tcp_bbr` and writes `/etc/modules-load.d/khaymali-bbr.conf`.
+- **`mesh hub-fwd`:** the printed commands put DNAT rules in chain `KHAYMALI-HUBFWD` but never jumped to it from PREROUTING, so pasting them forwarded nothing. Now it enables `ip_forward`, hooks the chain, and is re-runnable (flush own chain, delete-then-add for hook and MASQUERADE). The peer must be a valid IPv4. nft LB rules reject IPv6 backends (`dnat ip to` is IPv4-only).
+- **khaymali-manager (Tunnel Suite menu):** items 3, 4 and 11 validate IPv4 input before calling the binary.
+- Known limit, not changed: kmlight authenticates only with a static 6-byte token (a hash of the key) and does not encrypt. Anyone who captures one packet can inject traffic or take over the server's return path by sending a packet from their own address. Use it only inside an encrypted layer (WireGuard/IPsec) or prefer the Noise-based Khaymali tunnels for sensitive traffic. Fixing it needs a new wire format (per-packet MAC), which breaks interoperability with deployed peers.
+- Not reviewed line by line: `spoof_carrier.rs`, `xray_engine.rs`, `carrier_swap.rs`, `l3_wraps.rs`, `engines.rs`, `setup_bundle.rs`.
+
+### khaymali-manager: Telegram bot menu (Manage -> 11) fixed
+- **Symptom:** pressing 11 only showed "Press Enter..." and went back to the menu, with no prompt for token or chat id.
+- **Cause:** `roles()` ended with a failing `has_role bridge` on servers that have only `entry` or only `exit`, so it returned 1; `role_pick` passed that on, and `role=$(role_pick) || return` left `menu_tgbot` silently. On top of that, `warn` printed to stdout, so its message was swallowed by `$(...)`. Same hidden failure affected "Follow logs" (Manage -> 4).
+- **Fix:** `roles()` returns 0, `role_pick` warns on stderr (visible), `menu_tgbot` falls back to a control socket when no role `.conf` exists, validates token (`123456:ABC...`), admin ids (numbers) and role name, omits `BindsTo=` when no role, and checks that the service really started.
+- Tested in a sandbox with fake `systemctl` for entry-only, exit-only, bridge-only, two roles and no role. Not tested against a real systemd or a real bot.
+
+### Tunnel audit (ws, camo, udp, ssh, sshfwd)
+- **SECURITY ssh carrier: option injection fixed.** `ssh://-oProxyCommand=...@host/443` made the whole `user@host` argument start with `-`, so `ssh` treated it as an option, i.e. command execution from a crafted link or bundle. User and host are now validated (letters, digits, `. _ -`, host also `:`, never starting with `-`, length-limited) and both ssh argument builders put `--` before the destination.
+- **SECURITY sshfwd: systemd unit injection fixed.** `remote_host`, `ssh_user` and `key_path` were pasted unquoted into `ExecStart=`; a space added ssh options and a newline added whole systemd directives (run as root). `validate()` now rejects unsafe characters.
+- **wss/ws throughput:** `write_ws_frame` builds header and payload in one buffer and does one write. Before, every frame was two writes, which over wss produced a tiny TLS record (header only) before each data record. New test covers masked/unmasked frames at every length class (0, 1, 125, 126, 300, 65535).
+- **camo replay cache cap 4096 -> 65536.** Only nonces that already passed HMAC auth are stored, so an attacker cannot fill it. At 4096, more than about 17 handshakes/s sustained (240 s window) made the Exit send real clients to the decoy, e.g. a mass reconnect after an outage.
+- **UDP carrier window is tunable:** `KHAYMALI_UDP_WINDOW` (16..512, default 64, unchanged). Throughput is capped near `window * 1180 B / RTT`, about 3 Mbit/s at 200 ms with 64. Set it on both ends and only with measurements: the carrier has no congestion control.
+- Every remaining `Mutex::lock().unwrap()` in `src/` is now poison-tolerant (70 sites in total across both passes).
+
+### Reviewed, no change needed
+- `ktunnel.rs`, `link.rs`: every wire-supplied length is bounded before allocation. `exit.rs`: pre-auth semaphore plus per-peer quota. `udp.rs`: anti-SSRF resolve, per-association idle timeout. `udp_transport.rs`: u32 sequence wraparound handled with signed diffs. `l3.rs`, `l3_wraps.rs`: external commands use argv arrays (no shell), IPs are typed.
+- Known limits, not changed: UDP carrier headers are plaintext HMAC-authenticated (fixed layout, easy to fingerprint; a Salamander-style layer would fix it); `ws://` auth tag has no timestamp (replayable, but Noise runs on top); `ping`/`ip route get` targets in `revpath.rs`/`rescue.rs` come from operator config.
+
+### Security / robustness (audit of tgbot and core)
+- **tgbot authorization uses the sender id** (`from.id`), not the chat id. Before, listing a group id in `--admin` let every member of that group run `/drain` and `/failback`. Private chats behave as before. **If you listed a group id, list your own user id instead.**
+- **tgbot no longer dies on a failed poll** (curl missing, transient spawn error, worker panic): it logs, backs off 3-6-12-24-48-60 s and retries. A normal 25 s long-poll with no updates no longer waits an extra 3 s.
+- `/drain` and `/undrain` accept only host/IP[:port] characters (max 255); anything else is treated as an unknown command.
+- Send failures are logged instead of ignored.
+- Core files (`mux`, `session_resume`, `entry`, `exit`, `health`, `recovery`, `transport_engine`, `udp_transport`, `link`, `adapt`): `Mutex::lock().unwrap()` became poison-tolerant (`unwrap_or_else(|e| e.into_inner())`), so one panicking task no longer cascades into every carrier. The other 24 `lock().unwrap()` sites (cluster, fleet, forward, etc.) are unchanged.
+- New tests: `sender_id_is_used_for_groups`, `addr_validation_and_backoff`.
+
+### Added
+- `src/porthop.rs`: UDP port-hopping logic (port-spec parser, HMAC-derived time-slot port, accepted neighbour slots) with unit tests. Idea from Hysteria2. Not wired into any carrier yet.
+- `docs/COMPETITIVE_REVIEW_FA.md`: feature comparison with Hysteria2, sing-box/Xray and rathole, and what is deliberately not claimed.
+
+### Known open (not changed)
+- `throttle_256k` instability: the likely cause is the 2 s head-of-line wait in the `mux.rs` demux (a slow stream blocks the whole carrier, then is reset). A real fix is credit-based flow control, a protocol change needing version negotiation (`docs/FLOW_CONTROL_DESIGN.md`). Not attempted without a compiler and a benchmark.
+
 ## v0.22.15 (2026-11-29)
 
 Unverified build: written without a Rust toolchain. Run `cargo test --locked --lib`, `cargo test --locked --test neg_security` and the harsh-network A/B (`tests/stress_harsh.sh` + `scripts/ab_compare.py`) before any release. No performance claim is made without a before/after benchmark.

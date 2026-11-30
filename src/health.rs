@@ -196,37 +196,37 @@ impl Exits {
 
     /// Autopilot override: send every new link to `addr` (when selectable) until cleared.
     pub fn force(&self, addr: Option<String>) {
-        *self.forced.lock().unwrap() = addr;
+        *self.forced.lock().unwrap_or_else(|e| e.into_inner()) = addr;
     }
 
     pub fn forced(&self) -> Option<String> {
-        self.forced.lock().unwrap().clone()
+        self.forced.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn set_policy(&self, p: crate::pool::PoolPolicy) {
-        *self.policy.lock().unwrap() = p;
+        *self.policy.lock().unwrap_or_else(|e| e.into_inner()) = p;
     }
 
     /// Count one live link on `addr` until the returned guard is dropped.
     pub fn slot(&self, addr: &str) -> ExitSlot {
-        *self.inflight.lock().unwrap().entry(addr.to_string()).or_insert(0) += 1;
+        *self.inflight.lock().unwrap_or_else(|e| e.into_inner()).entry(addr.to_string()).or_insert(0) += 1;
         ExitSlot { map: self.inflight.clone(), addr: addr.to_string() }
     }
 
     pub fn set_drain(&self, addr: &str, drain: bool) -> bool {
-        self.policy.lock().unwrap().set_drain(addr, drain)
+        self.policy.lock().unwrap_or_else(|e| e.into_inner()).set_drain(addr, drain)
     }
 
     /// Operator "fail back now": forget the backup that kept serving under `--failback manual`.
     pub fn fail_back_now(&self) {
-        *self.last_served.lock().unwrap() = None;
+        *self.last_served.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// One line of JSON per member for `pool.status`.
     pub fn pool_status_json(&self) -> String {
-        let pol = self.policy.lock().unwrap().clone();
-        let inflight = self.inflight.lock().unwrap().clone();
-        let cur = self.last_served.lock().unwrap().clone();
+        let pol = self.policy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let inflight = self.inflight.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let cur = self.last_served.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let snaps = self.snapshot();
         let members: Vec<String> = snaps
             .iter()
@@ -274,7 +274,7 @@ impl Exits {
 
     pub fn update_path_intel(&self, addr: &str, score: f64, observations: u64) {
         if !score.is_finite() { return; }
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = g.exits.iter_mut().find(|s| s.addr == addr) {
             s.intel_score = Some((score.clamp(0.0, 100.0), observations));
         }
@@ -308,7 +308,7 @@ impl Exits {
 
     /// Time-injected tick evaluation (allows deterministic tests without bypassing interval checks).
     pub fn evaluate_tick_at(&self, now: Instant) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Self::evaluate_tick_locked(&mut g, now);
     }
 
@@ -394,7 +394,7 @@ impl Exits {
     }
 
     pub fn pick_at(&self, now: Instant) -> Option<String> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Self::evaluate_tick_locked(&mut g, now);
 
         let mut selectable: Vec<usize> = Vec::new();
@@ -409,7 +409,7 @@ impl Exits {
             return None;
         }
 
-        if let Some(f) = self.forced.lock().unwrap().clone() {
+        if let Some(f) = self.forced.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             if let Some(&i) = selectable.iter().find(|&&i| g.exits[i].addr == f) {
                 if g.exits[i].circuit == CircuitState::HalfOpen {
                     g.exits[i].half_open_probe_sent = true;
@@ -419,10 +419,10 @@ impl Exits {
         }
 
         {
-            let pol = self.policy.lock().unwrap().clone();
+            let pol = self.policy.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if pol.enabled {
-                let infl = self.inflight.lock().unwrap().clone();
-                let cur = self.last_served.lock().unwrap().clone();
+                let infl = self.inflight.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let cur = self.last_served.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let cands: Vec<crate::pool::Cand<'_>> = selectable
                     .iter()
                     .map(|&i| crate::pool::Cand {
@@ -440,7 +440,7 @@ impl Exits {
                             g.exits[idx].half_open_probe_sent = true;
                         }
                         let a = g.exits[idx].addr.clone();
-                        *self.last_served.lock().unwrap() = Some(a.clone());
+                        *self.last_served.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.clone());
                         Some(a)
                     }
                     None => None,
@@ -484,7 +484,7 @@ impl Exits {
     /// Best *other* selectable exit (for hedged dials). `None` if there is no alternative.
     pub fn pick_other(&self, not: &str) -> Option<String> {
         let now = Instant::now();
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut best: Option<usize> = None;
         for i in 0..g.exits.len() {
             if g.exits[i].addr == not || !Self::is_selectable_now(&g.exits[i], now) {
@@ -506,7 +506,7 @@ impl Exits {
     }
 
     pub fn ok(&self, addr: &str, rtt: Duration) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let sample = rtt.as_secs_f64() * 1000.0;
         let mut rec = None;
         if let Some(s) = g.exits.iter_mut().find(|s| s.addr == addr) {
@@ -557,7 +557,7 @@ impl Exits {
     }
 
     pub fn fail_kind_at(&self, addr: &str, kind: FailureKind, now: Instant) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut rec = None;
         if let Some(s) = g.exits.iter_mut().find(|s| s.addr == addr) {
             if s.circuit == CircuitState::Open
@@ -624,7 +624,7 @@ impl Exits {
 
     /// Strictly advisory diagnostic snapshot for Control Plane / CLI (never executes changes).
     pub fn diagnose(&self, current_pool: usize) -> Vec<AdvisoryHint> {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.exits.is_empty() {
             return vec![AdvisoryHint::NoExitsConfigured];
         }
@@ -654,7 +654,7 @@ impl Exits {
     pub fn snapshot_at(&self, now: Instant) -> Vec<Snap> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .exits
             .iter()
             .map(|s| {
@@ -684,22 +684,22 @@ impl Exits {
     }
 
     pub fn history(&self) -> Vec<HealthRecord> {
-        self.inner.lock().unwrap().history.iter().cloned().collect()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).history.iter().cloned().collect()
     }
 
     pub fn preferred(&self) -> Option<String> {
-        self.inner.lock().unwrap().preferred.clone()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).preferred.clone()
     }
 
     /// Soft preference for **new dials only**. Does not kill existing links (zero disruption).
     pub fn set_preferred(&self, addr: Option<String>) {
-        self.inner.lock().unwrap().preferred = addr;
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).preferred = addr;
     }
 
     /// Record a mid-stream stall on an exit to penalize its score without immediately
     /// tripping a hard failure unless resets/timeouts follow.
     pub fn record_stall(&self, addr: &str) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = g.exits.iter_mut().find(|s| s.addr == addr) {
             s.stalls = s.stalls.saturating_add(1).min(16);
         }
