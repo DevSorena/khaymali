@@ -33,6 +33,9 @@ pub const PROLOGUE_BRIDGE: &[u8] = b"khaymali/bridge/1";
 /// Aligned plaintext chunk: `2 + CHUNK + 16 = 14354` bytes fits in 1 Camo record (15360) and 1 Bound frame (16384).
 pub const CHUNK: usize = 14 * 1024;
 const TAG: usize = 16;
+/// Max time to wait for the *next* frame on an established link before treating it as dead.
+/// A path that silently drops large chunks (PMTU blackhole/DPI) must not hang a carrier forever.
+const LINK_IDLE_READ_TIMEOUT: Duration = Duration::from_secs(25);
 /// Read buffer per link: a frame is `2-byte length + body`; buffering lets both come from one
 /// `read` syscall instead of two, which cuts syscall count on the receive path roughly in half.
 const LINK_READ_BUF: usize = 32 * 1024;
@@ -369,7 +372,12 @@ impl Link {
         let down = async {
             let mut plain = vec![0u8; CHUNK + TAG];
             loop {
-                let n = match lr.recv_into(&mut plain).await {
+                let n = match timeout(LINK_IDLE_READ_TIMEOUT, lr.recv_into(&mut plain)).await.unwrap_or_else(|_elapsed| {
+                    Err(anyhow::Error::new(std::io::Error::new(
+                        ErrorKind::TimedOut,
+                        format!("link idle read timeout after {:?} (no frame received, carrier considered dead)", LINK_IDLE_READ_TIMEOUT),
+                    )))
+                }) {
                     Ok(n) => n,
                     Err(e) => {
                         if let Some(a) = adaptive {
