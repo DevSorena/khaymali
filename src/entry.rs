@@ -441,6 +441,13 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
     if let Some(m) = cfg.metrics.clone() {
         tokio::spawn(stats::serve(m, Some(exits.clone())));
     }
+    control::spawn_signal_handler(ctl.clone());
+    crate::netwatch::spawn(
+        cfg.exits
+            .iter()
+            .filter_map(|raw| crate::pool::parse_exit_spec(raw).ok().map(|(a, _)| a))
+            .collect(),
+    );
     if let Some(sock) = cfg.control.clone() {
         tokio::spawn(control::serve(sock, ctl.clone()));
     }
@@ -456,7 +463,9 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                 .max(Duration::from_secs(5));
             while !ctl_sw.is_draining() {
                 tokio::select! {
-                    _ = sleep(Duration::from_secs(8)) => {}
+                    // 5.5-10.5 s instead of a fixed 8 s: a perfectly periodic probe is a beacon
+                    // fingerprint for traffic analysis.
+                    _ = sleep(Duration::from_millis(crate::util::rand_range(5_500, 10_500) as u64)) => {}
                     _ = ctl_sw.drain_notify.notified() => break,
                 }
                 for _ in 0..4 {
@@ -485,7 +494,13 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                 tokio::select! {
                     _ = ctl_le.drain_notify.notified() => break,
                     res = el.accept() => {
-                        let Ok((s, peer)) = res else { continue };
+                        let (s, peer) = match res {
+                            Ok(v) => v,
+                            Err(e) => {
+                                crate::util::accept_error_pause(&e).await;
+                                continue;
+                            }
+                        };
                         let Ok(permit) = active_exit_sem.clone().try_acquire_owned() else {
                             drop(s);
                             continue;
@@ -668,7 +683,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                             stats::log_err_rl(&format!("[entry] dial: {e}"));
                             let wait = adapt.next_backoff(backoff, Instant::now());
                             tokio::select! {
-                                _ = sleep(wait) => {}
+                                _ = crate::netwatch::sleep_or_wake(wait) => {}
                                 _ = ctl.drain_notify.notified() => return,
                             }
                             backoff = wait;
@@ -944,7 +959,13 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                 return Ok(());
             }
             res = l.accept() => {
-                let (c, _) = res?;
+                let (c, _) = match res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        crate::util::accept_error_pause(&e).await;
+                        continue;
+                    }
+                };
                 let active_now = stats::STREAMS_ACTIVE.load(Relaxed).max(0) as usize;
                 let dynamic_cap = adaptive.current_concurrency_cap().min(MAX_SOCKS_CONNS);
                 if active_now >= dynamic_cap {
@@ -1477,7 +1498,7 @@ mod tests {
 
         let srv = tokio::spawn(async move {
             let (mut s, _) = l.accept().await.unwrap();
-            assert!(timeout(Duration::from_millis(120), socks_handshake(&mut s)).await.is_err());
+            assert!(timeout(Duration::from_millis(250), socks_handshake(&mut s)).await.is_err());
 
             let (mut s2, _) = l.accept().await.unwrap();
             assert!(socks_handshake(&mut s2).await.is_err());
@@ -1488,7 +1509,7 @@ mod tests {
 
         let mut c1 = TcpStream::connect(addr).await.unwrap();
         c1.write_all(&[5]).await.unwrap();
-        sleep(Duration::from_millis(160)).await;
+        sleep(Duration::from_millis(400)).await;
         drop(c1);
 
         let mut c2 = TcpStream::connect(addr).await.unwrap();

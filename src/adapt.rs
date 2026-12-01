@@ -1015,9 +1015,7 @@ fn load_state(path: &str) -> Option<Learned> {
 }
 
 pub fn write_state_atomic(path: &str, text: &str) -> std::io::Result<()> {
-    let tmp = format!("{path}.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    crate::util::write_atomic(path, text.as_bytes(), 0o644)
 }
 
 /// Background ticker: runs the control step, logs transitions and persists learned patterns.

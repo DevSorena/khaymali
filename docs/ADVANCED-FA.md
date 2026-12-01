@@ -486,3 +486,15 @@ journalctl -u khaymali-entry -n 40 --no-pager
 7. `khaymali diagnose "reset after handshake"` برای یک حدس آفلاین از روی متن علامت.
 
 کارهایی که امنیت را سوراخ می‌کنند: `--allow-private` بی‌دلیل، SOCKS روی 0.0.0.0، metrics روی 0.0.0.0، NLP `active` بدون نگاه به لاگ، و گذاشتن کلید در یونیت systemd به‌صورت آرگومان (در ps دیده می‌شود). کلید را فقط در EnvironmentFile با مجوز 600 بگذارید.
+
+## شرایط فیلترینگ سخت (پنجره‌های کوتاه اینترنت)
+
+| متغیر / گزینه | کار |
+| --- | --- |
+| `KHAYMALI_FRAGMENT=off` | خاموش کردن تکه‌تکه‌کردن ClientHello (پیش‌فرض روشن است؛ در برابر DPIهایی که SNI را در اولین بسته می‌خوانند و TCP را سرهم نمی‌کنند) |
+| `--camo-sni a.com,b.com,c.com` | چند SNI؛ هر اتصال یکی را تصادفی انتخاب می‌کند. سرور نیاز به تغییر ندارد |
+| `KHAYMALI_NETWATCH=off` | خاموش کردن مانیتور بازگشت اینترنت (وقتی تانل قطع است، پورت TCP اگزیت‌ها را حدود هر ثانیه SYN-probe می‌کند و با پاسخ، dialerهای در حال backoff را بیدار می‌کند) |
+| `KHAYMALI_NETWATCH_TARGETS=ip:port,...` | هدف‌های probe اضافه (برای اگزیت‌های فقط-UDP لازم است) |
+| `KHAYMALI_DNS_CACHE_SECS=N` | زمان کش DNS اگزیت (پیش‌فرض ۳۰؛ `0` = خاموش) |
+
+متریک‌های جدید: `khaymali_tunnel_up`، `khaymali_last_outage_seconds`، `khaymali_last_resume_ms`، `khaymali_netwatch_wakes_total`.

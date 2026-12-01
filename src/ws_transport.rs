@@ -433,10 +433,14 @@ pub async fn connect_wss(
     connect_timeout: Duration,
 ) -> Result<BoxRw> {
     let clean = addr.strip_prefix("wss://").unwrap_or(addr);
-    let tcp = timeout(connect_timeout, TcpStream::connect(clean)).await??;
+    let tcp = timeout(
+        connect_timeout,
+        crate::util::connect_race(clean, std::time::Duration::from_millis(250)),
+    )
+    .await??;
     link::tune(&tcp);
     let tls_stream = timeout(connect_timeout, camo::client(tcp, camo_cfg)).await??;
-    let host_hdr = if camo_cfg.sni.is_empty() { clean } else { camo_cfg.sni.as_str() };
+    let host_hdr = if camo_cfg.sni.is_empty() { clean } else { crate::camo::first_sni(&camo_cfg.sni) };
     timeout(
         connect_timeout,
         client_upgrade(tls_stream, host_hdr, &camo_cfg.secret, true),

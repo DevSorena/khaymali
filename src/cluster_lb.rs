@@ -272,7 +272,13 @@ impl LbPoolRuntime {
     pub async fn serve_tcp(self: Arc<Self>, listener: TcpListener) -> Result<()> {
         let active = Arc::new(AtomicUsize::new(0));
         loop {
-            let (mut client, peer) = listener.accept().await?;
+            let (mut client, peer) = match listener.accept().await {
+                Ok(v) => v,
+                Err(e) => {
+                    crate::util::accept_error_pause(&e).await;
+                    continue;
+                }
+            };
             let pool = self.clone();
             let act = active.clone();
             tokio::spawn(async move {

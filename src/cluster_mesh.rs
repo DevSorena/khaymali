@@ -1045,7 +1045,13 @@ impl MeshNode {
     /// Serves `/_hc/hello`, `/_hc/beat`, and `/_hc/adopt` on an already-bound `TcpListener`.
     pub async fn serve_listener(self: Arc<Self>, listener: TcpListener) -> Result<()> {
         loop {
-            let (stream, peer_addr) = listener.accept().await?;
+            let (stream, peer_addr) = match listener.accept().await {
+                Ok(v) => v,
+                Err(e) => {
+                    crate::util::accept_error_pause(&e).await;
+                    continue;
+                }
+            };
             let node = self.clone();
             tokio::spawn(async move {
                 let _ = node.handle_http_conn(stream, peer_addr).await;

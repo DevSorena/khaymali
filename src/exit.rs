@@ -122,6 +122,7 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
     if let Some(sock) = cfg.control.clone() {
         tokio::spawn(control::serve(sock, ctl.clone()));
     }
+    control::spawn_signal_handler(ctl.clone());
 
     let cfg = Arc::new(cfg);
     let replay = Arc::new(Replay::new());
@@ -257,7 +258,10 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                 tokio::select! {
                     _ = ctl_w.drain_notify.notified() => break,
                     res = wl.accept() => {
-                        let Ok((tcp, peer)) = res else { continue };
+                        let Ok((tcp, peer)) = res else {
+                            sleep(Duration::from_millis(100)).await;
+                            continue;
+                        };
                         let Ok(permit) = conn_sem_w.clone().try_acquire_owned() else { drop(tcp); continue; };
                         let (wl_c, cfg_c, pq_c, sr_c) = (wl.clone(), cfg_w.clone(), peer_quota_w.clone(), sreg_w.clone());
                         tokio::spawn(async move {
@@ -291,7 +295,10 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                 tokio::select! {
                     _ = ctl_w.drain_notify.notified() => break,
                     res = wl.accept() => {
-                        let Ok((tcp, peer)) = res else { continue };
+                        let Ok((tcp, peer)) = res else {
+                            sleep(Duration::from_millis(100)).await;
+                            continue;
+                        };
                         let Ok(permit) = conn_sem_w.clone().try_acquire_owned() else { drop(tcp); continue; };
                         let (wl_c, cfg_c, pq_c, sr_c) = (wl.clone(), cfg_w.clone(), peer_quota_w.clone(), sreg_w.clone());
                         tokio::spawn(async move {
@@ -360,7 +367,13 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                 return Ok(());
             }
             res = l.accept() => {
-                let (s, peer) = res?;
+                let (s, peer) = match res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        crate::util::accept_error_pause(&e).await;
+                        continue;
+                    }
+                };
                 let Ok(pre_permit) = preauth_sem.clone().try_acquire_owned() else {
                     drop(s);
                     continue;

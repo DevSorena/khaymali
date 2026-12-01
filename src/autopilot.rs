@@ -151,10 +151,7 @@ impl State {
     }
 
     pub fn save(&self, path: &str) {
-        let tmp = format!("{path}.tmp");
-        if std::fs::write(&tmp, self.to_text()).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let _ = crate::util::write_atomic(path, self.to_text().as_bytes(), 0o644);
     }
 }
 

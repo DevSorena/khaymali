@@ -165,7 +165,7 @@ fn usage() {
   khaymali light [--config PATH]        run Khaymali Light data plane
   khaymali check-code <HEX_PUBKEY>      print UI tag, 12-char check code & full SHA-256 fingerprint
   khaymali join-code --endpoint HOST:PORT --exit-pub PUB [--transport auto|udp|ktunnel|camo|tcp]
-                     [--camo-sni NAME] [--camo-secret HEX] [--forward 443,2052]
+                     [--camo-sni NAME[,NAME2,...]] [--camo-secret HEX] [--forward 443,2052]
   khaymali parse-join <JOIN_CODE>       decode a khaymali://v1?... join code into CLI flags
   khaymali status [--control SOCK]      query live status from running service control socket
   khaymali brief [--control SOCK]       live brief: intelligence + autopilot + paths (after setup)
@@ -252,6 +252,7 @@ fn adapt_state_path(a: &Args, role: &str) -> Option<String> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    stats::init_process_start();
     // `khaymali status | head`, `... | grep -q`: when the reader closes early, Rust's `println!`
     // panics with "Broken pipe" and prints a backtrace. A closed pipe on the main thread is not an
     // error worth a panic, so leave quietly (worker-thread panics keep the default handler).

@@ -93,6 +93,7 @@ pub async fn run(cfg: BridgeCfg) -> Result<()> {
     if let Some(sock) = cfg.control.clone() {
         tokio::spawn(control::serve(sock, ctl.clone()));
     }
+    control::spawn_signal_handler(ctl.clone());
 
     let cfg = Arc::new(cfg);
     let mut hs = vec![];

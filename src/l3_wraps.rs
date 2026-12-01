@@ -193,7 +193,7 @@ impl PathMtuKeeper {
         if let Some(p) = std::path::Path::new(&self.state_file).parent() {
             let _ = std::fs::create_dir_all(p);
         }
-        std::fs::write(&self.state_file, format!("{clamped}\n"))?;
+        crate::util::write_atomic(&self.state_file, format!("{clamped}\n").as_bytes(), 0o644)?;
         Ok(clamped)
     }
 

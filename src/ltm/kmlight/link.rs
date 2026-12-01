@@ -113,12 +113,32 @@ impl Link {
         net_to_tun(link)
     }
 
-    fn set_peer_v4(&self, addr: SocketAddr) {
-        if let SocketAddr::V4(v4) = addr {
-            let ip = u32::from(*v4.ip());
-            let packed = ((ip as u64) << 32) | (v4.port() as u64);
-            self.peer_v4.store(packed, Ordering::Release);
-            self.peer_set.store(true, Ordering::Release);
+    /// Pin the server-side return peer on the *first* authenticated packet.
+    /// Subsequent packets from a different IP:port are rejected so a captured
+    /// static token cannot redirect the tunnel (on-path peer hijack).
+    /// Returns true when `addr` is the accepted peer (or was just pinned).
+    fn accept_or_pin_peer_v4(&self, addr: SocketAddr) -> bool {
+        let SocketAddr::V4(v4) = addr else {
+            return false;
+        };
+        let ip = u32::from(*v4.ip());
+        let packed = ((ip as u64) << 32) | (v4.port() as u64);
+        if self.peer_set.load(Ordering::Acquire) {
+            return self.peer_v4.load(Ordering::Acquire) == packed;
+        }
+        // First-writer wins. A lost race still ends with one pinned peer.
+        match self
+            .peer_v4
+            .compare_exchange(0, packed, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => {
+                self.peer_set.store(true, Ordering::Release);
+                true
+            }
+            Err(existing) => {
+                self.peer_set.store(true, Ordering::Release);
+                existing == packed
+            }
         }
     }
 
@@ -264,8 +284,10 @@ fn net_to_tun(link: Arc<Link>) -> Result<()> {
             continue;
         }
         if link.cfg.role == "server" {
-            // Learn / refresh peer without locking the hot path.
-            link.set_peer_v4(src);
+            // Pin peer on first valid packet; reject hijack attempts thereafter.
+            if !link.accept_or_pin_peer_v4(src) {
+                continue;
+            }
         }
         if n == HEADER_LEN {
             continue; // keepalive

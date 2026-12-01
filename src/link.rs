@@ -52,12 +52,26 @@ pub fn keygen() -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((kp.private, kp.public))
 }
 
+/// Dead-peer budget: first keepalive probe after `KEEPALIVE_IDLE`, then `KEEPALIVE_PROBES` probes
+/// `KEEPALIVE_INTERVAL` apart. `TCP_USER_TIMEOUT` is set to the same total (RFC 5482 / Cloudflare
+/// guidance) so that a peer that vanishes while we still have unacknowledged data is also dropped
+/// after ~60 s instead of the kernel default of ~15 minutes of retransmissions.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const KEEPALIVE_PROBES: u32 = 3;
+
 pub fn tune(s: &TcpStream) {
     let _ = s.set_nodelay(true);
     let ka = socket2::TcpKeepalive::new()
-        .with_time(Duration::from_secs(30))
-        .with_interval(Duration::from_secs(10));
-    let _ = socket2::SockRef::from(s).set_tcp_keepalive(&ka);
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let ka = ka.with_retries(KEEPALIVE_PROBES);
+    let sock = socket2::SockRef::from(s);
+    let _ = sock.set_tcp_keepalive(&ka);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let _ = sock.set_tcp_user_timeout(Some(KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_PROBES));
 }
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, data: &[u8]) -> Result<()> {
@@ -132,10 +146,10 @@ impl BridgeReplayCache {
         if m.len() >= self.cap {
             let ttl = self.ttl;
             m.retain(|_, t| now.saturating_duration_since(*t) < ttl);
+            // Fail closed at the hard cap (same policy as camo::Replay): never
+            // evict a still-fresh entry to make room for a new one.
             if m.len() >= self.cap {
-                if let Some(oldest_k) = m.iter().min_by_key(|(_, &t)| t).map(|(&k, _)| k) {
-                    m.remove(&oldest_k);
-                }
+                return false;
             }
         }
         m.insert(key, now);

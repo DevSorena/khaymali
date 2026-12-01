@@ -261,7 +261,8 @@ pub fn validate_resolved_addrs(addrs: Vec<SocketAddr>, allow_private: bool) -> R
 }
 
 /// Resolve once with bounded timeout and return validated SocketAddrs (never re-resolve by hostname).
-pub async fn resolve_validated(
+/// Uncached primitive; most callers want [`resolve_validated`], which adds a short TTL cache.
+pub async fn resolve_validated_uncached(
     host: &str,
     port: u16,
     allow_private: bool,
@@ -275,6 +276,177 @@ pub async fn resolve_validated(
         .map_err(|_| anyhow::anyhow!("DNS lookup timeout"))??
         .collect();
     validate_resolved_addrs(resolved, allow_private)
+}
+
+type DnsKey = (String, u16, bool);
+type DnsCache = std::sync::Mutex<std::collections::HashMap<DnsKey, (std::time::Instant, Vec<SocketAddr>)>>;
+
+const DNS_CACHE_DEFAULT_TTL_SECS: u64 = 30;
+const DNS_CACHE_MAX_ENTRIES: usize = 1024;
+
+static DNS_CACHE: std::sync::OnceLock<DnsCache> = std::sync::OnceLock::new();
+
+/// Positive-result DNS cache TTL. `KHAYMALI_DNS_CACHE_SECS=0` disables the cache.
+fn dns_cache_ttl() -> Duration {
+    static TTL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    Duration::from_secs(*TTL.get_or_init(|| {
+        std::env::var("KHAYMALI_DNS_CACHE_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|v| v.min(3600))
+            .unwrap_or(DNS_CACHE_DEFAULT_TTL_SECS)
+    }))
+}
+
+/// Resolve + validate with a small bounded TTL cache.
+///
+/// The exit used to do a full DNS round trip for every proxied stream; browsers open dozens of
+/// streams to the same few hosts, so that was pure added latency. Only *validated* answers are
+/// cached (the key includes `allow_private`, so a permissive caller can never feed a strict one),
+/// failures are never cached, IP literals bypass the cache, and the lock is never held across an
+/// `.await`.
+pub async fn resolve_validated(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+    dns_timeout: Duration,
+) -> Result<Vec<SocketAddr>> {
+    let ttl = dns_cache_ttl();
+    if ttl.is_zero() || host.parse::<IpAddr>().is_ok() {
+        return resolve_validated_uncached(host, port, allow_private, dns_timeout).await;
+    }
+    let key: DnsKey = (host.to_ascii_lowercase(), port, allow_private);
+    let cache = DNS_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    {
+        let g = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, addrs)) = g.get(&key) {
+            if at.elapsed() < ttl {
+                return Ok(addrs.clone());
+            }
+        }
+    }
+    let addrs = resolve_validated_uncached(host, port, allow_private, dns_timeout).await?;
+    let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if g.len() >= DNS_CACHE_MAX_ENTRIES {
+        g.retain(|_, (at, _)| at.elapsed() < ttl);
+        if g.len() >= DNS_CACHE_MAX_ENTRIES {
+            g.clear();
+        }
+    }
+    g.insert(key, (std::time::Instant::now(), addrs.clone()));
+    Ok(addrs)
+}
+
+/// Orders resolved addresses for racing: alternate address families starting with the family the
+/// resolver preferred (RFC 8305 "Happy Eyeballs" interleaving), dropping duplicates.
+pub fn interleave_families(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let mut seen = std::collections::HashSet::new();
+    let addrs: Vec<SocketAddr> = addrs.into_iter().filter(|a| seen.insert(*a)).collect();
+    let first_v6 = addrs.first().map(|a| a.is_ipv6()).unwrap_or(false);
+    let (same, other): (Vec<SocketAddr>, Vec<SocketAddr>) =
+        addrs.into_iter().partition(|a| a.is_ipv6() == first_v6);
+    let (mut a, mut b) = (same.into_iter(), other.into_iter());
+    let mut out = Vec::new();
+    loop {
+        let (x, y) = (a.next(), b.next());
+        if x.is_none() && y.is_none() {
+            break;
+        }
+        out.extend(x);
+        out.extend(y);
+    }
+    out
+}
+
+/// TCP connect that does not let one dead address eat the whole connect timeout.
+///
+/// Under filtering it is common that one of an exit's addresses is black-holed (SYN dropped) while
+/// another works - typically the IPv4 address is blocked and the IPv6 one is not, or one of
+/// several A records is. `TcpStream::connect(&str)` tries addresses strictly one after another, so
+/// the first dead one burns the full timeout. Here the next address is started after `stagger`
+/// (or at once when an attempt fails fast); the first success wins and the rest are aborted.
+/// A single address behaves exactly like `TcpStream::connect`.
+pub async fn connect_race(addr: &str, stagger: Duration) -> std::io::Result<tokio::net::TcpStream> {
+    use tokio::net::TcpStream;
+    let resolved: Vec<SocketAddr> = lookup_host(addr).await?.collect();
+    let mut addrs = interleave_families(resolved);
+    addrs.truncate(8);
+    match addrs.len() {
+        0 => return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no addresses resolved")),
+        1 => return TcpStream::connect(addrs[0]).await,
+        _ => {}
+    }
+    let mut set = tokio::task::JoinSet::new();
+    let mut last_err: Option<std::io::Error> = None;
+    for a in addrs {
+        set.spawn(TcpStream::connect(a));
+        match timeout(stagger, set.join_next()).await {
+            Ok(Some(Ok(Ok(s)))) => return Ok(s),
+            Ok(Some(Ok(Err(e)))) => last_err = Some(e),
+            _ => {}
+        }
+    }
+    while let Some(r) = set.join_next().await {
+        match r {
+            Ok(Ok(s)) => return Ok(s),
+            Ok(Err(e)) => last_err = Some(e),
+            Err(_) => {}
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "all addresses failed")))
+}
+
+/// Pause policy for `accept()` errors.
+///
+/// A failed `accept` is almost never fatal: `ECONNABORTED` means one client vanished, and
+/// `EMFILE`/`ENFILE`/`ENOBUFS` mean the process is briefly out of descriptors or buffers. Treating
+/// those as fatal (`res?`) takes the whole listener down; ignoring them (`continue`) spins a core at
+/// 100% while the condition lasts. Per-connection errors just yield; resource errors back off 100 ms
+/// (log-rate-limited) so in-flight streams can finish and release descriptors.
+pub async fn accept_error_pause(e: &std::io::Error) {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted, TimedOut, WouldBlock};
+    if matches!(e.kind(), ConnectionAborted | ConnectionReset | Interrupted | TimedOut | WouldBlock) {
+        tokio::task::yield_now().await;
+    } else {
+        crate::stats::log_err_rl(&format!("[accept] {e} (resource pressure? backing off 100 ms)"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Durable atomic file replace: write a unique temp file (created with `mode` from the first byte),
+/// `fsync` it, `rename` over `path`, then `fsync` the parent directory. After a power cut or
+/// kernel panic readers see either the old or the new content, never a zero-length file.
+pub fn write_atomic(path: &str, data: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = std::path::Path::new(path);
+    let tmp = format!("{path}.tmp.{}", std::process::id());
+    let result = (|| -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(mode);
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut f = opts.open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return result;
+    }
+    #[cfg(unix)]
+    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
 }
 
 /// Sub-millisecond pacing accumulator with a hard burst bound.
@@ -445,5 +617,68 @@ mod tz_tests {
         assert_eq!(parse_utc_offset_min("0330"), None);
         assert_eq!(parse_utc_offset_min("+9900"), None);
         assert_eq!(parse_utc_offset_min("+03x0"), None);
+    }
+}
+
+#[cfg(test)]
+mod durability_and_dns_tests {
+    use super::*;
+
+    #[test]
+    fn write_atomic_replaces_content_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("khaymali-wa-{}-{}", std::process::id(), now_unix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state").to_string_lossy().to_string();
+        write_atomic(&path, b"one", 0o600).unwrap();
+        write_atomic(&path, b"two-longer", 0o600).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two-longer");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cached_resolver_still_rejects_private_targets() {
+        for _ in 0..3 {
+            let r = resolve_validated("localhost", 80, false, Duration::from_secs(2)).await;
+            assert!(r.is_err(), "private destination must stay rejected on cache hits too");
+        }
+    }
+
+    #[test]
+    fn interleave_alternates_families_and_dedups() {
+        let v4a: SocketAddr = "1.1.1.1:443".parse().unwrap();
+        let v4b: SocketAddr = "2.2.2.2:443".parse().unwrap();
+        let v6a: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v6b: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+        // resolver preferred v6 first
+        let out = interleave_families(vec![v6a, v6b, v4a, v4b, v4a]);
+        assert_eq!(out, vec![v6a, v4a, v6b, v4b]);
+        // resolver preferred v4 first
+        let out = interleave_families(vec![v4a, v4b, v6a]);
+        assert_eq!(out, vec![v4a, v6a, v4b]);
+        assert!(interleave_families(vec![]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn connect_race_reaches_a_live_listener() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let acc = tokio::spawn(async move { l.accept().await.map(|_| ()) });
+        let s = connect_race(&addr, Duration::from_millis(50)).await;
+        assert!(s.is_ok(), "{s:?}");
+        let _ = acc.await;
+    }
+
+    #[tokio::test]
+    async fn accept_pause_returns_quickly_for_peer_errors() {
+        let e = std::io::Error::from(std::io::ErrorKind::ConnectionAborted);
+        let t = std::time::Instant::now();
+        accept_error_pause(&e).await;
+        assert!(t.elapsed() < Duration::from_millis(50));
     }
 }
