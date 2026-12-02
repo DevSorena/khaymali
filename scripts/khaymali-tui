@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Khaymali Tunnel Interactive TUI Dashboard (zero external dependencies, Python 3 curses).
+"""Khaymali Tunnel Pro Interactive TUI Dashboard (zero external dependencies, Python 3 curses).
+
+Visual design fuses BackPack Premium's dark-crimson dual-pane TUI with C-Tunnel's categorized
+protocol catalog and Khaymali v0.28+ live Censorship Forensics & SBS-X Radio telemetry.
 
 Usage:
   khaymali-tui                                 # Auto-detect live control socket + metrics
-  khaymali-tui --metrics http://127.0.0.1:9100/metrics
+  khaymali-tui --metrics http://127.0.0.1:9109/metrics
   khaymali-tui --control /run/khaymali/entry.sock
   khaymali-tui --demo                          # Interactive preview with animated live traffic
+  khaymali-tui --tab forensics                 # Start directly on forensics|tunnels|forwards|nodes|catalog
 """
 import argparse
 import collections
@@ -32,10 +36,10 @@ DEFAULT_SOCKS = [
 DEFAULT_METRICS = [
     os.environ.get("KHAYMALI_METRICS_URL", ""),
     "http://127.0.0.1:9109/metrics",
+    "http://127.0.0.1:9110/metrics",
     "http://127.0.0.1:9111/metrics",
     "http://127.0.0.1:9100/metrics",
     "http://127.0.0.1:9090/metrics",
-    "http://127.0.0.1:9110/metrics",
 ]
 
 COND_NAMES = ["Normal", "Degraded", "Hostile", "Blackout", "Recovering"]
@@ -44,28 +48,58 @@ NLP_INTENTS = [
     "healthy", "early_rst", "byte_freeze", "pmtu_drop",
     "throttle", "route_or_dns_fail", "unrelated",
 ]
-CENSOR_REGIMES = [
-    "clean", "international_blackout", "tcp_rst_injection", "sni_tls_blocking",
-    "udp_throttling_or_drop", "pmtu_blackhole", "radio_burst_fading",
-    "bandwidth_throttle", "route_flap",
-]
-SBSX_PROFILES = ["wisp", "stealth", "rf", "blackout"]
+CENSOR_BADGES = {
+    0: ("CLEAN", "ok"),
+    1: ("BLACKOUT", "crit"),
+    2: ("DPI-RST", "crit"),
+    3: ("SNI-BLOCK", "crit"),
+    4: ("UDP-DROP", "warn"),
+    5: ("PMTU-DROP", "warn"),
+    6: ("RADIO-FADE", "warn"),
+    7: ("THROTTLE", "warn"),
+    8: ("ROUTE-FLAP", "warn"),
+}
 
 SIDEBAR_ITEMS = [
-    ("setup_iran", "Setup Iran"),
+    ("setup_iran",   "Setup Iran"),
     ("setup_kharej", "Setup Kharej"),
-    ("manage", "Manage"),
-    ("sbsx", "SBS-X & Radio"),
-    ("forensics", "Forensics & TG"),
-    ("intel", "Intel & Stealth"),
-    ("web_panel", "Metrics / Web"),
-    ("update", "Update"),
-    ("optimize", "Optimize"),
-    ("uninstall", "Uninstall"),
-    ("exit", "Exit"),
+    ("manage",       "Manage"),
+    ("sbsx",         "SBS-X Radio"),
+    ("forensics",    "Forensics"),
+    ("catalog",      "Catalog"),
+    ("optimize",     "Optimize"),
+    ("update",       "Update"),
+    ("uninstall",    "Uninstall"),
+    ("exit",         "Exit"),
 ]
 
-TABS = ["NODES", "CONNECTION TEST", "TUNNELS", "FORWARDED PORTS", "FORENSICS & SBS-X"]
+TABS = ["NODES", "CONN TEST", "TUNNELS", "FORWARDS", "FORENSICS", "CATALOG"]
+
+CATALOG_DIRECT = [
+    ("SBS-X & RADIO (GF(2^8) RS-FEC)", [
+        "sbsx://wisp", "sbsx://stealth", "sbsx://rf-kiss", "sbsx://blackout",
+        "sbsx://P1+P2", "udp+arq+fec", "kcp-fec", "quic-stream",
+    ]),
+    ("ENCRYPTED / ANTI-DPI", [
+        "auto://smart", "tcp+camo", "wss+camo", "ws-h2",
+        "ktunnel+mux", "spoof-wg", "ssh-bagher", "xray-reality",
+    ]),
+    ("L3 KERNEL TUNNELS", [
+        "tun-l3", "gre", "ipip", "6to4", "4in6",
+        "vxlan", "geneve", "wireguard", "kmlight",
+    ]),
+]
+
+CATALOG_REVERSE = [
+    ("REVERSE & RELAY CARRIERS", [
+        "reverse-entry", "bridge-relay", "egress-bridge", "frp:tcp/ws/kcp",
+        "backhaul:tcpmux", "backhaul:wss", "gre-backhaul", "ssh-fwd",
+    ]),
+    ("RESILIENCE & DISCOVERY", [
+        "session-resume", "ed25519-kb2", "dns-bootstrap", "autopilot-v2",
+        "predict-prewarm", "stealth-idle-mux", "censor-forensics", "tg-bot-proxy",
+    ]),
+]
 
 
 def fmt_bytes(b: float) -> str:
@@ -102,9 +136,25 @@ def fmt_uptime(secs: float) -> str:
     return f"{sec}s"
 
 
+def strip_uri_host_port(addr: str):
+    clean = addr.strip()
+    if "://" in clean:
+        clean = clean.split("://", 1)[1]
+    clean = clean.split("+", 1)[0].split(",", 1)[0].split(";", 1)[0].split("/", 1)[0]
+    if clean.startswith("[") and "]:" in clean:
+        h, p = clean[1:].split("]:", 1)
+        return h, p
+    if ":" in clean:
+        h, _, p = clean.rpartition(":")
+        return h, p
+    return clean, "443"
+
+
 def parse_prometheus(text: str):
     scalars, exits, ranks = {}, {}, {}
     for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
         m = re.match(r'^khaymali_exit_([a-z0-9_]+)\{addr="([^"]+)"\}\s+([0-9.\-]+)$', line)
         if m:
             exits.setdefault(m.group(2), {})[m.group(1)] = float(m.group(3))
@@ -119,7 +169,7 @@ def parse_prometheus(text: str):
     return scalars, exits, ranks
 
 
-def control_rpc(sock_path: str, payload: dict, timeout: float = 0.8):
+def control_rpc(sock_path: str, payload: dict, timeout: float = 0.6):
     if not sock_path or not os.path.exists(sock_path):
         return None
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -135,7 +185,7 @@ def control_rpc(sock_path: str, payload: dict, timeout: float = 0.8):
             chunks.append(buf)
             if b"\n" in buf:
                 break
-        raw = b"".join(chunks).decode("utf-8", "replace").strip()
+        raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
         return json.loads(raw) if raw else None
     except Exception:
         return None
@@ -152,7 +202,8 @@ def fetch_metrics(urls):
             continue
         try:
             with urllib.request.urlopen(url, timeout=0.6) as resp:
-                return url, parse_prometheus(resp.read().decode("utf-8", "replace"))
+                txt = resp.read().decode("utf-8", errors="replace")
+                return url, parse_prometheus(txt)
         except Exception:
             continue
     return None, ({}, {}, {})
@@ -170,9 +221,9 @@ class DataStore:
         self.recovery = {}
         self.adapt = {}
         self.censor = {}
-        self.sbsx_status = {}
-        self.ranks = {}
+        self.sbsx = {}
         self.scalars = {}
+        self.ranks = {}
         self.active_sock = None
         self.active_metrics = None
         self.prev_ts = None
@@ -181,8 +232,8 @@ class DataStore:
         self.tx_bps = 0.0
         self.rx_bps = 0.0
         self.peak_rx_bps = 0.0
-        self.hist_tx = collections.deque([0.0] * 48, maxlen=48)
-        self.hist_rx = collections.deque([0.0] * 48, maxlen=48)
+        self.hist_tx = collections.deque([0.0] * 56, maxlen=56)
+        self.hist_rx = collections.deque([0.0] * 56, maxlen=56)
         self.conn_test_log = []
         self._demo_rng = random.Random(42)
         self._demo_tick = 0
@@ -190,10 +241,10 @@ class DataStore:
             self._init_demo()
 
     def _init_demo(self):
-        for i in range(48):
-            wave = 0.55 + 0.35 * math.sin(i * 0.22) + self._demo_rng.uniform(-0.08, 0.08)
-            rx = max(8e6, min(102e6, wave * 90e6))
-            tx = max(3e6, rx * self._demo_rng.uniform(0.25, 0.42))
+        for i in range(56):
+            wave = 0.52 + 0.36 * math.sin(i * 0.22) + self._demo_rng.uniform(-0.08, 0.08)
+            rx = max(10e6, min(105e6, wave * 92e6))
+            tx = max(4e6, rx * self._demo_rng.uniform(0.24, 0.42))
             self.hist_tx.append(tx)
             self.hist_rx.append(rx)
         self.peak_rx_bps = 102.2e6
@@ -208,6 +259,7 @@ class DataStore:
         sock = next((p for p in sock_candidates if p and os.path.exists(p)), None)
         self.active_sock = sock
 
+        peer_code = ""
         if sock:
             st = control_rpc(sock, {"method": "status"})
             if st and st.get("ok"):
@@ -218,27 +270,24 @@ class DataStore:
             ad = control_rpc(sock, {"method": "adapt.status"})
             if ad and ad.get("ok"):
                 self.adapt = ad
-            cs = control_rpc(sock, {"method": "censor.status"})
-            if cs and cs.get("ok"):
-                self.censor = cs
-            sx = control_rpc(sock, {"method": "sbsx.status"})
-            if sx and sx.get("ok"):
-                self.sbsx_status = sx
+            cen = control_rpc(sock, {"method": "censor.status"})
+            if cen and cen.get("ok"):
+                self.censor = cen
+            sb = control_rpc(sock, {"method": "sbsx.status"})
+            if sb and sb.get("ok"):
+                self.sbsx = sb
             fw = control_rpc(sock, {"method": "forwards.list"})
             if fw and fw.get("ok"):
                 self.forwards = fw.get("forwards", [])
             peers = control_rpc(sock, {"method": "peers.list"})
-            peer_code = ""
             if peers and peers.get("peers"):
                 peer_code = peers["peers"][0].get("check_code", "")
-        else:
-            peer_code = ""
 
         m_candidates = [self.metrics_url] if self.metrics_url else DEFAULT_METRICS
-        m_url, (sc, ex_map, rank_map) = fetch_metrics(m_candidates)
+        m_url, (sc, ex_map, rk_map) = fetch_metrics(m_candidates)
         self.active_metrics = m_url
         self.scalars = sc
-        self.ranks = rank_map
+        self.ranks = rk_map
 
         up_b = self.status.get("bytes_up", sc.get("bytes_up_total", 0.0))
         dn_b = self.status.get("bytes_down", sc.get("bytes_down_total", 0.0))
@@ -254,12 +303,7 @@ class DataStore:
         self.prev_dn = dn_b
 
         role = str(self.status.get("role", "entry")).upper()
-        if role == "ENTRY":
-            role_tag = "IRAN"
-        elif role == "EXIT":
-            role_tag = "EXIT"
-        else:
-            role_tag = role[:6]
+        role_tag = "IRAN" if role == "ENTRY" else ("EXIT" if role == "EXIT" else role[:6])
         transport = str(self.status.get("transport", "tcp+mux"))
         uptime = self.status.get("uptime_secs", 0)
         carriers = int(self.status.get("mux_carriers", sc.get("mux_carriers_active", sc.get("links_ready", 0))))
@@ -275,13 +319,14 @@ class DataStore:
             n_up = max(1, sum(1 for v in ex_map.values() if v.get("up", 0) >= 1))
             for addr, info in sorted(ex_map.items()):
                 is_up = info.get("up", 0) >= 1
-                host_part, _, port_part = addr.rpartition(":")
+                host_part, port_part = strip_uri_host_port(addr)
+                scheme = addr.split("://", 1)[0] if "://" in addr else transport
                 tunnels.append({
                     "name": host_part or addr,
                     "addr": addr,
                     "port": port_part or "443",
                     "role": role_tag,
-                    "transport": transport,
+                    "transport": scheme,
                     "up": is_up,
                     "state": f"up {fmt_uptime(uptime)}" if (is_up and uptime) else ("up" if is_up else "down"),
                     "carriers": carriers if is_up else 0,
@@ -335,231 +380,209 @@ class DataStore:
         self.scalars = {
             "links_ready": 64, "streams_active": 57, "adapt_condition": 0,
             "adaptive_chunk_bytes": 14336, "nlp_last_intent": 0,
-            "nlp_actions_total": 2, "nlp_abstentions_total": 14,
-            "intelligence_mode": 0, "intelligence_predicted_severity": 12,
+            "nlp_actions_total": 4, "nlp_abstentions_total": 14,
+            "intelligence_mode": 1, "intelligence_predicted_severity": 24,
+            "intelligence_projected_severity": 31,
             "intelligence_path_score_tenths": 942, "intelligence_measured_goodput_kbps": 78400,
-            "sbsx_sessions_active": 4, "sbsx_fec_recovered_total": 18 + self._demo_tick,
-            "sbsx_cross_path_shards_total": 320 + self._demo_tick * 5,
-            "sbsx_roam_events_total": 2, "sbsx_replay_dropped_total": 1,
-            "sbsx_profile_active": 1, "censor_regime": 0, "censor_confidence": 94,
-            "censor_transitions_total": 2, "censor_alerts_sent_total": 2,
-            "predict_prewarm_active": 0, "stealth_idle_mux_closed_total": 3,
-        }
-        self.censor = {
-            "ok": True, "regime": "clean", "confidence": 94, "severity": 8,
-            "recommended_carrier": "sbsx", "recommended_sbsx_profile": "stealth",
-            "loss_pct": 0.4, "rtt_ms": 62.0, "jitter_ms": 3.1, "resets_last_min": 0,
-            "transitions_total": 2, "alerts_sent": 2,
-            "history": [{"from": "radio_burst_fading", "to": "clean", "confidence": 94}],
-        }
-        self.sbsx_status = {
-            "ok": True, "sessions_active": 4, "active_profile": "stealth",
-            "recommended_profile": "wisp", "fec_recovered_total": 18 + self._demo_tick,
-            "cross_path_shards_total": 320 + self._demo_tick * 5,
-            "roam_events_total": 2, "replay_dropped_total": 1,
-            "hint_loss_pm": 4, "hint_rtt_ms": 62, "hint_pressure": 0.12,
+            "censor_regime": 2, "censor_confidence": 94, "censor_transitions_total": 3,
+            "censor_alerts_sent_total": 2, "predict_prewarm_active": 1,
+            "sbsx_sessions_active": 6, "sbsx_fec_recovered_total": 148,
+            "sbsx_cross_path_shards_total": 912, "sbsx_roam_events_total": 3,
+            "sbsx_replay_dropped_total": 2, "stealth_idle_mux_closed_total": 1,
         }
         self.ranks = {
-            "sbsx": {"score": 92.5, "ok_ratio": 0.992},
-            "wss": {"score": 84.0, "ok_ratio": 0.960},
-            "ktunnel": {"score": 79.5, "ok_ratio": 0.910},
-            "udp": {"score": 68.0, "ok_ratio": 0.810},
-            "tcp": {"score": 54.0, "ok_ratio": 0.650},
+            "sbsx":    {"score": 94.5, "ok_ratio": 0.985},
+            "wss":     {"score": 82.0, "ok_ratio": 0.910},
+            "ktunnel": {"score": 76.5, "ok_ratio": 0.860},
+            "udp":     {"score": 54.0, "ok_ratio": 0.620},
+            "tcp":     {"score": 28.0, "ok_ratio": 0.240},
         }
-        self.status = {"role": "entry", "transport": "auto(sbsx/wss/tcp)", "version": "0.28.0", "uptime_secs": 10800 + self._demo_tick}
+        self.status = {"role": "entry", "transport": "sbsx+rs-fec", "version": "0.28.0", "uptime_secs": 10800 + self._demo_tick}
         self.recovery = {
-            "pattern": "healthy", "action": "keep", "chunk_bytes": 14336, "pacing_us": 0,
-            "nlp_intent": "healthy", "nlp_action": "keep_normal", "nlp_confidence": 0.96,
-            "intelligence_mode": "normal", "predicted_severity": 12, "projected_severity": 14,
-            "intelligence_path_score": 94.2, "measured_goodput_kbps": 78400.0, "measured_jitter_ms": 3.1,
+            "pattern": "early_reset", "action": "enable_pacing", "confidence": 94,
+            "chunk_bytes": 4096, "pacing_us": 450, "loss_pct": 1.40,
+            "nlp_intent": "early_rst", "nlp_action": "reduce_chunk_size",
+            "intelligence_mode": "watch", "predicted_severity": 24, "projected_severity": 31,
+        }
+        self.censor = {
+            "ok": True, "regime": "tcp_rst_injection", "confidence": 94, "severity": 82,
+            "recommended_carrier": "sbsx", "recommended_sbsx_profile": "stealth",
+            "loss_pct": 1.4, "rtt_ms": 64.0, "jitter_ms": 4.2, "resets_last_min": 8,
+            "summary_fa": "DPI TCP RST injection active on port 443; SBS-X stealth unaffected.",
+            "auto_action_fa": "Switched SBS-X to HostileStealth (heavy pad + preflight junk) and demoted plain TCP.",
+            "operator_hint_fa": "Keep sbsx:// or wss:// active; dual-path parity recommended.",
+            "history": [
+                {"ts": int(time.time()) - 120, "from": "clean", "to": "tcp_rst_injection", "confidence": 94},
+                {"ts": int(time.time()) - 1800, "from": "radio_burst_fading", "to": "clean", "confidence": 88},
+            ],
+        }
+        self.sbsx = {
+            "ok": True, "sessions_active": 6, "active_profile": "stealth",
+            "recommended_profile": "stealth", "fec_recovered_total": 148,
+            "cross_path_shards_total": 912, "roam_events_total": 3,
+            "replay_dropped_total": 2, "hint_loss_pm": 14, "hint_rtt_ms": 64, "hint_pressure": 0.82,
         }
         self.tunnels = [
             {
-                "name": "amsterdam", "addr": "198.51.100.10:8443", "port": "8443", "role": "IRAN",
+                "name": "amsterdam", "addr": "10.0.0.1:443", "port": "443", "role": "IRAN",
                 "transport": "udp+fec", "up": False, "state": "stopped", "carriers": 0, "streams": 0,
                 "rtt_ms": 0.0, "jitter_ms": 0.0, "loss_pct": 0.0, "tx_bps": 0.0, "rx_bps": 0.0,
-                "bytes_up": 12e9, "bytes_down": 88e9, "uptime_secs": 0, "check_code": "A4K9-2P1X",
-                "forwards": "2053/udp",
+                "bytes_up": 0, "bytes_down": 0, "uptime_secs": 0, "check_code": "A1F9-K2", "forwards": "-",
             },
             {
-                "name": "frankfurt", "addr": "203.0.113.42:8443", "port": "8443", "role": "IRAN",
-                "transport": "faketls+mux", "up": True, "state": "up 3h 0m", "carriers": 4, "streams": 46,
-                "rtt_ms": 84.0, "jitter_ms": 3.1, "loss_pct": 0.40, "tx_bps": tx1, "rx_bps": rx1,
-                "bytes_up": 412.0 * (1024 ** 3), "bytes_down": 1.9 * (1024 ** 4), "uptime_secs": 10800,
-                "check_code": "6Y0-M4S", "forwards": "443 2053/udp 8080=80",
+                "name": "frankfurt", "addr": "10.0.0.2:4443", "port": "4443", "role": "IRAN",
+                "transport": "sbsx+rs-fec", "up": True, "state": f"up {fmt_uptime(10800 + self._demo_tick)}",
+                "carriers": 4, "streams": 46, "rtt_ms": 64.0, "jitter_ms": 3.1, "loss_pct": 0.40,
+                "tx_bps": tx1, "rx_bps": rx1, "bytes_up": 412e9, "bytes_down": 1.9e12,
+                "uptime_secs": 10800 + self._demo_tick, "check_code": "6Y0-M4S",
+                "forwards": "443 2053/udp 8080=80",
             },
             {
-                "name": "helsinki", "addr": "203.0.113.88:443", "port": "443", "role": "IRAN",
-                "transport": "tcpmux", "up": True, "state": "up 1d 2h", "carriers": 4, "streams": 11,
-                "rtt_ms": 61.0, "jitter_ms": 1.8, "loss_pct": 0.10, "tx_bps": tx2, "rx_bps": rx2,
-                "bytes_up": 95.2 * (1024 ** 3), "bytes_down": 640.0 * (1024 ** 3), "uptime_secs": 93600,
-                "check_code": "9R2-Q7L", "forwards": "2000-2010",
+                "name": "helsinki", "addr": "10.0.0.3:443", "port": "443", "role": "IRAN",
+                "transport": "wss+camo", "up": True, "state": "up 1d 2h", "carriers": 4, "streams": 11,
+                "rtt_ms": 71.0, "jitter_ms": 2.4, "loss_pct": 0.12, "tx_bps": tx2, "rx_bps": rx2,
+                "bytes_up": 92e9, "bytes_down": 310e9, "uptime_secs": 93600,
+                "check_code": "9B2-X7Q", "forwards": "2000-2010",
             },
         ]
         self.forwards = [
             {
                 "port": "443", "proto": "tcp", "name": "VLESS", "tunnel": "frankfurt",
                 "target": "127.0.0.1:443", "failover": "helsinki", "state": "on", "users": 38,
-                "bytes_up": 80 * (1024 ** 3), "bytes_down": 332 * (1024 ** 3),
-                "quota_bytes": 1024 ** 4, "rate_bps": 100_000_000, "counted_since": 1791046800,
-                "tx_bps": 16.8e6, "rx_bps": 78.4e6,
+                "bytes_up": 120e9, "bytes_down": 292e9, "quota_bytes": 1e12, "rate_bps": 100e6,
+                "tx_bps": 16.8e6, "rx_bps": 78.4e6, "counted_since": int(time.time()) - 86400 * 3,
                 "active_users": [
-                    {"peer": "5.120.44.18:51522", "proto": "tcp", "age_secs": 180, "bytes_up": 150 * 1048576, "bytes_down": 2 * 1073741824, "tx_bps": 3.6e6, "rx_bps": 32.0e6},
-                    {"peer": "91.98.12.7:40211", "proto": "tcp", "age_secs": 240, "bytes_up": 120 * 1048576, "bytes_down": int(1.6 * 1073741824), "tx_bps": 2.9e6, "rx_bps": 25.6e6},
-                    {"peer": "2.180.9.66:61033", "proto": "tcp", "age_secs": 300, "bytes_up": 90 * 1048576, "bytes_down": int(1.2 * 1073741824), "tx_bps": 2.2e6, "rx_bps": 19.2e6},
-                    {"peer": "151.238.4.90:33012", "proto": "tcp", "age_secs": 360, "bytes_up": 60 * 1048576, "bytes_down": 800 * 1048576, "tx_bps": 1.4e6, "rx_bps": 12.8e6},
-                    {"peer": "37.32.15.200:52001", "proto": "tcp", "age_secs": 420, "bytes_up": 30 * 1048576, "bytes_down": 400 * 1048576, "tx_bps": 720e3, "rx_bps": 6.4e6},
+                    {"peer": "5.120.44.18:51522", "proto": "tcp", "age_secs": 180, "tx_bps": 3.6e6, "rx_bps": 32.0e6, "bytes_up": 150e6, "bytes_down": 2.0e9},
+                    {"peer": "91.98.12.7:40211", "proto": "tcp", "age_secs": 240, "tx_bps": 2.9e6, "rx_bps": 25.6e6, "bytes_up": 120e6, "bytes_down": 1.6e9},
+                    {"peer": "2.180.9.66:61033", "proto": "tcp", "age_secs": 300, "tx_bps": 2.2e6, "rx_bps": 19.2e6, "bytes_up": 90e6, "bytes_down": 1.2e9},
                 ],
             },
             {
                 "port": "2053/udp", "proto": "udp", "name": "Games", "tunnel": "frankfurt",
                 "target": "127.0.0.1:2053", "failover": "helsinki", "state": "on", "users": 6,
-                "bytes_up": 4 * (1024 ** 3), "bytes_down": 14 * (1024 ** 3),
-                "quota_bytes": 0, "rate_bps": 0, "counted_since": 1791046800,
-                "tx_bps": 2.4e6, "rx_bps": 7.2e6, "active_users": [],
+                "bytes_up": 4e9, "bytes_down": 14e9, "quota_bytes": 0, "rate_bps": 0,
+                "tx_bps": 2.4e6, "rx_bps": 7.2e6, "counted_since": int(time.time()) - 36000,
+                "active_users": [],
             },
             {
                 "port": "8080=80", "proto": "tcp", "name": "Mirror", "tunnel": "frankfurt",
                 "target": "127.0.0.1:80", "failover": "-", "state": "quota reached", "users": 0,
-                "bytes_up": 10 * (1024 ** 3), "bytes_down": int(40.2 * (1024 ** 3)),
-                "quota_bytes": 50 * (1024 ** 3), "rate_bps": 0, "counted_since": 1791046800,
-                "tx_bps": 0.0, "rx_bps": 0.0, "active_users": [],
+                "bytes_up": 12e9, "bytes_down": 38.2e9, "quota_bytes": 50e9, "rate_bps": 0,
+                "tx_bps": 0.0, "rx_bps": 0.0, "counted_since": int(time.time()) - 90000,
+                "active_users": [],
             },
             {
                 "port": "2000-2010", "proto": "tcp", "name": "-", "tunnel": "helsinki",
                 "target": "127.0.0.1:2000", "failover": "-", "state": "on", "users": 11,
-                "bytes_up": int(1.4 * (1024 ** 3)), "bytes_down": int(5.4 * (1024 ** 3)),
-                "quota_bytes": 0, "rate_bps": 0, "counted_since": 1791046800,
-                "tx_bps": 3.2e6, "rx_bps": 20.0e6, "active_users": [],
+                "bytes_up": 1.2e9, "bytes_down": 5.6e9, "quota_bytes": 0, "rate_bps": 0,
+                "tx_bps": 3.2e6, "rx_bps": 20.0e6, "counted_since": int(time.time()) - 14400,
+                "active_users": [],
             },
         ]
 
 
-ASCII_MAP = {"│": "|", "─": "-", "↑": "^", "↓": "v", "▎": ">", "●": "*", "█": "#",
-             "○": "o", "━": "=", "■": "#", "…": "...", "‰": "/1000", "↑↓": "^v", "±": "+-"}
-USE_ASCII = os.environ.get("KHAYMALI_ASCII") == "1" or "UTF-8" not in (
-    os.environ.get("LC_ALL") or os.environ.get("LC_CTYPE") or os.environ.get("LANG") or "").upper().replace("UTF8", "UTF-8")
+USE_ASCII = False
+ASCII_MAP = str.maketrans({
+    "■": "#", "●": "*", "○": "o", "▎": "|", "│": "|", "─": "-", "━": "=",
+    "█": "#", "↑": "^", "↓": "v", "…": ".", "·": ".", "→": "->",
+})
 
 
 def to_ascii(s: str) -> str:
-    if not USE_ASCII:
-        return s
-    for k, v in ASCII_MAP.items():
-        s = s.replace(k, v)
-    return s.encode("ascii", "replace").decode()
+    return s.translate(ASCII_MAP) if USE_ASCII else s
 
 
-def safe_add(win, y, x, text, attr=0, max_w=None):
+def safe_add(win, y: int, x: int, text: str, attr=0, max_w=None):
     h, w = win.getmaxyx()
     if y < 0 or y >= h or x >= w:
         return
-    limit = (w - x - 1) if max_w is None else min(max_w, w - x - 1)
+    text = to_ascii(text)
+    if x < 0:
+        text = text[-x:]
+        x = 0
+    limit = w - x - 1 if max_w is None else min(max_w, w - x - 1)
     if limit <= 0:
         return
     try:
-        win.addstr(y, x, to_ascii(str(text))[:limit], attr)
+        win.addnstr(y, x, text, limit, attr)
     except curses.error:
         pass
 
 
-def draw_box_hline(win, y, x, length, attr):
-    safe_add(win, y, x, "─" * max(0, length), attr)
+def draw_box_hline(win, y: int, x: int, length: int, attr):
+    if length > 0:
+        safe_add(win, y, x, "─" * length, attr)
 
 
-MANAGER = shutil.which("khaymali-manager") or "/usr/local/bin/khaymali-manager"
+def draw_bar(win, y: int, x: int, width: int, frac: float, fg_attr, bg_attr):
+    frac = max(0.0, min(1.0, frac))
+    filled = int(round(frac * width))
+    if filled > 0:
+        safe_add(win, y, x, "━" * filled, fg_attr)
+    if width - filled > 0:
+        safe_add(win, y, x + filled, "─" * (width - filled), bg_attr)
 
 
 def manager(stdscr, *args):
-    """Run a khaymali-manager sub-command full-screen, then return to the dashboard."""
-    if not os.path.exists(MANAGER):
-        run_shell_interactive(stdscr, ["bash", "-c", "echo 'khaymali-manager not installed'"])
+    mgr = shutil.which("khaymali-manager") or "/usr/local/bin/khaymali-manager"
+    if not os.path.exists(mgr):
         return
-    run_shell_interactive(stdscr, [MANAGER, *args])
+    run_shell_interactive(stdscr, [mgr, *args], pause=True)
 
 
 def current_role(store) -> str:
-    return str(store.status.get("role", "")).lower() or next(
-        (r for r in ("entry", "exit", "bridge") if os.path.exists(f"/etc/khaymali/{r}.conf")), "entry")
+    r = str(store.status.get("role", "entry")).lower()
+    return r if r in ("exit", "entry", "bridge") else "entry"
 
 
 def run_shell_interactive(stdscr, cmd_list, pause=True):
+    curses.def_prog_mode()
     curses.endwin()
-    os.system("clear")
     try:
-        subprocess.run(cmd_list, check=False)
-    except Exception as e:
-        print(f"Error: {e}")
-    if pause:
-        input("\nPress Enter to return to Khaymali TUI...")
-    stdscr.clear()
-    stdscr.refresh()
+        subprocess.run(cmd_list)
+        if pause:
+            input("\nPress Enter to return to Khaymali Pro TUI...")
+    finally:
+        curses.reset_prog_mode()
+        stdscr.refresh()
 
 
-def wizard_setup(stdscr, role: str):
-    curses.endwin()
-    os.system("clear")
-    print(f"=== Khaymali Setup: {'Iran (Entry)' if role == 'entry' else 'Kharej (Exit)'} ===\n")
-    kbin = shutil.which("khaymali") or "/usr/local/bin/khaymali"
-    if not os.path.exists(kbin):
-        print("khaymali binary not found in PATH.")
-        input("\nPress Enter to return...")
-        return
-    kp = subprocess.check_output([kbin, "keygen"], text=True)
-    priv = next((l.split()[1] for l in kp.splitlines() if "private" in l.lower()), "")
-    pub = next((l.split()[1] for l in kp.splitlines() if "public" in l.lower()), "")
-    print(kp)
-    if role == "exit":
-        listen = input("Listen address [0.0.0.0:443]: ").strip() or "0.0.0.0:443"
-        allow = input("Entry PUBLIC key to allow (64 hex): ").strip()
-        metrics = input("Metrics bind [127.0.0.1:9110]: ").strip() or "127.0.0.1:9110"
-        if allow and os.geteuid() == 0:
-            os.makedirs("/etc/khaymali", mode=0o700, exist_ok=True)
-            env_path = "/etc/khaymali/exit.env"
-            with open(env_path, "w") as f:
-                f.write(f"KHAYMALI_KEY={priv}\nKHAYMALI_ALLOW_ENTRY_PUB={allow}\nKHAYMALI_LISTEN={listen}\nKHAYMALI_METRICS={metrics}\n")
-            os.chmod(env_path, 0o600)
-            print(f"\nSaved {env_path} (mode 600).")
-            print(f"Exit Public Key (copy to Iran server): {pub}")
-        else:
-            print("\nRun manually on Exit:")
-            print(f"  KHAYMALI_KEY={priv} khaymali exit --listen {listen} --allow <ENTRY_PUB> --metrics {metrics} --control /run/khaymali/exit.sock")
-    else:
-        exit_addr = input("Kharej (Exit) IP:PORT (e.g. 203.0.113.10:443): ").strip()
-        exit_pub = input("Kharej (Exit) PUBLIC key (64 hex): ").strip()
-        socks = input("Local SOCKS5 [127.0.0.1:1080]: ").strip() or "127.0.0.1:1080"
-        pool = input("Pool size [32]: ").strip() or "32"
-        metrics = input("Metrics bind [127.0.0.1:9100]: ").strip() or "127.0.0.1:9100"
-        if exit_addr and exit_pub and os.geteuid() == 0:
-            os.makedirs("/etc/khaymali", mode=0o700, exist_ok=True)
-            env_path = "/etc/khaymali/entry.env"
-            with open(env_path, "w") as f:
-                f.write(f"KHAYMALI_KEY={priv}\nKHAYMALI_EXIT={exit_addr}\nKHAYMALI_EXIT_PUB={exit_pub}\nKHAYMALI_SOCKS={socks}\nKHAYMALI_POOL={pool}\nKHAYMALI_METRICS={metrics}\nKHAYMALI_NLP_MODE=shadow\n")
-            os.chmod(env_path, 0o600)
-            print(f"\nSaved {env_path} (mode 600).")
-            print(f"Entry Public Key (add to Exit --allow): {pub}")
-        else:
-            print("\nRun manually on Entry:")
-            print(f"  KHAYMALI_KEY={priv} khaymali entry --exit {exit_addr or '<EXIT_IP:443>'} --exit-pub {exit_pub or '<EXIT_PUB>'} --socks {socks} --pool {pool} --metrics {metrics} --control /run/khaymali/entry.sock")
-    input("\nPress Enter to return to Khaymali TUI...")
-    stdscr.clear()
-    stdscr.refresh()
+def censor_pill(store: DataStore):
+    code = int(store.scalars.get("censor_regime", -1))
+    conf = int(store.scalars.get("censor_confidence", 0))
+    if code < 0 and store.censor:
+        reg = str(store.censor.get("regime", "clean"))
+        conf = int(store.censor.get("confidence", 0))
+        rev = {
+            "clean": 0, "international_blackout": 1, "tcp_rst_injection": 2,
+            "sni_tls_blocking": 3, "udp_throttling_or_drop": 4, "pmtu_blackhole": 5,
+            "radio_burst_fading": 6, "bandwidth_throttle": 7, "route_flap": 8,
+        }
+        code = rev.get(reg, 0)
+    if code < 0:
+        return "IDLE", "dim"
+    label, sev = CENSOR_BADGES.get(code, ("UNKNOWN", "dim"))
+    if code == 0:
+        return "CLEAN", "ok"
+    return f"{label} {conf}%", sev
 
 
-def run_tui(stdscr, store: DataStore):
+def run_tui(stdscr, store: DataStore, start_tab: int = 2):
     curses.curs_set(0)
+    stdscr.keypad(True)
     stdscr.nodelay(True)
     stdscr.timeout(1000)
 
     curses.start_color()
     curses.use_default_colors()
-    # Color pairs matching the dark black + crimson red + muted gray palette
-    curses.init_pair(1, curses.COLOR_WHITE, -1)           # primary text
-    curses.init_pair(2, curses.COLOR_RED, -1)             # red accent / rx rate
-    curses.init_pair(3, curses.COLOR_WHITE, curses.COLOR_RED)  # active tab / role badge
-    curses.init_pair(4, curses.COLOR_BLACK, curses.COLOR_WHITE) # keycap highlight
-    curses.init_pair(5, curses.COLOR_GREEN, -1)           # ok / healthy
-    curses.init_pair(6, curses.COLOR_YELLOW, -1)          # warn / degraded
-    curses.init_pair(7, curses.COLOR_CYAN, -1)            # subtle info
+    # Dark obsidian + crimson red + crisp white + muted gray palette (BackPack + C-Tunnel aesthetic)
+    curses.init_pair(1, curses.COLOR_WHITE, -1)              # primary text
+    curses.init_pair(2, curses.COLOR_RED, -1)                # crimson accent / rx rate
+    curses.init_pair(3, curses.COLOR_WHITE, curses.COLOR_RED)# active tab / critical badge
+    curses.init_pair(4, curses.COLOR_BLACK, curses.COLOR_WHITE)# keycap highlight
+    curses.init_pair(5, curses.COLOR_GREEN, -1)              # ok / clean / live
+    curses.init_pair(6, curses.COLOR_YELLOW, -1)             # warn / degraded
+    curses.init_pair(7, curses.COLOR_BLACK, curses.COLOR_GREEN)# clean badge
 
     c_norm = curses.color_pair(1)
     c_dim = curses.color_pair(1) | curses.A_DIM
@@ -569,10 +592,11 @@ def run_tui(stdscr, store: DataStore):
     c_key = curses.color_pair(4)
     c_ok = curses.color_pair(5) | curses.A_BOLD
     c_warn = curses.color_pair(6) | curses.A_BOLD
+    c_ok_pill = curses.color_pair(7) | curses.A_BOLD
 
-    focus = "main"      # "sidebar" or "main"
-    sidebar_idx = 2     # Manage
-    tab_idx = 2         # TUNNELS
+    focus = "main"
+    sidebar_idx = 2  # Manage
+    tab_idx = max(0, min(start_tab, len(TABS) - 1))
     sel_tunnel = 1 if store.demo else 0
     sel_fwd = 0
     toast = ""
@@ -590,8 +614,8 @@ def run_tui(stdscr, store: DataStore):
         h, w = stdscr.getmaxyx()
         stdscr.erase()
 
-        if h < 18 or w < 72:
-            safe_add(stdscr, 1, 2, f"Terminal too small ({w}x{h}). Resize to at least 72x18. Press q to quit.", c_red)
+        if h < 18 or w < 76:
+            safe_add(stdscr, 1, 2, f"Terminal too small ({w}x{h}). Resize to at least 76x18. Press q to quit.", c_red)
             stdscr.refresh()
             ch = stdscr.getch()
             if ch in (ord("q"), ord("Q")):
@@ -600,26 +624,34 @@ def run_tui(stdscr, store: DataStore):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "unknown"
-        safe_add(stdscr, 1, 4, f"KHAYMALI TUNNEL v{ver}", c_bold)
-        c_reg_i = int(store.scalars.get("censor_regime", 0))
-        c_reg_s = store.censor.get("regime") or (CENSOR_REGIMES[c_reg_i] if 0 <= c_reg_i < len(CENSOR_REGIMES) else "clean")
-        c_conf = int(store.censor.get("confidence", store.scalars.get("censor_confidence", 0)))
-        c_lbl = f"NET:{c_reg_s.upper()}" + (f" {c_conf}%" if c_conf > 0 else "")
-        c_col = c_ok if c_reg_s == "clean" else (c_red if c_reg_s in ("international_blackout", "tcp_rst_injection", "sni_tls_blocking") else c_warn)
+        ver = store.status.get("version") or "0.28.0"
+        title = f"KHAYMALI PRO v{ver}"
+        safe_add(stdscr, 1, 4, title, c_bold)
+
+        # Live Censorship Forensics Pill in top bar
+        pill_txt, pill_sev = censor_pill(store)
+        pill_x = 4 + len(title) + 3
+        pill_attr = c_badge if pill_sev == "crit" else (c_ok_pill if pill_sev == "ok" else (c_warn if pill_sev == "warn" else c_dim))
+        safe_add(stdscr, 1, pill_x, f" {pill_txt} ", pill_attr)
+
+        # Optional SBS-X active profile pill
+        sbsx_prof = store.sbsx.get("active_profile")
+        if sbsx_prof and pill_x + len(pill_txt) + 22 < w - len(store.hostname) - 4:
+            safe_add(stdscr, 1, pill_x + len(pill_txt) + 4, f"SBS-X:{sbsx_prof}", c_dim)
+
         host_lbl = store.hostname
         safe_add(stdscr, 1, w - len(host_lbl) - 3, host_lbl, c_dim)
-        if w - len(host_lbl) - len(c_lbl) - 8 > 30:
-            safe_add(stdscr, 1, w - len(host_lbl) - len(c_lbl) - 6, c_lbl, c_col)
         draw_box_hline(stdscr, 2, 1, w - 2, c_dim)
 
         # ---- Left Sidebar ----
-        sb_w = 21
+        sb_w = 20
         for y in range(3, h - 3):
             safe_add(stdscr, y, sb_w, "│", c_dim)
 
         for idx, (key, label) in enumerate(SIDEBAR_ITEMS):
             y = 4 + idx
+            if y >= h - 5:
+                break
             is_sel = (idx == sidebar_idx)
             if is_sel:
                 safe_add(stdscr, y, 2, "▎", c_red)
@@ -629,9 +661,14 @@ def run_tui(stdscr, store: DataStore):
             if key == "manage":
                 cnt = str(len(store.tunnels))
                 safe_add(stdscr, y, sb_w - len(cnt) - 2, cnt, c_dim)
+            elif key == "sbsx":
+                scnt = int(store.sbsx.get("sessions_active", store.scalars.get("sbsx_sessions_active", 0)))
+                if scnt > 0:
+                    safe_add(stdscr, y, sb_w - len(str(scnt)) - 2, str(scnt), c_red)
 
         mode_tag = "demo" if store.demo else ("live" if (store.active_sock or store.active_metrics) else "offline")
-        safe_add(stdscr, h - 5, 4, mode_tag, c_ok if mode_tag == "live" else c_dim)
+        dot_m = "●" if mode_tag != "offline" else "○"
+        safe_add(stdscr, h - 5, 3, f"{dot_m} {mode_tag}", c_ok if mode_tag == "live" else (c_warn if mode_tag == "demo" else c_dim))
 
         # ---- Main Panel Top Tabs & Live Summary ----
         mx = sb_w + 3
@@ -639,25 +676,22 @@ def run_tui(stdscr, store: DataStore):
         tx = mx
         for idx, tname in enumerate(TABS):
             lbl = f" {tname} "
-            if idx == tab_idx:
-                safe_add(stdscr, 4, tx, lbl, c_badge)
-            else:
-                safe_add(stdscr, 4, tx, lbl, c_dim)
-            tx += len(lbl) + 2
+            if tx + len(lbl) < w - 2:
+                if idx == tab_idx:
+                    safe_add(stdscr, 4, tx, lbl, c_badge)
+                else:
+                    safe_add(stdscr, 4, tx, lbl, c_dim)
+            tx += len(lbl) + 1
 
-        # Right-aligned summary
         up_cnt = sum(1 for t in store.tunnels if t["up"])
         tot_cnt = len(store.tunnels)
         tot_users = sum(int(f.get("users", 0)) for f in store.forwards)
-        if tab_idx == 3:
-            left_sum = f"{tot_users} users"
-        else:
-            left_sum = f"{up_cnt} of {tot_cnt} up"
+        left_sum = f"{tot_users} users" if tab_idx == 3 else f"{up_cnt}/{tot_cnt} up"
         tx_str = f"↑ {fmt_rate(store.tx_bps)}"
         rx_str = f"↓ {fmt_rate(store.rx_bps)}"
         rx_x = w - len(rx_str) - 3
         tx_x = rx_x - len(tx_str) - 2
-        ls_x = tx_x - len(left_sum) - 3
+        ls_x = tx_x - len(left_sum) - 2
         if ls_x > tx + 1:
             safe_add(stdscr, 4, ls_x, left_sum, c_dim)
             safe_add(stdscr, 4, tx_x, tx_str, c_norm)
@@ -665,7 +699,7 @@ def run_tui(stdscr, store: DataStore):
 
         # ---- Tab Body ----
         if tab_idx == 2:
-            # ================= TAB: TUNNELS =================
+            # ================= TAB: TUNNELS (BackPack Premium Layout) =================
             if store.tunnels:
                 sel_tunnel = max(0, min(sel_tunnel, len(store.tunnels) - 1))
             hdr = f"   {'Tunnel':<14} {'Role':<7} {'Transport':<12} {'State':<11} {'Carriers':<9} {'Streams':<8} {'RTT':<8} {'↑ Sent':<11} {'↓ Received'}"
@@ -692,7 +726,7 @@ def run_tui(stdscr, store: DataStore):
                     safe_add(stdscr, y, mx + 91, fmt_rate(t["rx_bps"]), c_red, max(0, w - (mx + 91) - 2))
 
             if not store.tunnels:
-                safe_add(stdscr, 8, mx + 2, "No live tunnel detected. Start khaymali with --metrics 127.0.0.1:9100 or run --demo.", c_warn, mw)
+                safe_add(stdscr, 8, mx + 2, "No live tunnel detected. Start khaymali or run: khaymali-tui --demo", c_warn, mw)
             else:
                 cur = store.tunnels[sel_tunnel]
                 dy = 8 + max(list_rows, 3)
@@ -702,7 +736,6 @@ def run_tui(stdscr, store: DataStore):
                 line_start = mx + 5 + len(cur["name"]) + len(cur["transport"])
                 draw_box_hline(stdscr, dy, line_start, max(0, w - line_start - 3), c_dim)
 
-                # Detail metadata lines
                 safe_add(stdscr, dy + 1, mx + 2, "Check code ", c_dim)
                 safe_add(stdscr, dy + 1, mx + 13, cur["check_code"], c_bold)
                 cc_end = mx + 14 + len(cur["check_code"])
@@ -715,16 +748,15 @@ def run_tui(stdscr, store: DataStore):
 
                 cond_i = int(store.scalars.get("adapt_condition", 0))
                 cond_s = COND_NAMES[cond_i] if 0 <= cond_i < len(COND_NAMES) else str(cond_i)
-                nlp_i = int(store.scalars.get("nlp_last_intent", 0))
-                nlp_s = store.recovery.get("nlp_intent", NLP_INTENTS[nlp_i] if 0 <= nlp_i < len(NLP_INTENTS) else "healthy")
+                fec_r = int(store.sbsx.get("fec_recovered_total", store.scalars.get("sbsx_fec_recovered_total", 0)))
                 sev = int(store.scalars.get("intelligence_predicted_severity", store.recovery.get("predicted_severity", 0)))
                 safe_add(
                     stdscr, dy + 3, mx + 2,
-                    f"Latency {cur['rtt_ms']:.0f} ms   Jitter {cur['jitter_ms']:.1f} ms   Loss {cur['loss_pct']:.2f}%   Adapt: {cond_s}   NLP: {nlp_s}   Sev: {sev}/100",
+                    f"Latency {cur['rtt_ms']:.0f} ms   Jitter {cur['jitter_ms']:.1f} ms   Loss {cur['loss_pct']:.2f}%   RS-FEC {fec_r}   Adapt {cond_s}   Sev {sev}/100",
                     c_norm, mw - 2,
                 )
 
-                # Legend line for mirrored throughput graph
+                # Mirrored bidirectional live bar graph
                 gy = dy + 5
                 safe_add(stdscr, gy, mx + 2, "■", c_dim)
                 s_tx = f" Sent {fmt_rate(cur['tx_bps'])}"
@@ -735,7 +767,6 @@ def run_tui(stdscr, store: DataStore):
                 safe_add(stdscr, gy, rx_leg_x + 1, s_rx, c_norm)
                 safe_add(stdscr, gy, rx_leg_x + 4 + len(s_rx), f"peak {fmt_rate(store.peak_rx_bps)}", c_dim)
 
-                # Mirrored live bar graph (gray up = Sent, red down = Received)
                 g_top = gy + 2
                 g_bot = h - 5
                 avail_h = g_bot - g_top
@@ -766,7 +797,7 @@ def run_tui(stdscr, store: DataStore):
             safe_add(stdscr, 6, mx, hdr, c_dim, mw)
 
             if not store.forwards:
-                safe_add(stdscr, 8, mx + 2, "No L4 port forwards configured. Press 'a' to add one (requires --control socket) or use --demo.", c_dim, mw)
+                safe_add(stdscr, 8, mx + 2, "No L4 port forwards configured. Press 'f' to manage forwards or run --demo.", c_dim, mw)
             else:
                 f_rows = min(len(store.forwards), 5)
                 for i, f in enumerate(store.forwards[:f_rows]):
@@ -835,6 +866,117 @@ def run_tui(stdscr, store: DataStore):
                         safe_add(stdscr, ry, mx + 64, f"{fmt_bytes(u.get('bytes_up', 0)):<10}", c_norm)
                         safe_add(stdscr, ry, mx + 75, fmt_bytes(u.get("bytes_down", 0)), c_norm)
 
+        elif tab_idx == 4:
+            # ================= TAB: FORENSICS & SBS-X =================
+            cen = store.censor
+            sb = store.sbsx
+            sc = store.scalars
+            safe_add(stdscr, 6, mx, "CENSORSHIP FORENSICS & SBS-X RADIO ENGINE", c_bold)
+            draw_box_hline(stdscr, 7, mx, mw, c_dim)
+
+            reg_name = str(cen.get("regime", "clean"))
+            conf = int(cen.get("confidence", sc.get("censor_confidence", 0)))
+            sev = int(cen.get("severity", 0))
+            rec_car = str(cen.get("recommended_carrier", "auto"))
+            rec_prof = str(cen.get("recommended_sbsx_profile", sb.get("recommended_profile", "wisp")))
+
+            safe_add(stdscr, 8, mx, "Regime", c_dim)
+            safe_add(stdscr, 8, mx + 18, f" {pill_txt} ", pill_attr)
+            safe_add(stdscr, 8, mx + 21 + len(pill_txt), f"({reg_name})  carrier -> {rec_car}  sbsx -> {rec_prof}", c_norm, mw - 22 - len(pill_txt))
+
+            safe_add(stdscr, 9, mx, "Confidence", c_dim)
+            draw_bar(stdscr, 9, mx + 18, 18, conf / 100.0, c_red if sev >= 50 else c_ok, c_dim)
+            safe_add(stdscr, 9, mx + 38, f"{conf:3d}%   Severity: {sev:3d}/100   Resets/m: {int(cen.get('resets_last_min', 0))}", c_norm, mw - 38)
+
+            safe_add(stdscr, 10, mx, "Alerts / Shifts", c_dim)
+            safe_add(
+                stdscr, 10, mx + 18,
+                f"transitions={int(sc.get('censor_transitions_total', 0))}   tg_alerts={int(sc.get('censor_alerts_sent_total', 0))}   prewarm={'ON' if sc.get('predict_prewarm_active', 0) >= 1 else 'off'}",
+                c_norm, mw - 18,
+            )
+
+            # SBS-X Telemetry block
+            safe_add(stdscr, 12, mx, "SBS-X RADIO & RS-FEC TELEMETRY", c_red)
+            draw_box_hline(stdscr, 13, mx, mw, c_dim)
+            sbsx_rows = [
+                ("Active Sessions", f"{int(sb.get('sessions_active', sc.get('sbsx_sessions_active', 0)))}   profile={sb.get('active_profile', 'wisp')} (rec: {rec_prof})"),
+                ("Cauchy RS-FEC", f"recovered={int(sb.get('fec_recovered_total', sc.get('sbsx_fec_recovered_total', 0)))} bursts   cross-path={int(sb.get('cross_path_shards_total', sc.get('sbsx_cross_path_shards_total', 0)))} shards"),
+                ("Roaming & Replay", f"zero-rtt roams={int(sb.get('roam_events_total', sc.get('sbsx_roam_events_total', 0)))}   replay_dropped={int(sb.get('replay_dropped_total', sc.get('sbsx_replay_dropped_total', 0)))}   stealth_mux_closed={int(sc.get('stealth_idle_mux_closed_total', 0))}"),
+                ("Live Intel Hints", f"loss={int(sb.get('hint_loss_pm', 0))}/1000   rtt={int(sb.get('hint_rtt_ms', 0))} ms   censor_pressure={float(sb.get('hint_pressure', 0.0)):.2f}"),
+            ]
+            for i, (k, v) in enumerate(sbsx_rows):
+                safe_add(stdscr, 14 + i, mx, f"{k:<18}", c_dim)
+                safe_add(stdscr, 14 + i, mx + 18, v, c_norm, mw - 18)
+
+            # Live Transport Rank bar chart
+            ry = 19
+            if ry < h - 6:
+                safe_add(stdscr, ry, mx, "LIVE TRANSPORT RANKING", c_red)
+                draw_box_hline(stdscr, ry + 1, mx, mw, c_dim)
+                order = sorted(store.ranks.items(), key=lambda kv: kv[1].get("score", 0.0), reverse=True)
+                if not order:
+                    safe_add(stdscr, ry + 2, mx, "No transport_rank samples yet (activates on auto:// dials).", c_dim, mw)
+                else:
+                    for idx, (car, vals) in enumerate(order[:5]):
+                        if ry + 2 + idx >= h - 5:
+                            break
+                        score = float(vals.get("score", 0.0))
+                        okr = float(vals.get("ok_ratio", 0.0)) * 100.0
+                        safe_add(stdscr, ry + 2 + idx, mx, f"{car:<10}", c_bold if idx == 0 else c_norm)
+                        draw_bar(stdscr, ry + 2 + idx, mx + 12, 24, score / 100.0, c_red if idx == 0 else c_norm, c_dim)
+                        safe_add(stdscr, ry + 2 + idx, mx + 38, f"score {score:5.1f}   ok {okr:5.1f}%", c_norm if idx == 0 else c_dim, mw - 38)
+
+            # Recent transition history
+            hy = ry + 8
+            hist = cen.get("history", []) if isinstance(cen, dict) else []
+            if hist and hy < h - 4:
+                safe_add(stdscr, hy, mx, "RECENT FILTERING TRANSITIONS", c_dim)
+                for idx, item in enumerate(hist[: max(0, h - 4 - (hy + 1))]):
+                    safe_add(
+                        stdscr, hy + 1 + idx, mx + 2,
+                        f"• {item.get('from', '?')} → {item.get('to', '?')}  ({item.get('confidence', 0)}%)",
+                        c_warn, mw - 2,
+                    )
+
+        elif tab_idx == 5:
+            # ================= TAB: CATALOG (C-Tunnel Style Categorized Grid) =================
+            y = 6
+            safe_add(stdscr, y, mx, "one Iran server → many kharej servers", c_dim, mw)
+            y += 1
+            safe_add(stdscr, y, mx, "DIRECT", c_bold)
+            safe_add(stdscr, y, mx + 7, "· iran dials kharej · 25 carriers", c_dim, mw - 7)
+            y += 2
+
+            def draw_catalog_group(start_y, groups):
+                cy = start_y
+                col_w = 18
+                cols_per_row = max(2, min(5, mw // col_w))
+                for title_g, items in groups:
+                    if cy >= h - 5:
+                        break
+                    safe_add(stdscr, cy, mx, f"{title_g} · {len(items)}", c_red, mw)
+                    cy += 1
+                    for idx, it in enumerate(items):
+                        r_off = idx // cols_per_row
+                        c_off = idx % cols_per_row
+                        if cy + r_off >= h - 5:
+                            break
+                        attr = c_bold if it.startswith("sbsx://") or it == "auto://smart" else c_norm
+                        safe_add(stdscr, cy + r_off, mx + c_off * col_w, f"{it:<17}", attr, col_w - 1)
+                    cy += (len(items) + cols_per_row - 1) // cols_per_row + 1
+                return cy
+
+            y = draw_catalog_group(y, CATALOG_DIRECT)
+            if y < h - 7:
+                safe_add(stdscr, y, mx, "REVERSE & RESILIENCE", c_bold)
+                safe_add(stdscr, y, mx + 21, "· kharej dials iran · anti-blackout", c_dim, mw - 21)
+                y += 2
+                y = draw_catalog_group(y, CATALOG_REVERSE)
+
+            if h - 5 > y:
+                draw_box_hline(stdscr, h - 5, mx, mw, c_dim)
+                safe_add(stdscr, h - 4, mx, "sbsx rs-fec · zero-fingerprint · ed25519 kb2 · tg forensics", c_dim, mw)
+
         elif tab_idx == 0:
             # ================= TAB: NODES & INTELLIGENCE =================
             sc = store.scalars
@@ -846,72 +988,30 @@ def run_tui(stdscr, store: DataStore):
                 ("Node Hostname", store.hostname, c_bold),
                 ("Control Socket", store.active_sock or "not connected (run with --control)", c_ok if store.active_sock else c_warn),
                 ("Metrics Endpoint", store.active_metrics or "not connected (run with --metrics)", c_ok if store.active_metrics else c_warn),
-                ("Links Ready / Active Streams", f"{int(sc.get('links_ready', 0))} / {int(sc.get('streams_active', 0))}", c_norm),
+                ("Links Ready / Streams", f"{int(sc.get('links_ready', 0))} / {int(sc.get('streams_active', 0))}", c_norm),
+                ("Censorship Forensics", f"{pill_txt}  (transitions={int(sc.get('censor_transitions_total', 0))}, tg_alerts={int(sc.get('censor_alerts_sent_total', 0))})", c_red if pill_sev == "crit" else c_ok),
                 ("Adaptive Condition", COND_NAMES[cond_i] if 0 <= cond_i < len(COND_NAMES) else str(cond_i), c_ok if cond_i == 0 else c_warn),
                 ("Adaptive Chunk / Pacing", f"{int(sc.get('adaptive_chunk_bytes', rec.get('chunk_bytes', 14336)))} B  /  {rec.get('pacing_us', 0)} us", c_norm),
                 ("TinyNetNlp v4.2 Intent", f"{rec.get('nlp_intent', NLP_INTENTS[nlp_i] if 0 <= nlp_i < len(NLP_INTENTS) else 'healthy')}  (action={rec.get('nlp_action', 'keep_normal')})", c_norm),
-                ("NLP Counters", f"actions={int(sc.get('nlp_actions_total', 0))}  recs={int(sc.get('nlp_recommendations_total', 0))}  abst={int(sc.get('nlp_abstentions_total', 0))}  online={int(sc.get('nlp_online_updates_total', 0))}", c_dim),
-                ("Intelligence Mode & Severity", f"{MODE_NAMES[imode_i] if 0 <= imode_i < len(MODE_NAMES) else imode_i}  |  now={int(sc.get('intelligence_predicted_severity', 0))}/100  proj={int(sc.get('intelligence_projected_severity', 0))}/100", c_norm),
-                ("Path Score & Goodput", f"{sc.get('intelligence_path_score_tenths', 0)/10.0:.1f}/100  |  goodput={int(sc.get('intelligence_measured_goodput_kbps', 0))} kbps  |  jitter={sc.get('intelligence_measured_jitter_tenths_ms', 0)/10.0:.1f} ms", c_norm),
-                ("UDP FEC / Loss", f"fec_recovered={int(sc.get('udp_fec_recovered_total', 0))}  retx={int(sc.get('udp_retransmits_total', 0))}  udp_loss={sc.get('udp_loss_per_mille', 0)/10.0:.1f}%", c_dim),
+                ("Intelligence & Bandit", f"{MODE_NAMES[imode_i] if 0 <= imode_i < len(MODE_NAMES) else imode_i}  |  sev={int(sc.get('intelligence_predicted_severity', 0))}→{int(sc.get('intelligence_projected_severity', 0))}  |  bandit_updates={int(sc.get('intelligence_bandit_updates_total', 0))}", c_norm),
+                ("Path Score & Goodput", f"{sc.get('intelligence_path_score_tenths', 0)/10.0:.1f}/100  |  goodput={int(sc.get('intelligence_measured_goodput_kbps', 0))} kbps  |  prewarm={'ON' if sc.get('predict_prewarm_active', 0) >= 1 else 'off'}", c_norm),
+                ("SBS-X / UDP FEC", f"sbsx_fec={int(sc.get('sbsx_fec_recovered_total', 0))}  cross={int(sc.get('sbsx_cross_path_shards_total', 0))}  udp_fec={int(sc.get('udp_fec_recovered_total', 0))}  udp_loss={sc.get('udp_loss_per_mille', 0)/10.0:.1f}%", c_dim),
             ]
-            safe_add(stdscr, 6, mx, "NODE HEALTH, ADAPTIVE ENGINE & TINYNETNLP v4.2", c_bold)
+            safe_add(stdscr, 6, mx, "NODE HEALTH, ADAPTIVE CORE & INTELLIGENCE", c_bold)
             draw_box_hline(stdscr, 7, mx, mw, c_dim)
             for idx, (k, v, vc) in enumerate(rows):
-                safe_add(stdscr, 8 + idx, mx, f"{k:<30}", c_dim)
-                safe_add(stdscr, 8 + idx, mx + 31, v, vc, mw - 31)
+                if 8 + idx < h - 4:
+                    safe_add(stdscr, 8 + idx, mx, f"{k:<25}", c_dim)
+                    safe_add(stdscr, 8 + idx, mx + 26, v, vc, mw - 26)
 
         elif tab_idx == 1:
             # ================= TAB: CONNECTION TEST =================
-            safe_add(stdscr, 6, mx, "CONNECTION TEST & DIAGNOSTICS", c_bold)
+            safe_add(stdscr, 6, mx, "CONNECTION TEST, DOCTOR & FILTER CHECK", c_bold)
             draw_box_hline(stdscr, 7, mx, mw, c_dim)
-            safe_add(stdscr, 8, mx, "Press 't' to run live TCP reachability + khaymali doctor check.", c_norm)
+            safe_add(stdscr, 8, mx, "Press 't' to run live TCP reachability + khaymali doctor + censor forensics.", c_norm, mw)
             for idx, line in enumerate(store.conn_test_log[: max(0, h - 15)]):
-                safe_add(stdscr, 10 + idx, mx, line, c_ok if "OK" in line or "PASS" in line else c_norm, mw)
-
-        elif tab_idx == 4:
-            # ================= TAB: FORENSICS & SBS-X =================
-            sc = store.scalars
-            cs = store.censor
-            sx = store.sbsx_status
-            reg_i = int(sc.get("censor_regime", 0))
-            reg_name = cs.get("regime") or (CENSOR_REGIMES[reg_i] if 0 <= reg_i < len(CENSOR_REGIMES) else "clean")
-            conf = int(cs.get("confidence", sc.get("censor_confidence", 0)))
-            sev = int(cs.get("severity", 0))
-            prof_i = int(sc.get("sbsx_profile_active", 0))
-            prof_name = sx.get("active_profile") or (SBSX_PROFILES[prof_i] if 0 <= prof_i < len(SBSX_PROFILES) else "wisp")
-            rec_prof = sx.get("recommended_profile", prof_name)
-
-            safe_add(stdscr, 6, mx, "NETWORK CENSORSHIP FORENSICS, SBS-X RADIO & TRANSPORT RANK", c_bold, mw)
-            draw_box_hline(stdscr, 7, mx, mw, c_dim)
-            f_rows = [
-                ("Filtering Regime", f"{reg_name.upper()}  (confidence={conf}%  severity={sev}/100)", c_ok if reg_name == "clean" else c_red),
-                ("Recommended Carrier", f"{cs.get('recommended_carrier', 'auto')}  |  transitions={int(sc.get('censor_transitions_total', cs.get('transitions_total', 0)))}  tg_alerts={int(sc.get('censor_alerts_sent_total', cs.get('alerts_sent', 0)))}", c_norm),
-                ("SBS-X Active / Profile", f"sessions={int(sc.get('sbsx_sessions_active', sx.get('sessions_active', 0)))}  profile={prof_name} (intel recommends: {rec_prof})", c_ok),
-                ("SBS-X RS-FEC & Side-by-Side", f"rs_fec_recovered={int(sc.get('sbsx_fec_recovered_total', 0))}  cross_path={int(sc.get('sbsx_cross_path_shards_total', 0))}  roams={int(sc.get('sbsx_roam_events_total', 0))}  replay_drop={int(sc.get('sbsx_replay_dropped_total', 0))}", c_norm),
-                ("Predict & Stealth Idle", f"prewarm={'ACTIVE' if int(sc.get('predict_prewarm_active', 0)) else 'off'}  |  stealth_mux_closed={int(sc.get('stealth_idle_mux_closed_total', 0))}  |  bandit_updates={int(sc.get('intelligence_bandit_updates_total', 0))}", c_dim),
-            ]
-            for idx, (k, v, vc) in enumerate(f_rows):
-                safe_add(stdscr, 8 + idx, mx, f"{k:<29}", c_dim)
-                safe_add(stdscr, 8 + idx, mx + 30, v, vc, max(0, mw - 30))
-
-            ry = 14
-            safe_add(stdscr, ry, mx, "LIVE TRANSPORT HEALTH RANKING (auto://)", c_bold, mw)
-            draw_box_hline(stdscr, ry + 1, mx, mw, c_dim)
-            if store.ranks:
-                ranked_items = sorted(store.ranks.items(), key=lambda kv: kv[1].get("score", 0.0), reverse=True)
-                for idx, (cname, rinfo) in enumerate(ranked_items[:5]):
-                    if ry + 2 + idx >= h - 4:
-                        break
-                    score_v = float(rinfo.get("score", 0.0))
-                    ok_pct = float(rinfo.get("ok_ratio", 0.0)) * 100.0
-                    bar_len = int(max(0, min(24, round(score_v / 4.2))))
-                    bar = ("#" if USE_ASCII else "█") * bar_len
-                    safe_add(stdscr, ry + 2 + idx, mx + 1, f"{cname:<10}", c_bold if idx == 0 else c_norm)
-                    safe_add(stdscr, ry + 2 + idx, mx + 12, f"{score_v:5.1f}  ok={ok_pct:5.1f}%  ", c_norm)
-                    safe_add(stdscr, ry + 2 + idx, mx + 31, bar, c_ok if score_v >= 75 else (c_warn if score_v >= 50 else c_red), max(0, mw - 31))
-            else:
-                safe_add(stdscr, ry + 2, mx + 1, "No carrier rank samples yet (active when using auto:// exits).", c_dim, mw)
+                attr = c_ok if ("OK" in line or "PASS" in line or "CLEAN" in line) else (c_red if "FAIL" in line or "RST" in line or "BLACKOUT" in line else c_norm)
+                safe_add(stdscr, 10 + idx, mx, line, attr, mw)
 
         # ---- Toast Notification ----
         if toast and now < toast_until:
@@ -919,20 +1019,26 @@ def run_tui(stdscr, store: DataStore):
 
         # ---- Bottom Keybar ----
         draw_box_hline(stdscr, h - 3, 1, w - 2, c_dim)
-        keys = [("tab", "tabs"), ("↑↓", "choose"), ("enter", "open"), ("space", "start/stop"), ("R", "restart"), ("l", "link"), ("t", "test"), ("c", "clock"), ("esc", "menu"), ("q", "quit")]
+        keys = [
+            ("tab", "tabs"), ("1-6", "jump"), ("↑↓", "choose"),
+            ("space", "start/stop"), ("R", "restart"), ("t", "test"),
+            ("m", "cli menu"), ("esc", "sidebar"), ("q", "quit"),
+        ]
         kx = 2
         for kcap, kdesc in keys:
+            if kx + len(kcap) + len(kdesc) + 5 >= w:
+                break
             safe_add(stdscr, h - 2, kx, f" {kcap} ", c_key)
             kx += len(kcap) + 3
             safe_add(stdscr, h - 2, kx, kdesc, c_dim)
-            kx += len(kdesc) + 3
+            kx += len(kdesc) + 2
 
         stdscr.refresh()
 
         ch = stdscr.getch()
         if ch == -1:
             continue
-        if ch == 27:  # raw escape sequence (terminals without keypad terminfo)
+        if ch == 27:
             stdscr.nodelay(True)
             seq = []
             for _ in range(2):
@@ -945,18 +1051,18 @@ def run_tui(stdscr, store: DataStore):
                 ch = {65: curses.KEY_UP, 66: curses.KEY_DOWN, 67: curses.KEY_RIGHT, 68: curses.KEY_LEFT}.get(seq[1], 27)
         if ch in (ord("q"), ord("Q")):
             break
-        elif ch == 9:  # Tab
-            tab_idx = (tab_idx + 1) % len(TABS)
+        elif ord("1") <= ch <= ord("6"):
+            tab_idx = ch - ord("1")
             focus = "main"
-        elif ch == 27:  # Esc
-            focus = "sidebar" if focus == "main" else "main"
-        elif ch == curses.KEY_RIGHT:
+        elif ch == 9 or ch == curses.KEY_RIGHT:
             tab_idx = (tab_idx + 1) % len(TABS)
             focus = "main"
         elif ch == curses.KEY_LEFT:
             tab_idx = (tab_idx - 1) % len(TABS)
             focus = "main"
-        elif ch == curses.KEY_UP:
+        elif ch == 27:
+            focus = "sidebar" if focus == "main" else "main"
+        elif ch in (curses.KEY_UP, ord("k")):
             if focus == "sidebar":
                 sidebar_idx = (sidebar_idx - 1) % len(SIDEBAR_ITEMS)
             elif tab_idx == 2 and store.tunnels:
@@ -978,23 +1084,21 @@ def run_tui(stdscr, store: DataStore):
             toast_until = time.monotonic() + 3.0
         elif ch == ord("R") and not store.demo:
             subprocess.run(["systemctl", "restart", f"khaymali-{current_role(store)}"])
-            toast = "restarted"
+            toast = f"restarted khaymali-{current_role(store)}"
             toast_until = time.monotonic() + 3.0
-        elif ch in (ord("l"), ord("L")) and not store.demo:
-            manager(stdscr, "join-code" if current_role(store) == "exit" else "status")
-        elif ch in (ord("e"), ord("E")) and tab_idx == 3 and not store.demo:
+        elif ch in (ord("m"), ord("M")) and not store.demo:
             manager(stdscr, "menu")
-        elif ch in (ord("d"), ord("D"), ord("k"), ord("K")) and focus == "main" and not store.demo:
+        elif ch in (ord("f"), ord("F")) and not store.demo:
             manager(stdscr, "menu")
-        elif ch in (ord("c"), ord("C")) and not store.demo:
-            manager(stdscr, "fix-clock")
         elif ch == ord("r"):
             store.poll()
-            toast = "Refreshed live metrics & control socket."
+            toast = "Refreshed live control socket, forensics & metrics."
             toast_until = time.monotonic() + 2.5
         elif ch in (ord("t"), ord("T")):
             tab_idx = 1
-            out_lines = [f"[{datetime.datetime.now().strftime('%H:%M:%S')}] Running khaymali doctor..."]
+            out_lines = [f"[{datetime.datetime.now().strftime('%H:%M:%S')}] Running khaymali doctor + forensics..."]
+            pt, _ = censor_pill(store)
+            out_lines.append(f"Forensics status: {pt} (recommended carrier: {store.censor.get('recommended_carrier', 'auto')})")
             kbin = shutil.which("khaymali") or "/usr/local/bin/khaymali"
             if os.path.exists(kbin):
                 try:
@@ -1002,19 +1106,17 @@ def run_tui(stdscr, store: DataStore):
                     out_lines.extend(res.stdout.splitlines())
                 except Exception as e:
                     out_lines.append(f"doctor error: {e}")
-            else:
-                out_lines.append("khaymali binary not found in PATH")
             for t in store.tunnels:
                 addr = t.get("addr", "")
-                if ":" in addr and not store.demo:
-                    host, _, port = addr.rpartition(":")
+                if addr and not store.demo:
+                    host, port = strip_uri_host_port(addr)
                     t0 = time.monotonic()
                     try:
                         s = socket.create_connection((host, int(port)), timeout=2.0)
                         s.close()
-                        out_lines.append(f"TCP {addr}: OK ({(time.monotonic()-t0)*1000:.1f} ms)")
+                        out_lines.append(f"TCP {host}:{port}: OK ({(time.monotonic()-t0)*1000:.1f} ms)")
                     except Exception as e:
-                        out_lines.append(f"TCP {addr}: FAIL ({e})")
+                        out_lines.append(f"TCP {host}:{port}: FAIL ({e})")
             store.conn_test_log = out_lines
         elif ch in (10, 13, curses.KEY_ENTER):
             if focus == "sidebar":
@@ -1022,20 +1124,24 @@ def run_tui(stdscr, store: DataStore):
                 if action == "exit":
                     break
                 elif action == "manage":
+                    tab_idx = 2
+                    focus = "main"
+                elif action == "sbsx":
+                    if store.demo:
+                        tab_idx = 4
+                        focus = "main"
+                    else:
+                        manager(stdscr, "sbsx")
+                elif action == "forensics":
+                    tab_idx = 4
+                    focus = "main"
+                elif action == "catalog":
+                    tab_idx = 5
                     focus = "main"
                 elif action == "setup_iran":
                     manager(stdscr, "join")
                 elif action == "setup_kharej":
                     manager(stdscr, "setup-exit")
-                elif action == "sbsx":
-                    manager(stdscr, "sbsx")
-                elif action == "forensics":
-                    manager(stdscr, "censor")
-                elif action == "intel":
-                    manager(stdscr, "intel")
-                elif action == "web_panel":
-                    toast = "Web panel: ssh -L 9109:127.0.0.1:9109 root@SERVER, then open http://127.0.0.1:9109/metrics"
-                    toast_until = time.monotonic() + 6.0
                 elif action == "update":
                     manager(stdscr, "update")
                 elif action == "optimize":
@@ -1045,20 +1151,22 @@ def run_tui(stdscr, store: DataStore):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Khaymali Tunnel Interactive TUI")
+    ap = argparse.ArgumentParser(description="Khaymali Tunnel Pro Interactive TUI")
     ap.add_argument("--demo", action="store_true", help="Run with animated demo data")
-    ap.add_argument("--ascii", action="store_true", help="ASCII-only drawing (for terminals that show garbage)")
+    ap.add_argument("--ascii", action="store_true", help="ASCII-only drawing")
     ap.add_argument("--control", default="", help="Path to Khaymali Unix control socket")
     ap.add_argument("--metrics", default="", help="URL of Prometheus /metrics endpoint")
+    ap.add_argument("--tab", default="tunnels", choices=["nodes", "test", "tunnels", "forwards", "forensics", "catalog"], help="Initial tab")
     args = ap.parse_args()
     global USE_ASCII
     if args.ascii:
         USE_ASCII = True
+    tab_map = {"nodes": 0, "test": 1, "tunnels": 2, "forwards": 3, "forensics": 4, "catalog": 5}
     if not args.demo and os.geteuid() != 0:
         print("note: run as root for start/stop/setup actions", file=sys.stderr)
     store = DataStore(demo=args.demo, control_sock=args.control, metrics_url=args.metrics)
     os.environ.setdefault("ESCDELAY", "25")
-    curses.wrapper(run_tui, store)
+    curses.wrapper(run_tui, store, tab_map.get(args.tab, 2))
 
 
 if __name__ == "__main__":

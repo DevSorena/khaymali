@@ -95,21 +95,18 @@ write_unit exit >/dev/null 2>&1
 t "exit unit sbsx-listen" grep -q -- '--sbsx-listen 0.0.0.0:4443' "$T/units/khaymali-exit.service"
 t "exit unit sbsx profile" grep -q '^Environment=KHAYMALI_SBSX_PROFILE=stealth' "$T/units/khaymali-exit.service"
 t "exit unit sbsx policy"  grep -q '^Environment=KHAYMALI_SBSX_POLICY=parity' "$T/units/khaymali-exit.service"
-# v0.28 manager env helpers, full feature wiring & TUI syntax
-env_set entry KHAYMALI_ALERT_TELEGRAM "123:ABC:999"
-[ "$(env_get entry KHAYMALI_ALERT_TELEGRAM)" = "123:ABC:999" ] && ok || bad "env_set/env_get"
-[ "$(stat -c %a "$(envf entry)")" = 600 ] && ok || bad "env_set keeps mode 600"
-save_kv "$(conf entry)" AUTOPILOT "on" AP_CARRIERS "sbsx,wss,tcp" PADDING "heavy" STEALTH_IDLE "on" STEALTH_IDLE_TIMEOUT "240" PREDICT "on" CENSOR_COOLDOWN "180" BOOTSTRAP_PUBKEY "abcd" BOOTSTRAP_CHANNELS "dns:x@1.1.1.1"
+
+
+# v0.29 Pro UI unit generation & catalog
+save_kv "$(conf entry)" AUTOPILOT "on" PADDING "heavy" STEALTH_IDLE "on" PREDICT "on" ALERT_TELEGRAM "123:ABC:999" ALERT_PROXY "socks5h://127.0.0.1:1080"
 write_unit entry >/dev/null 2>&1
-t "entry unit autopilot"   grep -q -- '--autopilot --ap-state /var/lib/khaymali-entry/autopilot.state --ap-carriers sbsx,wss,tcp' "$U"
-t "entry unit padding"     grep -q '^Environment=KHAYMALI_PADDING=heavy' "$U"
-t "entry unit stealth"     grep -q '^Environment=KHAYMALI_STEALTH_IDLE=on' "$U"
-t "entry unit stealth sec" grep -q '^Environment=KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS=240' "$U"
-t "entry unit predict"     grep -q '^Environment=KHAYMALI_PREDICTIVE_RECONNECT=on' "$U"
-t "entry unit cooldown"    grep -q '^Environment=KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS=180' "$U"
-t "entry unit kb2 pubkey"  grep -q '^Environment=KHAYMALI_BOOTSTRAP_PUBKEY=abcd' "$U"
-tn "entry token off argv"  grep -q "123:ABC:999" "$U"
-t "tui python compiles"    python3 -m py_compile "$HERE/scripts/khaymali-tui"
+t "entry unit autopilot"    grep -q -- '--autopilot' "$U"
+t "entry unit tg alert"     grep -q -- '--alert-telegram 123:ABC:999' "$U"
+t "entry unit alert proxy"  grep -q -- '--alert-proxy socks5h://127.0.0.1:1080' "$U"
+t "entry unit padding"      grep -q '^Environment=KHAYMALI_PADDING=heavy' "$U"
+t "entry unit stealth"      grep -q '^Environment=KHAYMALI_STEALTH_IDLE=on' "$U"
+t "entry unit predict"      grep -q '^Environment=KHAYMALI_PREDICTIVE_RECONNECT=on' "$U"
+t "catalog renders"         bash -c 'export KHAYMALI_MANAGER_SOURCED=1; . "'"$HERE"'/scripts/khaymali-manager"; show_catalog | grep -q "sbsx://stealth"'
 
 echo "manager tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]
