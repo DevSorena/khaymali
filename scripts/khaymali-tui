@@ -657,7 +657,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.32.0"
+        ver = store.status.get("version") or "0.33.0"
         title = f"KHAYMALI PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 
@@ -677,8 +677,9 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Left Sidebar ----
 
+        sb_step = 2 if h >= 32 else 1
         for idx, (key, label) in enumerate(SIDEBAR_ITEMS):
-            y = 4 + idx
+            y = 4 + idx * sb_step
             if y >= h - 5:
                 break
             is_sel = (idx == sidebar_idx)
@@ -1028,10 +1029,12 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
             ]
             safe_add(stdscr, 6, mx, "NODE HEALTH, ADAPTIVE CORE & INTELLIGENCE", c_bold)
             draw_box_hline(stdscr, 7, mx, mw, c_dim)
+            r_step = 2 if h >= 32 else 1
             for idx, (k, v, vc) in enumerate(rows):
-                if 8 + idx < h - 4:
-                    safe_add(stdscr, 8 + idx, mx, f"{k:<25}", c_dim)
-                    safe_add(stdscr, 8 + idx, mx + 26, v, vc, mw - 26)
+                ry_n = 8 + idx * r_step
+                if ry_n < h - 4:
+                    safe_add(stdscr, ry_n, mx, f"{k:<25}", c_dim)
+                    safe_add(stdscr, ry_n, mx + 26, v, vc, mw - 26)
 
         elif tab_idx == 1:
             # ================= TAB: CONNECTION TEST =================
