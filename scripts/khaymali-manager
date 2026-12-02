@@ -561,7 +561,7 @@ role_pick(){ local n; n=$(roles | wc -l); [ "$n" = 0 ] && { warn "set up a role 
 
 # ---------- Protocol Catalog (C-Tunnel right-pane layout) ----------
 show_catalog(){
-  clear 2>/dev/null
+  [ -t 1 ] && clear 2>/dev/null || true
   echo
   printf "  ${c_d}one Iran server -> many kharej servers${c_0}\n"
   printf "  ${c_w}DIRECT${c_0}  ${c_d}. iran dials kharej . 25 carriers${c_0}\n\n"

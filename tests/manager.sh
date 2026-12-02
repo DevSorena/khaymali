@@ -106,7 +106,7 @@ t "entry unit alert proxy"  grep -q -- '--alert-proxy socks5h://127.0.0.1:1080' 
 t "entry unit padding"      grep -q '^Environment=KHAYMALI_PADDING=heavy' "$U"
 t "entry unit stealth"      grep -q '^Environment=KHAYMALI_STEALTH_IDLE=on' "$U"
 t "entry unit predict"      grep -q '^Environment=KHAYMALI_PREDICTIVE_RECONNECT=on' "$U"
-t "catalog renders"         bash -c 'export KHAYMALI_MANAGER_SOURCED=1; . "'"$HERE"'/scripts/khaymali-manager"; show_catalog | grep -q "sbsx://stealth"'
+CAT_OUT="$(show_catalog)"; grep -q "sbsx://stealth" <<<"$CAT_OUT" && ok || bad "catalog renders"
 
 echo "manager tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]
