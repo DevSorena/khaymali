@@ -60,11 +60,14 @@ CENSOR_BADGES = {
     8: ("ROUTE-FLAP", "warn"),
 }
 
+TG_CHANNEL = "https://t.me/nullroutedev"
+
 SIDEBAR_ITEMS = [
     ("setup_iran",   "Setup Iran"),
     ("setup_kharej", "Setup Kharej"),
     ("manage",       "Manage"),
     ("sbsx",         "SBS-X Radio"),
+    ("ltm",          "Linux Tunnels"),
     ("forensics",    "Forensics"),
     ("catalog",      "Catalog"),
     ("optimize",     "Optimize"),
@@ -84,9 +87,9 @@ CATALOG_DIRECT = [
         "auto://smart", "tcp+camo", "wss+camo", "ws-h2",
         "ktunnel+mux", "spoof-wg", "ssh-bagher", "xray-reality",
     ]),
-    ("L3 KERNEL TUNNELS", [
-        "tun-l3", "gre", "ipip", "6to4", "4in6",
-        "vxlan", "geneve", "wireguard", "kmlight",
+    ("LINUX TUNNEL MANAGER (LTM L3 + L2)", [
+        "kmlight:2096", "gre", "ipip", "sit (6in4)", "gretap (L2)",
+        "vxlan:4789", "geneve:6081", "l2tpv3:5000", "wireguard", "tun-l3",
     ]),
 ]
 
@@ -485,6 +488,8 @@ USE_ASCII = False
 ASCII_MAP = str.maketrans({
     "■": "#", "●": "*", "○": "o", "▎": "|", "│": "|", "─": "-", "━": "=",
     "█": "#", "↑": "^", "↓": "v", "…": ".", "·": ".", "→": "->",
+    "╔": "+", "╗": "+", "╚": "+", "╝": "+", "═": "=", "║": "|",
+    "╟": "+", "╢": "+", "╤": "+", "╧": "+", "╠": "+", "╣": "+", "┬": "+", "┴": "+",
 })
 
 
@@ -512,6 +517,30 @@ def safe_add(win, y: int, x: int, text: str, attr=0, max_w=None):
 def draw_box_hline(win, y: int, x: int, length: int, attr):
     if length > 0:
         safe_add(win, y, x, "─" * length, attr)
+
+
+def draw_outer_frame(win, h: int, w: int, sb_w: int, attr):
+    """Draws a crisp double-line outer square frame (╔═══╗ / ║ / ╚═══╝) with single-line inner junctions."""
+    if h < 8 or w < 20:
+        return
+    # Top & bottom double-line bars
+    safe_add(win, 0, 0, "╔" + "═" * (w - 3) + "╗", attr, w)
+    try:
+        win.addnstr(h - 1, 0, to_ascii("╚" + "═" * (w - 3) + "╝"), w - 1, attr)
+    except curses.error:
+        pass
+    # Left & right double-line vertical rails
+    for y in range(1, h - 1):
+        safe_add(win, y, 0, "║", attr, 1)
+        safe_add(win, y, w - 2, "║", attr, 1)
+    # Header divider (y=2) & bottom keybar divider (y=h-3) with double-to-single junctions
+    safe_add(win, 2, 0, "╟" + "─" * (w - 3) + "╢", attr, w)
+    safe_add(win, h - 3, 0, "╟" + "─" * (w - 3) + "╢", attr, w)
+    # Left sidebar vertical rail & clean T-junctions
+    safe_add(win, 2, sb_w, "┬", attr, 1)
+    safe_add(win, h - 3, sb_w, "┴", attr, 1)
+    for y in range(3, h - 3):
+        safe_add(win, y, sb_w, "│", attr, 1)
 
 
 def draw_bar(win, y: int, x: int, width: int, frac: float, fg_attr, bg_attr):
@@ -622,9 +651,13 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                 break
             continue
 
+        # ---- Full Double-Line Outer Frame + Inner Junctions ----
+        sb_w = 21
+        draw_outer_frame(stdscr, h, w, sb_w, c_dim)
+
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.28.0"
+        ver = store.status.get("version") or "0.31.0"
         title = f"KHAYMALI PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 
@@ -640,13 +673,9 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
             safe_add(stdscr, 1, pill_x + len(pill_txt) + 4, f"SBS-X:{sbsx_prof}", c_dim)
 
         host_lbl = store.hostname
-        safe_add(stdscr, 1, w - len(host_lbl) - 3, host_lbl, c_dim)
-        draw_box_hline(stdscr, 2, 1, w - 2, c_dim)
+        safe_add(stdscr, 1, w - len(host_lbl) - 4, host_lbl, c_dim)
 
         # ---- Left Sidebar ----
-        sb_w = 20
-        for y in range(3, h - 3):
-            safe_add(stdscr, y, sb_w, "│", c_dim)
 
         for idx, (key, label) in enumerate(SIDEBAR_ITEMS):
             y = 4 + idx
@@ -672,7 +701,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Main Panel Top Tabs & Live Summary ----
         mx = sb_w + 3
-        mw = w - mx - 2
+        mw = w - mx - 3
         tx = mx
         for idx, tname in enumerate(TABS):
             lbl = f" {tname} "
@@ -689,7 +718,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
         left_sum = f"{tot_users} users" if tab_idx == 3 else f"{up_cnt}/{tot_cnt} up"
         tx_str = f"↑ {fmt_rate(store.tx_bps)}"
         rx_str = f"↓ {fmt_rate(store.rx_bps)}"
-        rx_x = w - len(rx_str) - 3
+        rx_x = w - len(rx_str) - 4
         tx_x = rx_x - len(tx_str) - 2
         ls_x = tx_x - len(left_sum) - 2
         if ls_x > tx + 1:
@@ -734,7 +763,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                 safe_add(stdscr, dy, mx + 3, cur["name"], c_bold)
                 safe_add(stdscr, dy, mx + 4 + len(cur["name"]), cur["transport"], c_dim)
                 line_start = mx + 5 + len(cur["name"]) + len(cur["transport"])
-                draw_box_hline(stdscr, dy, line_start, max(0, w - line_start - 3), c_dim)
+                draw_box_hline(stdscr, dy, line_start, max(0, w - line_start - 4), c_dim)
 
                 safe_add(stdscr, dy + 1, mx + 2, "Check code ", c_dim)
                 safe_add(stdscr, dy + 1, mx + 13, cur["check_code"], c_bold)
@@ -823,7 +852,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                 p_lbl = f"{cf.get('port')}  {cf.get('port')}/{cf.get('proto', 'tcp')}"
                 safe_add(stdscr, dy, mx, "──", c_dim)
                 safe_add(stdscr, dy, mx + 3, p_lbl, c_bold)
-                draw_box_hline(stdscr, dy, mx + 4 + len(p_lbl), max(0, w - (mx + 4 + len(p_lbl)) - 3), c_dim)
+                draw_box_hline(stdscr, dy, mx + 4 + len(p_lbl), max(0, w - (mx + 4 + len(p_lbl)) - 4), c_dim)
 
                 used_b = float(cf.get("bytes_up", 0)) + float(cf.get("bytes_down", 0))
                 q_b = float(cf.get("quota_bytes", 0))
@@ -975,7 +1004,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
             if h - 5 > y:
                 draw_box_hline(stdscr, h - 5, mx, mw, c_dim)
-                safe_add(stdscr, h - 4, mx, "sbsx rs-fec · zero-fingerprint · ed25519 kb2 · tg forensics", c_dim, mw)
+                safe_add(stdscr, h - 4, mx, f"Telegram: {TG_CHANNEL}  ·  github.com/DevSorena/khaymali  ·  LTM + SBS-X", c_dim, mw)
 
         elif tab_idx == 0:
             # ================= TAB: NODES & INTELLIGENCE =================
@@ -985,7 +1014,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
             imode_i = int(sc.get("intelligence_mode", 0))
             nlp_i = int(sc.get("nlp_last_intent", 0))
             rows = [
-                ("Node Hostname", store.hostname, c_bold),
+                ("Node Hostname", f"{store.hostname}   ({TG_CHANNEL})", c_bold),
                 ("Control Socket", store.active_sock or "not connected (run with --control)", c_ok if store.active_sock else c_warn),
                 ("Metrics Endpoint", store.active_metrics or "not connected (run with --metrics)", c_ok if store.active_metrics else c_warn),
                 ("Links Ready / Streams", f"{int(sc.get('links_ready', 0))} / {int(sc.get('streams_active', 0))}", c_norm),
@@ -1018,7 +1047,6 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
             safe_add(stdscr, h - 4, mx, toast, c_warn, mw)
 
         # ---- Bottom Keybar ----
-        draw_box_hline(stdscr, h - 3, 1, w - 2, c_dim)
         keys = [
             ("tab", "tabs"), ("1-6", "jump"), ("↑↓", "choose"),
             ("space", "start/stop"), ("R", "restart"), ("t", "test"),
@@ -1026,7 +1054,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
         ]
         kx = 2
         for kcap, kdesc in keys:
-            if kx + len(kcap) + len(kdesc) + 5 >= w:
+            if kx + len(kcap) + len(kdesc) + 6 >= w:
                 break
             safe_add(stdscr, h - 2, kx, f" {kcap} ", c_key)
             kx += len(kcap) + 3
@@ -1132,6 +1160,16 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                         focus = "main"
                     else:
                         manager(stdscr, "sbsx")
+                elif action == "ltm":
+                    if store.demo:
+                        tab_idx = 5
+                        focus = "main"
+                    else:
+                        kbin = shutil.which("khaymali") or "/usr/local/bin/khaymali"
+                        if os.path.exists(kbin):
+                            run_shell_interactive(stdscr, [kbin, "tunnels"], pause=False)
+                        else:
+                            manager(stdscr, "ltm")
                 elif action == "forensics":
                     tab_idx = 4
                     focus = "main"
@@ -1166,7 +1204,10 @@ def main():
         print("note: run as root for start/stop/setup actions", file=sys.stderr)
     store = DataStore(demo=args.demo, control_sock=args.control, metrics_url=args.metrics)
     os.environ.setdefault("ESCDELAY", "25")
-    curses.wrapper(run_tui, store, tab_map.get(args.tab, 2))
+    try:
+        curses.wrapper(run_tui, store, tab_map.get(args.tab, 2))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

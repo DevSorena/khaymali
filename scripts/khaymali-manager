@@ -3,8 +3,9 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.29.0"
+VERSION_MGR="0.31.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
+TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
 ETC="${KHAYMALI_CONF:-/etc/khaymali}"
 CONF="$ETC"   # legacy name used by tests
@@ -450,10 +451,79 @@ uninstall(){ [ "$(ask 'Type YES to remove all khaymali services and config')" = 
   backup; for r in exit entry bridge; do systemctl disable --now "khaymali-$r" 2>/dev/null; rm -f "$UNIT/khaymali-$r.service"; done
   rm -f /etc/cron.d/khaymali-ktime /usr/local/bin/ktime; rm -rf "$ETC"; systemctl daemon-reload; ok "removed (binary kept at $BIN, backup in $BK)"; }
 
-# ---------- Pro UI & Menus (v0.29.0 - C-Tunnel + BackPack Pro aesthetic, ASCII only) ----------
+# ---------- Pro UI & Menus (v0.30.0 - Double-Line Frame + Dual-Panel, ASCII source) ----------
 c_d=$'\e[2m'; c_w=$'\e[1;97m'; c_R=$'\e[1;31m'; c_bgR=$'\e[1;97;41m'; c_bgG=$'\e[1;30;42m'
 [ -t 1 ] || { c_d=; c_w=; c_R=; c_bgR=; c_bgG=; }
-RULE="--------------------------------------------------------------------"
+
+# Double-line outer frame & thin inner connectors via ANSI-C UTF-8 hex (keeps script pure ASCII)
+if [ "${KHAYMALI_ASCII:-0}" = 1 ]; then
+  B_TL="+"; B_TR="+"; B_BL="+"; B_BR="+"; B_H="="; B_V="|"
+  B_ML="+"; B_MR="+"; B_TM="+"; B_BM="+"; B_X="+"
+  S_H="-"; S_V="|"; S_ML="+"; S_MR="+"; S_TM="+"; S_BM="+"; S_MJ="+"; S_SQ="#"; S_BAR="|"
+else
+  B_TL=$'\xe2\x95\x94'; B_TR=$'\xe2\x95\x97'; B_BL=$'\xe2\x95\x9a'; B_BR=$'\xe2\x95\x9d'
+  B_H=$'\xe2\x95\x90';  B_V=$'\xe2\x95\x91'
+  B_ML=$'\xe2\x95\xa0'; B_MR=$'\xe2\x95\xa3'; B_TM=$'\xe2\x95\xa6'; B_BM=$'\xe2\x95\xa9'; B_X=$'\xe2\x95\xac'
+  S_H=$'\xe2\x94\x80';  S_V=$'\xe2\x94\x82'
+  S_ML=$'\xe2\x95\x9f'; S_MR=$'\xe2\x95\xa2'; S_TM=$'\xe2\x95\xa4'; S_BM=$'\xe2\x95\xa7'; S_MJ=$'\xe2\x95\xaa'
+  S_SQ=$'\xe2\x96\xa0'; S_BAR=$'\xe2\x96\x8e'
+fi
+
+term_cols(){
+  local c="${COLUMNS:-}"
+  [ -z "$c" ] && c=$(tput cols 2>/dev/null || echo 80)
+  [[ "$c" =~ ^[0-9]+$ ]] || c=80
+  echo "$c"
+}
+
+rep_ch(){ # $1=char $2=count
+  local out="" i=0 n=${2:-0}
+  while [ "$i" -lt "$n" ]; do out+="$1"; i=$((i + 1)); done
+  printf '%s' "$out"
+}
+
+# Visible character length ignoring ANSI SGR color sequences
+strip_ansi(){ sed -E 's/\x1b\[[0-9;]*m//g' <<<"$1"; }
+vis_len(){
+  local plain; plain=$(strip_ansi "$1")
+  echo "${#plain}"
+}
+
+# Print left-aligned text padded to exact visible width $2 (truncates plain text if overflow)
+pad_vis(){
+  local txt="$1" w="$2" len pad
+  len=$(vis_len "$txt")
+  if [ "$len" -gt "$w" ]; then
+    local plain; plain=$(strip_ansi "$txt")
+    printf '%s' "${plain:0:$w}"
+    return
+  fi
+  pad=$((w - len))
+  printf '%s%*s' "$txt" "$pad" ""
+}
+
+# Full-width double-line box helpers (width = inner width between outer double verticals)
+box_top(){      local w=$1; printf " %s%s%s%s%s\n" "${c_d}" "$B_TL" "$(rep_ch "$B_H" "$w")" "$B_TR" "${c_0}"; }
+box_bot(){      local w=$1; printf " %s%s%s%s%s\n" "${c_d}" "$B_BL" "$(rep_ch "$B_H" "$w")" "$B_BR" "${c_0}"; }
+box_mid(){      local w=$1; printf " %s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$w")" "$B_MR" "${c_0}"; }
+box_thin(){     local w=$1; printf " %s%s%s%s%s\n" "${c_d}" "$S_ML" "$(rep_ch "$S_H" "$w")" "$S_MR" "${c_0}"; }
+box_row(){
+  local w=$1 txt="${2:-}"
+  printf " %s%s%s %s %s%s%s\n" "${c_d}" "$B_V" "${c_0}" "$(pad_vis "$txt" $((w - 2)))" "${c_d}" "$B_V" "${c_0}"
+}
+
+# Dual-panel split box helpers ($1=left_inner_w, $2=right_inner_w)
+box_split_top(){ local lw=$1 rw=$2; printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_TL" "$(rep_ch "$B_H" "$lw")" "$B_TM" "$(rep_ch "$B_H" "$rw")" "$B_TR" "${c_0}"; }
+box_split_from_full(){ local lw=$1 rw=$2; printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_TM" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"; }
+box_split_to_full(){ local lw=$1 rw=$2; printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_BM" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"; }
+box_split_bot(){ local lw=$1 rw=$2; printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_BL" "$(rep_ch "$B_H" "$lw")" "$B_BM" "$(rep_ch "$B_H" "$rw")" "$B_BR" "${c_0}"; }
+box_split_row(){
+  local lw=$1 rw=$2 lt="${3:-}" rt="${4:-}"
+  printf " %s%s%s %s %s%s%s %s %s%s%s\n" \
+    "${c_d}" "$B_V" "${c_0}" "$(pad_vis "$lt" $((lw - 2)))" \
+    "${c_d}" "$B_V" "${c_0}" "$(pad_vis "$rt" $((rw - 2)))" \
+    "${c_d}" "$B_V" "${c_0}"
+}
 
 # Talk directly to Khaymali Unix control socket via python3 (no socat required)
 ctl_rpc(){
@@ -463,7 +533,7 @@ ctl_rpc(){
 import json, socket, sys
 sock_p, meth = sys.argv[1], sys.argv[2]
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(1.5)
+s.settimeout(1.2)
 try:
     s.connect(sock_p)
     s.sendall((json.dumps({"method": meth}) + "\n").encode())
@@ -483,34 +553,27 @@ finally:
 PY
 }
 
-banner(){
-  echo "${c_R}"
-  cat <<'EOF'
-    __ __ __                            ___
-   / //_// /_  ____ ___  ______ ___  __/ (_)
-  / ,<  / __ \/ __ `/ / / / __ `__ \/ / / /
- / /| |/ / / / /_/ / /_/ / / / / / / / / /
-/_/ |_/_/ /_/\__,_/\__, /_/ /_/ /_/_/_/_/
-                  /____/
-EOF
-  printf "${c_0}  ${c_d}Khaymali v%s - SBS-X Radio, Forensics & Adaptive Tunnel${c_0}\n" "$VERSION_MGR"
-  printf "  ${c_d}GitHub: https://github.com/%s${c_0}\n" "$REPO"
-}
-
 svc_badge(){ local st; st=$(systemctl is-active "khaymali-$1" 2>/dev/null)
   case $st in active) echo "${c_g}[ON]${c_0}";; failed) echo "${c_R}[FAIL]${c_0}";; *) echo "${c_d}[OFF]${c_0}";; esac; }
 
-net_forensics_badge(){
-  local r M="" cr conf names=(CLEAN BLACKOUT DPI-RST SNI-BLK UDP-DROP PMTU RADIO THROTTLE FLAP)
+# Cache live metrics snapshot once per screen render so header & right pane stay fast
+LIVE_M=""
+refresh_live_metrics(){
+  LIVE_M=""
+  local r
   for r in entry exit bridge; do
     if has_role "$r"; then
-      M=$(curl -s -m 1 "127.0.0.1:$(metrics_port "$r")/metrics" 2>/dev/null)
-      [ -n "$M" ] && break
+      LIVE_M=$(curl -s -m 1 "127.0.0.1:$(metrics_port "$r")/metrics" 2>/dev/null || true)
+      [ -n "$LIVE_M" ] && return 0
     fi
   done
-  [ -z "$M" ] && { echo "${c_d}[IDLE]${c_0}"; return; }
-  cr=$(m "$M" censor_regime); cr=${cr%.*}
-  conf=$(m "$M" censor_confidence); conf=${conf%.*}
+}
+
+net_forensics_badge(){
+  local cr conf names=(CLEAN BLACKOUT DPI-RST SNI-BLK UDP-DROP PMTU RADIO THROTTLE FLAP)
+  [ -z "$LIVE_M" ] && { echo "${c_d}[IDLE]${c_0}"; return; }
+  cr=$(m "$LIVE_M" censor_regime); cr=${cr%.*}
+  conf=$(m "$LIVE_M" censor_confidence); conf=${conf%.*}
   local lbl="${names[${cr:-0}]:-CLEAN}"
   case "${cr:-0}" in
     0) echo "${c_g}[CLEAN]${c_0}" ;;
@@ -519,77 +582,277 @@ net_forensics_badge(){
   esac
 }
 
-status_strip(){
-  local r line="" v host_s badge
+# Active submenu box width (always 72 inner cols = 74 total cols -> never wraps)
+SUB_W=72
+item(){
+  local txt; txt=$(printf " %s%2s)%s %s%-22s%s %s%s%s" "${c_R}" "$1" "${c_0}" "${c_w}" "$2" "${c_0}" "${c_d}" "$3" "${c_0}")
+  box_row "$SUB_W" "$txt"
+}
+section(){
+  box_thin "$SUB_W"
+  box_row "$SUB_W" "$(printf " %s%s%s %s%s%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "$*" "${c_0}")"
+}
+header(){
+  [ -t 1 ] && clear 2>/dev/null || true
+  refresh_live_metrics
+  local v host_s badge line="" r
   v=$("$BIN" version 2>/dev/null | head -1)
   host_s=$(hostname -s 2>/dev/null || hostname 2>/dev/null)
   badge=$(net_forensics_badge)
   for r in exit entry bridge; do has_role "$r" && line+=" $r$(svc_badge "$r")"; done
   [ -z "$line" ] && line=" ${c_y}none${c_0}"
-  printf "  ${c_d}bin${c_0} ${c_w}%-15s${c_0} ${c_d}host${c_0} %-14s ${c_d}net${c_0} %s\n" "${v:-?}" "${host_s:0:14}" "$badge"
-  printf "  ${c_d}roles${c_0}%s\n" "$line"
-  if has_role entry; then
-    local ex sk sp pol pd st pr ap tg
-    ex=$(conf_get entry EXIT); sk=$(conf_get entry SOCKS)
-    sp=$(conf_get entry SBSX_PROFILE); pol=$(conf_get entry SBSX_POLICY)
-    pd=$(conf_get entry PADDING); st=$(conf_get entry STEALTH_IDLE)
-    pr=$(conf_get entry PREDICT); ap=$(conf_get entry AUTOPILOT)
-    tg=$(conf_get entry ALERT_TELEGRAM)
-    printf "  ${c_d}entry${c_0} %-32s ${c_d}socks${c_0} %s\n" "${ex:0:32}" "${sk:-127.0.0.1:1080}"
-    printf "  ${c_d}core${c_0}  sbsx=%s/%s pad=%s stl=%s prd=%s ap=%s tg=%s\n" \
-      "${sp:-wisp}" "${pol:-parity}" "${pd:-off}" "${st:-off}" "${pr:-off}" "${ap:-off}" "${tg:+on}${tg:-off}"
-  fi
-  if has_role exit; then
-    printf "  ${c_d}exit${c_0}  tcp=%-16s sbsx=%-16s ip=%s\n" \
-      "$(conf_get exit LISTEN)" "$(conf_get exit SBSX_LISTEN)" "$(conf_get exit PUBLIC_IP)"
-  fi
-}
 
-item(){ printf "  ${c_R}%2s)${c_0} ${c_w}%-22s${c_0} ${c_d}%s${c_0}\n" "$1" "$2" "$3"; }
-section(){ echo; printf "  ${c_R}%s${c_0}\n" "$*"; }
-header(){
-  clear 2>/dev/null
-  banner
-  echo "  ${c_d}$RULE${c_0}"
-  status_strip
-  echo "  ${c_d}$RULE${c_0}"
-  [ -n "${1:-}" ] && printf "  ${c_R}>>${c_0} ${c_w}%s${c_0}\n" "$1"
+  box_top "$SUB_W"
+  box_row "$SUB_W" "$(printf "%s%s%s %sKHAYMALI PRO v%s%s  %st.me/nullroutedev%s  %s" "${c_R}" "$S_SQ" "${c_0}" "${c_w}" "$VERSION_MGR" "${c_0}" "${c_d}" "${c_0}" "$badge")"
+  box_row "$SUB_W" "$(printf "%sbin:%s %-16s %sroles:%s%s" "${c_d}" "${c_0}" "${v:-?}" "${c_d}" "${c_0}" "$line")"
+  if has_role entry; then
+    local ex sp pol pd st pr ap tg
+    ex=$(conf_get entry EXIT); sp=$(conf_get entry SBSX_PROFILE); pol=$(conf_get entry SBSX_POLICY)
+    pd=$(conf_get entry PADDING); st=$(conf_get entry STEALTH_IDLE); pr=$(conf_get entry PREDICT)
+    ap=$(conf_get entry AUTOPILOT); tg=$(conf_get entry ALERT_TELEGRAM)
+    box_row "$SUB_W" "$(printf "%sexit:%s %-28s %ssbsx:%s %s/%s %stg:%s %s" "${c_d}" "${c_0}" "${ex:0:28}" "${c_d}" "${c_0}" "${sp:-wisp}" "${pol:-parity}" "${c_d}" "${c_0}" "${tg:+on}${tg:-off}")"
+    box_row "$SUB_W" "$(printf "%score:%s pad=%-5s stealth=%-3s predict=%-3s autopilot=%s" "${c_d}" "${c_0}" "${pd:-off}" "${st:-off}" "${pr:-off}" "${ap:-off}")"
+  elif has_role exit; then
+    box_row "$SUB_W" "$(printf "%sexit:%s tcp=%-16s sbsx=%-16s ip=%s" "${c_d}" "${c_0}" "$(conf_get exit LISTEN)" "$(conf_get exit SBSX_LISTEN)" "$(conf_get exit PUBLIC_IP)")"
+  fi
+  if [ -n "${1:-}" ]; then
+    box_mid "$SUB_W"
+    box_row "$SUB_W" "$(printf "%s>>%s %s%s%s" "${c_R}" "${c_0}" "${c_w}" "$1" "${c_0}")"
+  fi
 }
+footer(){ box_bot "$SUB_W"; }
 choice(){ local v; read -rp "$(printf '\n  %sEnter your choice%s %s: ' "$c_w" "$c_0" "${1:-}")" v; lc "$(trim "$v")"; }
 role_pick(){ local n; n=$(roles | wc -l); [ "$n" = 0 ] && { warn "set up a role first (no exit/entry/bridge .conf in $ETC)" >&2; return 1; }
   [ "$n" = 1 ] && { roles; return 0; }; lc "$(ask "Role ($(roles | xargs))" "$(roles | head -1)")"; }
 
-# ---------- Protocol Catalog (C-Tunnel right-pane layout) ----------
+# ---------- Framed Main Dashboard Menu (Dual-Panel >= 110 cols, Single-Panel fallback) ----------
+m_row(){ printf "%s%2s)%s %s%-22s%s %s%s%s" "${c_R}" "$1" "${c_0}" "${c_w}" "$2" "${c_0}" "${c_d}" "$3" "${c_0}"; }
+
+render_main_menu(){
+  [ -t 1 ] && clear 2>/dev/null || true
+  refresh_live_metrics
+  local cols; cols=$(term_cols)
+  local v host_s badge roles_s="" r
+  v=$("$BIN" version 2>/dev/null | head -1)
+  host_s=$(hostname -s 2>/dev/null || hostname 2>/dev/null)
+  badge=$(net_forensics_badge)
+  for r in exit entry bridge; do has_role "$r" && roles_s+=" $r$(svc_badge "$r")"; done
+  [ -z "$roles_s" ] && roles_s=" ${c_y}none${c_0}"
+
+  local cr=0 conf=0 tr_tot=0 tg_tot=0 links=0 strms=0 dn_mb=0 up_mb=0 rtt=0 loss=0 sbsx_act=0 sbsx_fec=0 sbsx_x=0 prewarm=0
+  local cnames=(CLEAN BLACKOUT DPI-RST SNI-BLK UDP-DROP PMTU RADIO THROTTLE FLAP)
+  if [ -n "$LIVE_M" ]; then
+    cr=$(m "$LIVE_M" censor_regime); cr=${cr%.*}; cr=${cr:-0}
+    conf=$(m "$LIVE_M" censor_confidence); conf=${conf%.*}; conf=${conf:-0}
+    tr_tot=$(m "$LIVE_M" censor_transitions_total); tr_tot=${tr_tot%.*}; tr_tot=${tr_tot:-0}
+    tg_tot=$(m "$LIVE_M" censor_alerts_sent_total); tg_tot=${tg_tot%.*}; tg_tot=${tg_tot:-0}
+    links=$(m "$LIVE_M" links_ready); links=${links%.*}; links=${links:-0}
+    strms=$(m "$LIVE_M" streams_active); strms=${strms%.*}; strms=${strms:-0}
+    dn_mb=$(m "$LIVE_M" bytes_down_total); dn_mb=$(( ${dn_mb%.*} / 1048576 ))
+    up_mb=$(m "$LIVE_M" bytes_up_total); up_mb=$(( ${up_mb%.*} / 1048576 ))
+    rtt=$(m "$LIVE_M" nlp_link_rtt_ms); rtt=${rtt%.*}; rtt=${rtt:-0}
+    loss=$(m "$LIVE_M" nlp_link_loss_per_mille); loss=${loss%.*}; loss=${loss:-0}
+    sbsx_act=$(m "$LIVE_M" sbsx_sessions_active); sbsx_act=${sbsx_act%.*}; sbsx_act=${sbsx_act:-0}
+    sbsx_fec=$(m "$LIVE_M" sbsx_fec_recovered_total); sbsx_fec=${sbsx_fec%.*}; sbsx_fec=${sbsx_fec:-0}
+    sbsx_x=$(m "$LIVE_M" sbsx_cross_path_shards_total); sbsx_x=${sbsx_x%.*}; sbsx_x=${sbsx_x:-0}
+    prewarm=$(m "$LIVE_M" predict_prewarm_active); prewarm=${prewarm%.*}; prewarm=${prewarm:-0}
+  fi
+
+  local ex_s="-" sp_s="wisp" pol_s="parity" pd_s="off" st_s="off" pr_s="off" ap_s="off" tg_s="off"
+  if has_role entry; then
+    ex_s=$(conf_get entry EXIT); [ -z "$ex_s" ] && ex_s="-"
+    sp_s=$(conf_get entry SBSX_PROFILE); sp_s=${sp_s:-wisp}
+    pol_s=$(conf_get entry SBSX_POLICY); pol_s=${pol_s:-parity}
+    pd_s=$(conf_get entry PADDING); pd_s=${pd_s:-off}
+    st_s=$(conf_get entry STEALTH_IDLE); st_s=${st_s:-off}
+    pr_s=$(conf_get entry PREDICT); pr_s=${pr_s:-off}
+    ap_s=$(conf_get entry AUTOPILOT); ap_s=${ap_s:-off}
+    [ -n "$(conf_get entry ALERT_TELEGRAM)" ] && tg_s="on"
+  elif has_role exit; then
+    ex_s="listen $(conf_get exit LISTEN)"
+  fi
+
+  if [ "$cols" -ge 112 ]; then
+    # ===== WIDE DUAL-PANEL DOUBLE-FRAMED LAYOUT (56 + 1 + 51 = 108 inner, 110 total) =====
+    local lw=56 rw=51 full=108
+    box_split_top "$lw" "$rw"
+    box_split_row "$lw" "$rw" \
+      "${c_R}    __ __ __                            ___${c_0}" \
+      "$(printf "%s%s%s %sSYSTEM & LIVE NODE%s" "${c_R}" "$S_SQ" "${c_0}" "${c_w}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "${c_R}   / //_// /_  ____ ___  ______ ___  __/ (_)${c_0}" \
+      "$(printf "%sbin%s   %-16s %shost%s %s" "${c_d}" "${c_0}" "${v:-?}" "${c_d}" "${c_0}" "${host_s:0:18}")"
+    box_split_row "$lw" "$rw" \
+      "${c_R}  / ,<  / __ \\/ __ \`/ / / / __ \`__ \\/ / / /${c_0}" \
+      "$(printf "%sroles%s%s" "${c_d}" "${c_0}" "$roles_s")"
+    box_split_row "$lw" "$rw" \
+      "${c_R} / /| |/ / / / /_/ / /_/ / / / / / / / / /${c_0}" \
+      "$(printf "%snet%s   %s   %spre%s=%s" "${c_d}" "${c_0}" "$badge" "${c_d}" "${c_0}" "$([ "$prewarm" -ge 1 ] && echo ON || echo off)")"
+    box_split_row "$lw" "$rw" \
+      "${c_R}/_/ |_/_/ /_/\\__,_/\\__, /_/ /_/ /_/_/_/_/${c_0}" \
+      "$(printf "%sexit%s  %s" "${c_d}" "${c_0}" "${ex_s:0:40}")"
+    box_split_row "$lw" "$rw" \
+      "$(printf " %sKhaymali v%s  |  %s%s" "${c_d}" "$VERSION_MGR" "$TG_CHAN" "${c_0}")" \
+      "$(printf "%score%s  sbsx=%s/%s pad=%s ap=%s tg=%s" "${c_d}" "${c_0}" "$sp_s" "$pol_s" "$pd_s" "$ap_s" "$tg_s")"
+
+    printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_X" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"
+
+    box_split_row "$lw" "$rw" \
+      "$(printf "%s%s%s %sQUICK START & LIVE VIEW%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")" \
+      "$(printf "%s%s%s %sLIVE FORENSICS & SBS-X RADAR%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 1 'Setup Wizard' 'exit / iran / bridge')" \
+      "$(printf "%sregime%s   %-12s %sconf%s %3s%%  %sshifts%s %s" "${c_d}" "${c_0}" "${cnames[$cr]:-CLEAN}" "${c_d}" "${c_0}" "$conf" "${c_d}" "${c_0}" "$tr_tot")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 2 'Live Dashboard (TUI)' 'graphs, forensics, tabs')" \
+      "$(printf "%slinks%s    %-4s %sstreams%s %-4s %stg-alerts%s %s" "${c_d}" "${c_0}" "$links" "${c_d}" "${c_0}" "$strms" "${c_d}" "${c_0}" "$tg_tot")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 3 'Status & Doctor' 'health, clock, DNS')" \
+      "$(printf "%straffic%s  dn %s MB / up %s MB" "${c_d}" "${c_0}" "$dn_mb" "$up_mb")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 4 'Protocol Catalog' 'LTM + 30 carriers grid')" \
+      "$(printf "%squality%s  rtt %s ms   loss %s/1000" "${c_d}" "${c_0}" "$rtt" "$loss")"
+    box_split_row "$lw" "$rw" \
+      "" \
+      "$(printf "%ssbsx%s     act=%s  rs-fec=%s  cross=%s" "${c_d}" "${c_0}" "$sbsx_act" "$sbsx_fec" "$sbsx_x")"
+
+    box_split_row "$lw" "$rw" \
+      "$(printf "%s%s%s %sRADIO, KERNEL LTM & INTEL%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")" \
+      "$(printf "%s%s%s %sCARRIER MATRIX (LTM + RADIO + DPI)%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 5 'SBS-X Radio / Stealth' 'RS-FEC, P1+P2, profiles')" \
+      "$(printf "%sRADIO%s    %ssbsx://wisp  stealth  rf-kiss  P1+P2%s" "${c_R}" "${c_0}" "${c_w}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 6 'Forensics & Telegram' 'filter radar, alerts')" \
+      "$(printf "%sDPI%s      auto://  camo  wss  ktunnel  spoof-wg" "${c_R}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 7 'Intelligence & Stealth' 'autopilot, predict, kb2')" \
+      "$(printf "%sLTM L3%s   kmlight  gre  ipip  sit  6to4  wg" "${c_R}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 8 'Linux Tunnel Mgr (LTM)' 'GRE/VXLAN/L2TP/Light/QoS')" \
+      "$(printf "%sLTM L2%s   gretap  vxlan  geneve  l2tpv3  cake" "${c_R}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 9 'Tunneling Suite' 'PathTest, Spoof, FRP')" \
+      "$(printf "%sREVERSE%s  rev-entry  bridge  frp  backhaul  ssh" "${c_R}" "${c_0}")"
+
+    box_split_row "$lw" "$rw" \
+      "$(printf "%s%s%s %sOPERATIONS & MAINTENANCE%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")" \
+      "$(printf "%s%s%s %sQUICK COMMANDS & CHANNEL%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 10 'Service, Keys & Ports' 'systemd, keys, forwards')" \
+      "$(printf "%scli%s  khaymali-manager ltm | catalog | sbsx" "${c_d}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 11 'Optimize & Backup' 'BBR, clock, backup, wipe')" \
+      "$(printf "%stui%s  khaymali-tui [--tab forensics|catalog]" "${c_d}" "${c_0}")"
+    box_split_row "$lw" "$rw" \
+      "$(m_row 0 'Exit' '')" \
+      "$(printf "%stg%s   %s%s%s" "${c_d}" "${c_0}" "${c_w}" "$TG_CHAN" "${c_0}")"
+
+    box_split_to_full "$lw" "$rw"
+    box_row "$full" "$(printf "%skeys:%s e=exit i=iran l=ltm s=sbsx f=filter a=intel c=catalog t=tui       %sgithub.com/%s%s" "${c_w}" "${c_0}" "${c_d}" "$REPO" "${c_0}")"
+    box_bot "$full"
+  else
+    # ===== COMPACT SINGLE-PANEL DOUBLE-FRAMED LAYOUT (72 inner cols = 74 total) =====
+    header
+    section "QUICK START & LIVE VIEW"
+    item 1 "Setup Wizard"           "exit (kharej) / entry (iran) / bridge"
+    item 2 "Live Dashboard (TUI)"   "BackPack-style graphs, forensics, tabs"
+    item 3 "Status & Doctor"        "health, traffic, clock, DNS, path test"
+    item 4 "Protocol Catalog"       "all 25+ direct & reverse carriers"
+    section "RADIO, KERNEL LTM & INTELLIGENCE"
+    item 5 "SBS-X Radio / Stealth"  "RS-FEC, Side-by-Side (P1+P2), profiles"
+    item 6 "Forensics & Telegram"   "live filter radar, instant alerts, bot"
+    item 7 "Intelligence & Stealth" "autopilot, predict, stealth-idle, kb2"
+    item 8 "Linux Tunnel Mgr (LTM)" "Light, GRE/TAP, VXLAN, SIT, L2TP, QoS"
+    item 9 "Tunneling Suite"        "PathTest, Spoof+WG, FRP, Xray, Mesh"
+    section "OPERATIONS"
+    item 10 "Service, Keys & Ports" "start/stop, logs, keys, port forwards"
+    item 11 "Optimize & Backup"     "BBR/fq, clock, backup, update, wipe"
+    item 0 "Exit"                   ""
+    box_mid "$SUB_W"
+    box_row "$SUB_W" "$(printf "%skeys:%s e=exit i=iran l=ltm s=sbsx f=filter c=catalog t=tui  %st.me/nullroutedev%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
+    footer
+  fi
+}
+
+# ---------- Protocol Catalog (Dual-Panel Double-Framed on wide screens) ----------
 show_catalog(){
   [ -t 1 ] && clear 2>/dev/null || true
-  echo
-  printf "  ${c_d}one Iran server -> many kharej servers${c_0}\n"
-  printf "  ${c_w}DIRECT${c_0}  ${c_d}. iran dials kharej . 25 carriers${c_0}\n\n"
-
-  printf "  ${c_R}SBS-X & RADIO (GF(2^8) RS-FEC) . 8${c_0}\n"
-  printf "  ${c_w}%-16s %-16s %-16s %s${c_0}\n" "sbsx://wisp" "sbsx://stealth" "sbsx://rf-kiss" "sbsx://blackout"
-  printf "  %-16s %-16s %-16s %s\n\n" "sbsx://P1+P2" "udp+arq+fec" "kcp-fec" "quic-stream"
-
-  printf "  ${c_R}ENCRYPTED & ANTI-DPI . 8${c_0}\n"
-  printf "  ${c_w}%-16s${c_0} %-16s %-16s %s\n" "auto://smart" "tcp+camo" "wss+camo" "ws-h2"
-  printf "  %-16s %-16s %-16s %s\n\n" "ktunnel+mux" "spoof-wg" "ssh-bagher" "xray-reality"
-
-  printf "  ${c_R}L3 KERNEL TUNNELS . 9${c_0}\n"
-  printf "  %-16s %-16s %-16s %s\n" "tun-l3" "gre" "ipip" "6to4 / 4in6"
-  printf "  %-16s %-16s %-16s %s\n\n" "vxlan" "geneve" "wireguard" "kmlight"
-
-  printf "  ${c_w}REVERSE & RESILIENCE${c_0}  ${c_d}. kharej dials iran . anti-blackout${c_0}\n\n"
-
-  printf "  ${c_R}REVERSE & RELAY CARRIERS . 8${c_0}\n"
-  printf "  %-16s %-16s %-16s %s\n" "reverse-entry" "bridge-relay" "egress-bridge" "frp:tcp/ws/kcp"
-  printf "  %-16s %-16s %-16s %s\n\n" "backhaul:tcpmux" "backhaul:wss" "gre-backhaul" "ssh-fwd"
-
-  printf "  ${c_R}INTELLIGENCE & DISCOVERY . 8${c_0}\n"
-  printf "  %-16s %-16s %-16s %s\n" "session-resume" "ed25519-kb2" "dns-bootstrap" "autopilot-v2"
-  printf "  %-16s %-16s %-16s %s\n\n" "predict-prewarm" "stealth-idle" "censor-forensics" "tg-bot-proxy"
-
-  echo "  ${c_d}$RULE${c_0}"
-  printf "  ${c_d}sbsx rs-fec . zero-fingerprint . ed25519 kb2${c_0}    ${c_w}github.com/%s${c_0}\n" "$REPO"
+  local cols; cols=$(term_cols)
+  if [ "$cols" -ge 112 ]; then
+    local lw=56 rw=51 full=108
+    box_split_top "$lw" "$rw"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%sDIRECT%s  %s. iran dials kharej . 25 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")" \
+      "$(printf "%sREVERSE & RESILIENCE%s  %s. kharej dials iran%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
+    printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_X" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"
+    box_split_row "$lw" "$rw" \
+      "${c_R}SBS-X & RADIO (GF(2^8) RS-FEC) . 8${c_0}" \
+      "${c_R}REVERSE & RELAY CARRIERS . 8${c_0}"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%s%-13s %-15s %-11s %s%s" "${c_w}" "sbsx://wisp" "sbsx://stealth" "sbsx://rf" "sbsx://P1+P2" "${c_0}")" \
+      "$(printf "%-14s %-14s %s" "reverse-entry" "bridge-relay" "egress-bridge")"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%-14s %-13s %-11s %s" "sbsx://blkout" "udp+arq+fec" "kcp-fec" "quic-stream")" \
+      "$(printf "%-14s %-14s %s" "frp:tcp/ws" "backhaul:mux" "backhaul:wss")"
+    box_split_row "$lw" "$rw" \
+      "" \
+      "$(printf "%-14s %-14s %s" "gre-backhaul" "ssh-fwd" "xray-bridge")"
+    box_split_row "$lw" "$rw" \
+      "${c_R}ENCRYPTED & ANTI-DPI . 8${c_0}" \
+      "${c_R}INTELLIGENCE & DISCOVERY . 8${c_0}"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%s%-14s%s %-13s %-11s %s" "${c_w}" "auto://smart" "${c_0}" "tcp+camo" "wss+camo" "ws-h2")" \
+      "$(printf "%-14s %-14s %s" "session-resume" "ed25519-kb2" "dns-bootstrap")"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%-14s %-13s %-11s %s" "ktunnel+mux" "spoof-wg" "ssh-bagher" "xray-reality")" \
+      "$(printf "%-14s %-14s %s" "autopilot-v2" "predict-pre" "stealth-mux")"
+    box_split_row "$lw" "$rw" \
+      "" \
+      "$(printf "%-14s %-14s %s" "censor-radar" "tg-bot-proxy" "ucb1-bandit")"
+    box_split_row "$lw" "$rw" \
+      "${c_R}LINUX TUNNEL MANAGER (LTM L3 + L2) . 11${c_0}" \
+      "${c_R}OBSERVABILITY, QOS & SECURITY . 6${c_0}"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%s%-14s%s %-13s %-11s %s" "${c_w}" "kmlight:2096" "${c_0}" "gre" "ipip" "sit (6in4)")" \
+      "$(printf "%-14s %-14s %s" "cake / htb" "iperf3-bench" "grafana-8pan")"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%-14s %-13s %-11s %s" "gretap (L2)" "vxlan:4789" "geneve:6081" "l2tpv3:5000")" \
+      "$(printf "%-14s %-14s %s" "noise-ik" "channel-bind" "exp-chaff")"
+    box_split_row "$lw" "$rw" \
+      "$(printf "%-14s %-13s %-11s %s" "wireguard" "tun-l3" "6to4" "4in6")" \
+      "$(printf "%-14s %-14s %s" "anti-replay64" "prometheus" "boot-restore")"
+    box_split_to_full "$lw" "$rw"
+    box_row "$full" "$(printf "%sTelegram: %s%s  %s|%s  %sgithub.com/%s%s" "${c_w}" "$TG_CHAN" "${c_0}" "${c_d}" "${c_0}" "${c_d}" "$REPO" "${c_0}")"
+    box_bot "$full"
+  else
+    local w=72
+    box_top "$w"
+    box_row "$w" "$(printf "%sDIRECT%s  %s. iran dials kharej . 25 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
+    box_thin "$w"
+    box_row "$w" "${c_R}SBS-X & RADIO (GF(2^8) RS-FEC) . 8${c_0}"
+    box_row "$w" "$(printf "%s%-16s %-16s %-16s %s%s" "${c_w}" "sbsx://wisp" "sbsx://stealth" "sbsx://rf-kiss" "sbsx://blackout" "${c_0}")"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "sbsx://P1+P2" "udp+arq+fec" "kcp-fec" "quic-stream")"
+    box_row "$w" "${c_R}ENCRYPTED & ANTI-DPI . 8${c_0}"
+    box_row "$w" "$(printf "%s%-16s%s %-16s %-16s %s" "${c_w}" "auto://smart" "${c_0}" "tcp+camo" "wss+camo" "ws-h2")"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "ktunnel+mux" "spoof-wg" "ssh-bagher" "xray-reality")"
+    box_row "$w" "${c_R}LINUX TUNNEL MANAGER (LTM L3 + L2) . 11${c_0}"
+    box_row "$w" "$(printf "%s%-16s%s %-16s %-16s %s" "${c_w}" "kmlight:2096" "${c_0}" "gre" "ipip" "sit (6in4)")"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "gretap (L2)" "vxlan:4789" "geneve:6081" "l2tpv3:5000")"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "wireguard" "tun-l3" "6to4" "4in6")"
+    box_mid "$w"
+    box_row "$w" "$(printf "%sREVERSE & RESILIENCE%s  %s. kharej dials iran . anti-blackout%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
+    box_thin "$w"
+    box_row "$w" "${c_R}REVERSE & RELAY CARRIERS . 8${c_0}"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "reverse-entry" "bridge-relay" "egress-bridge" "frp:tcp/ws/kcp")"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "backhaul:tcpmux" "backhaul:wss" "gre-backhaul" "ssh-fwd")"
+    box_row "$w" "${c_R}INTELLIGENCE & DISCOVERY . 8${c_0}"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "session-resume" "ed25519-kb2" "dns-bootstrap" "autopilot-v2")"
+    box_row "$w" "$(printf "%-16s %-16s %-16s %s" "predict-prewarm" "stealth-idle" "censor-forensics" "tg-bot-proxy")"
+    box_mid "$w"
+    box_row "$w" "$(printf "%s%s%s  |  %sgithub.com/%s%s" "${c_w}" "$TG_CHAN" "${c_0}" "${c_d}" "$REPO" "${c_0}")"
+    box_bot "$w"
+  fi
 }
 
 menu_setup(){ while true; do header "Setup Wizard"
@@ -600,6 +863,7 @@ menu_setup(){ while true; do header "Setup Wizard"
   item 4 "Show Join Code"      "print one-line Iran install command"
   item 5 "Push to Iran (SSH)"  "copy binary + scripts over SSH"
   item 0 "Back"                ""
+  footer
   case $(choice "[0-5]") in
     1) setup_exit;; 2) setup_entry;; 3) setup_bridge;; 4) show_join;; 5) push_to "";;
     0|b|"") return;; *) warn "unknown choice";;
@@ -618,6 +882,7 @@ menu_manage(){ while true; do header "Service, Keys & Ports"
   item 8 "Port Forwards"       "443 | 2053/udp | 8080=80 | ranges"
   item 9 "Edit Config"         "open editor with auto-rollback"
   item 0 "Back"                ""
+  footer
   case $(choice "[0-9]") in
     1) status;;
     2) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
@@ -645,8 +910,9 @@ menu_tgbot(){
     sock="/run/khaymali/$role.sock"
   fi
   header "Telegram Control Bot"
-  echo "  1) Token from @BotFather (/newbot)"
-  echo "  2) Your user id from @userinfobot (/start)"
+  box_row "$SUB_W" "1) Get token from @BotFather (/newbot)"
+  box_row "$SUB_W" "2) Get YOUR user id from @userinfobot (/start)"
+  footer
   echo
   tok=$(ask "Bot token" "")
   [ -n "$tok" ] || { warn "token required"; return 1; }
@@ -728,13 +994,14 @@ PY
 
 menu_forensics(){ while true; do header "Forensics & Telegram Alerts"
   section "NETWORK FILTERING DETECTION"
-  item 1 "Live Forensics Report"  "censor.status + sbsx.status (no socat)"
-  item 2 "Open Forensics TUI"     "live visual panel & transport rank bars"
+  item 1 "Live Forensics Report"    "censor.status + sbsx.status (no socat)"
+  item 2 "Open Forensics TUI"       "live visual panel & transport rank bars"
   section "TELEGRAM ALERTS & BOT"
   item 3 "Configure Instant Alerts" "BOT_TOKEN:CHAT_ID + optional SOCKS5 proxy"
-  item 4 "Setup Telegram Bot"     "interactive /censor /intel /sbsx /pool"
-  item 5 "Alert Cooldown (secs)"  "anti-spam window (default 300s)"
-  item 0 "Back"                   ""
+  item 4 "Setup Telegram Bot"       "interactive /censor /intel /sbsx /pool"
+  item 5 "Alert Cooldown (secs)"    "anti-spam window (default 300s)"
+  item 0 "Back"                     ""
+  footer
   case $(choice "[0-5]") in
     1) show_censor_live ;;
     2) if command -v khaymali-tui >/dev/null; then khaymali-tui --tab forensics; else warn "khaymali-tui not installed"; fi ;;
@@ -762,6 +1029,7 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
   item 5 "Ed25519 Keygen"         "generate operator seed + client pubkey"
   item 6 "Sign kb2 Bundle"        "sign exit list with Ed25519 private seed"
   item 0 "Back"                   ""
+  footer
   case $(choice "[0-6]") in
     1) has_role entry || { warn "Entry role required"; pause; continue; }
        local cur; cur=$(conf_get entry AUTOPILOT)
@@ -796,6 +1064,7 @@ menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
   item 6 "Live SBS-X & Rank Stats"   "RS-FEC, cross-path, roam, rank scores"
   item 7 "Registered Transports"     "carrier capabilities & learned bias"
   item 0 "Back"                      ""
+  footer
   case $(choice "[0-7]") in
     1) has_role exit || { warn "Exit role not configured"; pause; continue; }
        local sp up wp kp
@@ -856,9 +1125,58 @@ menu_optimize(){ while true; do header "Optimize, Backup & Update"
   item 8 "Update Khaymali"        "latest GitHub release + re-apply"
   item 9 "Uninstall"              "remove services (backup kept)"
   item 0 "Back"                   ""
+  footer
   case $(choice "[0-9]") in
     1) tune;; 2) tune_revert;; 3) fix_clock;; 4) timers;;
     5) backup;; 6) restore;; 7) cleanup;; 8) update;; 9) uninstall;;
+    0|b|"") return;; *) warn "unknown choice";;
+  esac; pause; done; }
+
+menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
+  section "CLASSIC KERNEL TUNNELS & KHAYMALI LIGHT"
+  item 1 "Interactive LTM Menu"    "khaymali tunnels (create, Light, restore)"
+  item 2 "Restore Saved Tunnels"   "khaymali tunnels-restore (from tunnels.json)"
+  item 3 "Clean Temp Interfaces"   "khaymali tunnels-clean"
+  section "QOS & BENCHMARK (LTM)"
+  item 4 "Apply QoS (CAKE/HTB)"    "khaymali tunnels-qos --dev IFACE --profile"
+  item 5 "QoS Status / Clear"      "inspect or clear tc qdisc on tunnel iface"
+  item 6 "Benchmark Peer (iperf)"  "khaymali tunnels-bench server or client"
+  item 7 "Khaymali Light Service"  "status / restart khaymali-light.service"
+  box_thin "$SUB_W"
+  box_row "$SUB_W" "$(printf "%sLTM protocols:%s kmlight, ipip, gre, gretap, vxlan, geneve, sit, l2tp, wg" "${c_d}" "${c_0}")"
+  item 0 "Back"                    ""
+  footer
+  case $(choice "[0-7]") in
+    1) "$BIN" tunnels || true ;;
+    2) "$BIN" tunnels-restore || true ;;
+    3) "$BIN" tunnels-clean || true ;;
+    4) local dev prof rate
+       dev=$(ask "Tunnel interface" "kmlight0")
+       prof=$(lc "$(ask "Profile [host|low-latency|cake|cake-limit|htb]" "cake")")
+       case "$prof" in
+         cake-limit|htb) rate=$(ask "Bandwidth limit (e.g. 80mbit)" "80mbit")
+           "$BIN" tunnels-qos --dev "$dev" --profile "$prof" --rate "$rate" || true ;;
+         host) "$BIN" tunnels-qos --profile host || true ;;
+         *) "$BIN" tunnels-qos --dev "$dev" --profile "$prof" || true ;;
+       esac ;;
+    5) local dev act
+       dev=$(ask "Tunnel interface" "kmlight0")
+       act=$(lc "$(ask "Action [status|clear]" "status")")
+       [ "$act" = clear ] && "$BIN" tunnels-qos --dev "$dev" --clear || "$BIN" tunnels-qos --dev "$dev" --status ;;
+    6) local role target port dur
+       role=$(lc "$(ask "Benchmark role [server|client]" "client")")
+       port=$(ask "Port" "5201"); dur=$(ask "Duration secs" "5")
+       if [ "$role" = server ]; then
+         "$BIN" tunnels-bench --server --port "$port" --duration "$dur" || true
+       else
+         target=$(ask "Peer inner IP (e.g. 10.99.1.2)" "")
+         [ -n "$target" ] && "$BIN" tunnels-bench --target "$target" --port "$port" --duration "$dur" || warn "target required"
+       fi ;;
+    7) local act; act=$(lc "$(ask "khaymali-light [status|restart|stop]" "status")")
+       case "$act" in
+         restart|stop) systemctl "$act" khaymali-light && ok "$act khaymali-light" ;;
+         *) systemctl status khaymali-light --no-pager -n 15 || true ;;
+       esac ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
@@ -878,6 +1196,7 @@ menu_tunnel_suite(){ while true; do header "Khaymali Tunneling Suite"
   item 11 "Cluster Hub Mesh & LB"   "hc1_ join code, hub-fwd, nft LB"
   item 12 "Harsh-Network Micro-NLP" "status or switch shadow / active"
   item 0 "Back"                     ""
+  footer
   case $(choice "[0-12]") in
     1) "$BIN" health || true;;
     2) read -rp "  mode [status|auto|gre|public]: " m
@@ -913,7 +1232,7 @@ cli_help(){ cat <<EOF
   ${c_w}Command line (no menu):${c_0}
     khaymali-manager setup-exit | join CODE [direct|bridge] | join-bridge CODE
     khaymali-manager join-code | push USER@IP | allow KEY
-    khaymali-manager status | doctor [IP PORT] | catalog | censor | sbsx
+    khaymali-manager status | doctor [IP PORT] | catalog | censor | sbsx | ltm
     khaymali-manager suite | logs | fix-clock | tune | backup | restore FILE
     khaymali-manager update | update-manager | cleanup | version
 EOF
@@ -921,25 +1240,8 @@ EOF
 
 menu(){
   while true; do
-    header
-    section "QUICK START & LIVE VIEW"
-    item 1 "Setup Wizard"           "exit (kharej) / entry (iran) / bridge"
-    item 2 "Live Dashboard (TUI)"   "BackPack-style graphs, forensics, tabs"
-    item 3 "Status & Doctor"        "health, traffic, clock, DNS, path test"
-    item 4 "Protocol Catalog"       "all 25+ direct & reverse carriers"
-    section "RADIO, ANTI-CENSORSHIP & INTELLIGENCE"
-    item 5 "SBS-X Radio / Stealth"  "RS-FEC, Side-by-Side (P1+P2), profiles"
-    item 6 "Forensics & Telegram"   "live filter radar, instant alerts, bot"
-    item 7 "Intelligence & Stealth" "autopilot, predict, stealth-idle, kb2"
-    item 8 "Tunneling Suite"        "PathTest, GRE, Spoof+WG, FRP, Xray"
-    section "OPERATIONS"
-    item 9 "Service, Keys & Ports"  "start/stop, logs, keys, port forwards"
-    item 10 "Optimize & Backup"     "BBR/fq, clock, backup, update, wipe"
-    item 0 "Exit"                   ""
-    echo
-    printf "  ${c_d}keys: e=exit i=iran s=sbsx f=filter a=intel c=catalog t=tui h=help${c_0}\n"
-    echo "  ${c_d}$RULE${c_0}"
-    case $(choice "[0-10]") in
+    render_main_menu
+    case $(choice "[0-11]") in
       1) menu_setup; continue;;
       2|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
       3) status; echo; doctor;;
@@ -947,9 +1249,10 @@ menu(){
       5|s) menu_sbsx; continue;;
       6|f) menu_forensics; continue;;
       7|a) menu_intel; continue;;
-      8|ts|suite) menu_tunnel_suite; continue;;
-      9) menu_manage; continue;;
-      10) menu_optimize; continue;;
+      8|l|ltm) menu_ltm; continue;;
+      9|ts|suite) menu_tunnel_suite; continue;;
+      10) menu_manage; continue;;
+      11) menu_optimize; continue;;
       0|q|quit|exit) exit 0;;
       e) setup_exit;; i) setup_entry;; j) show_join;; p) push_to "";; k) manage_keys;; h|"?") cli_help;;
       "") continue;; *) warn "unknown choice";;
@@ -977,6 +1280,7 @@ case "$(lc "${1:-menu}")" in
   tune) tune;; tune-revert) tune_revert;; tune-status) sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc;;
   suite|ts) menu_tunnel_suite;;
   sbsx) menu_sbsx;;
+  ltm|tunnels) menu_ltm;;
   intel) menu_intel;;
   cleanup) cleanup;; version) echo "khaymali-manager $VERSION_MGR";;
   *) echo "usage: khaymali-manager [menu|setup-exit|join CODE|status|doctor|catalog|censor|sbsx|intel|suite|tune|backup|update]"; exit 2;;

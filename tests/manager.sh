@@ -106,7 +106,16 @@ t "entry unit alert proxy"  grep -q -- '--alert-proxy socks5h://127.0.0.1:1080' 
 t "entry unit padding"      grep -q '^Environment=KHAYMALI_PADDING=heavy' "$U"
 t "entry unit stealth"      grep -q '^Environment=KHAYMALI_STEALTH_IDLE=on' "$U"
 t "entry unit predict"      grep -q '^Environment=KHAYMALI_PREDICTIVE_RECONNECT=on' "$U"
-CAT_OUT="$(show_catalog)"; grep -q "sbsx://stealth" <<<"$CAT_OUT" && ok || bad "catalog renders"
+CAT_OUT="$(COLUMNS=120 show_catalog)"
+grep -q "sbsx://stealth" <<<"$CAT_OUT" && ok || bad "catalog renders wide"
+grep -q "sbsx://P1+P2" <<<"$CAT_OUT" && ok || bad "catalog wide not truncated"
+MAIN_W="$(COLUMNS=120 render_main_menu)"
+grep -q "LIVE FORENSICS & SBS-X RADAR" <<<"$MAIN_W" && ok || bad "dual-panel main menu wide"
+MAIN_N="$(COLUMNS=80 render_main_menu)"
+grep -q "QUICK START & LIVE VIEW" <<<"$MAIN_N" && ok || bad "single-panel main menu narrow"
+grep -q "t.me/nullroutedev" <<<"$MAIN_W" && ok || bad "telegram channel in main menu"
+grep -q "Linux Tunnel Mgr (LTM)" <<<"$MAIN_W" && ok || bad "LTM in main menu"
+grep -q "l2tpv3:5000" <<<"$CAT_OUT" && grep -q "gretap" <<<"$CAT_OUT" && grep -q "kmlight:2096" <<<"$CAT_OUT" && ok || bad "LTM protocols in catalog"
 
 echo "manager tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]
