@@ -56,7 +56,9 @@ impl Default for Limits {
 }
 
 pub fn carrier_of(addr: &str) -> &'static str {
-    if addr.starts_with("udp://") {
+    if addr.starts_with("sbsx://") {
+        "sbsx"
+    } else if addr.starts_with("udp://") {
         "udp"
     } else if addr.starts_with("ktunnel://") {
         "ktunnel"
@@ -87,6 +89,8 @@ pub struct State {
     pub events: VecDeque<Event>,
     pub runs: Vec<u64>,
     pub failed: HashMap<String, u64>,
+    /// Learned historical recovery wins per carrier (`sbsx`, `wss`, `udp`, ...) persisted across restarts.
+    pub carrier_wins: HashMap<String, u32>,
 }
 
 fn esc(s: &str) -> String {
@@ -114,6 +118,11 @@ impl State {
         for (a, t) in f {
             o.push_str(&format!("F|{}|{t}\n", esc(a)));
         }
+        let mut w: Vec<_> = self.carrier_wins.iter().collect();
+        w.sort();
+        for (c, cnt) in w {
+            o.push_str(&format!("W|{}|{cnt}\n", esc(c)));
+        }
         o
     }
 
@@ -135,6 +144,11 @@ impl State {
                 ["F", a, t] => {
                     if let Ok(t) = t.parse() {
                         st.failed.insert((*a).into(), t);
+                    }
+                }
+                ["W", c, cnt] => {
+                    if let Ok(cnt) = cnt.parse() {
+                        st.carrier_wins.insert((*c).into(), cnt);
                     }
                 }
                 _ => {}
@@ -221,16 +235,24 @@ pub fn order_candidates_with_health(
         .collect();
     let penalised = |a: &String| st.failed.get(a).is_some_and(|t| now.saturating_sub(*t) < PENALTY_SECS);
 
-    // Quality: selectable+up first, then high intel score, then low composite health score.
+    // Quality: selectable+up first, then high intel score, then learned autopilot carrier wins,
+    // then low composite health score.
     let quality = |a: &String| -> i64 {
+        let learned_bonus = st
+            .carrier_wins
+            .get(carrier_of(a))
+            .copied()
+            .unwrap_or(0)
+            .min(20) as i64
+            * 120;
         if let Some(s) = snaps.iter().find(|s| &s.addr == a) {
             let intel = s.intel_score.unwrap_or(50.0);
             let sel_bonus = if s.selectable && s.up { 10_000 } else if s.up { 2_000 } else { 0 };
             let intel_term = (intel * 100.0) as i64;
             let health_term = (10_000.0 - s.composite_score.min(9_999.0)) as i64;
-            sel_bonus + intel_term + health_term / 10
+            sel_bonus + intel_term + learned_bonus + health_term / 10
         } else {
-            0
+            learned_bonus
         }
     };
 
@@ -304,7 +326,7 @@ where
     let mut last_wait = String::new();
     let all_addrs: Vec<String> = exits.snapshot().into_iter().map(|s| s.addr).collect();
     if !l.monitor_only && all_addrs.len() < 2 {
-        eprintln!("[autopilot] WARNING: only one --exit configured; give one --exit per carrier (tcp, udp://, ktunnel://) so there is something to switch to");
+        eprintln!("[autopilot] WARNING: only one --exit configured; give one --exit per carrier (tcp, sbsx://, udp://, ktunnel://) so there is something to switch to");
     }
     if l.monitor_only {
         eprintln!("[autopilot] monitor only: alerts on down/up, no carrier switching");
@@ -416,7 +438,9 @@ where
                         }
                     }
                     if connected {
-                        st.push("switched", &format!("moved to {}", carrier_of(&a)));
+                        let c = carrier_of(&a);
+                        *st.carrier_wins.entry(c.into()).or_insert(0) += 1;
+                        st.push("switched", &format!("moved to {}", c));
                         save(&st);
                         say("switched", &format!("tunnel moved to carrier {} ({a})", carrier_of(&a)));
                         done = true;
@@ -520,6 +544,22 @@ mod tests {
             ("kt".to_string(), Some(Duration::from_millis(30))),
         ];
         assert_eq!(rank_path_test(r), vec!["kt", "tcp"]);
+    }
+
+    #[test]
+    fn sbsx_carrier_recognition_and_learned_win_preference() {
+        assert_eq!(carrier_of("sbsx://1.2.3.4:4443"), "sbsx");
+        assert_eq!(carrier_of("sbsx://1.2.3.4:4443+5.6.7.8:4443"), "sbsx");
+        let l = Limits::default();
+        let mut st = State::default();
+        st.carrier_wins.insert("sbsx".into(), 3);
+        let addrs: Vec<String> = ["1.1.1.1:443", "udp://1.1.1.1:444", "sbsx://1.1.1.1:4443"]
+            .map(String::from)
+            .to_vec();
+        let ordered = order_candidates(&l, &st, 1000, &addrs);
+        assert_eq!(ordered[0], "sbsx://1.1.1.1:4443");
+        let parsed = State::from_text(&st.to_text());
+        assert_eq!(parsed.carrier_wins.get("sbsx"), Some(&3));
     }
 
     #[test]

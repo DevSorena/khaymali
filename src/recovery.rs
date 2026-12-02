@@ -593,6 +593,14 @@ impl AdaptiveRuntime {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).intelligence.network_context()
     }
 
+    pub fn recommended_sbsx_profile(&self) -> crate::sbsx::SbsxProfile {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .intelligence
+            .recommend_sbsx_profile()
+    }
+
     pub fn calibration_samples(&self) -> usize {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).intelligence.calibration_samples()
     }

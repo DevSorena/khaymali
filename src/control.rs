@@ -527,7 +527,7 @@ mod unix_impl {
                 None => "{\"ok\":false,\"error\":\"no_exits\"}\n".to_string(),
             },
             "pool.drain" | "pool.undrain" => {
-                if !mutate_allowed() { return deny_mutate(method); }
+                if !mutate_allowed() { return deny_mutate(&method); }
                 let addr = extract_json_str(line, "addr").unwrap_or_default();
                 let on = method == "pool.drain";
                 match st.exits.as_ref() {
@@ -563,14 +563,52 @@ mod unix_impl {
             }
             "carriers.summary" => {
                 format!(
-                    "{{\"ok\":true,\"ws_sessions\":{},\"wss_sessions\":{},\"ssh_sessions\":{},\"udp_sessions\":{},\"ktunnel_sessions\":{},\"reverse_exits\":{},\"watchdog_events\":{}}}\n",
+                    "{{\"ok\":true,\"ws_sessions\":{},\"wss_sessions\":{},\"ssh_sessions\":{},\"udp_sessions\":{},\"sbsx_sessions\":{},\"ktunnel_sessions\":{},\"reverse_exits\":{},\"watchdog_events\":{}}}\n",
                     stats::WS_SESSIONS_ACTIVE.load(Relaxed),
                     stats::WSS_SESSIONS_ACTIVE.load(Relaxed),
                     stats::SSH_CARRIER_SESSIONS.load(Relaxed),
                     stats::UDP_TRANSPORT_SESSIONS.load(Relaxed),
+                    stats::SBSX_SESSIONS_ACTIVE.load(Relaxed),
                     stats::KTUNNEL_SESSIONS_ACTIVE.load(Relaxed),
                     stats::REVERSE_EXITS_CONNECTED.load(Relaxed),
                     stats::WATCHDOG_EVENTS.load(Relaxed),
+                )
+            }
+            "censor.status" => {
+                if let (Some(ex), Some(ad)) = (st.exits.as_ref(), st.adaptive.as_ref()) {
+                    let snaps = ex.snapshot();
+                    let _ = crate::censor::evaluate_live(&snaps, ad);
+                }
+                crate::censor::CensorMonitor::global()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .status_json()
+            }
+            "intel.brief" => {
+                let brief = crate::live_ops::render_brief(
+                    st.role,
+                    st.exits.as_deref(),
+                    st.adaptive.as_deref(),
+                    None,
+                );
+                format!("{{\"ok\":true,\"brief\":\"{}\"}}\n", esc_json(&brief))
+            }
+            "sbsx.status" => {
+                let hints = crate::sbsx::current_intelligence_hints();
+                let active_code = stats::SBSX_PROFILE_ACTIVE.load(Relaxed).clamp(0, 3) as u8;
+                let active_prof = crate::sbsx::SbsxProfile::from_code(active_code);
+                format!(
+                    "{{\"ok\":true,\"sessions_active\":{},\"active_profile\":\"{}\",\"recommended_profile\":\"{}\",\"fec_recovered_total\":{},\"cross_path_shards_total\":{},\"roam_events_total\":{},\"replay_dropped_total\":{},\"hint_loss_pm\":{},\"hint_rtt_ms\":{},\"hint_pressure\":{:.2}}}\n",
+                    stats::SBSX_SESSIONS_ACTIVE.load(Relaxed),
+                    active_prof.as_str(),
+                    hints.recommended_profile.as_str(),
+                    stats::SBSX_FEC_RECOVERED.load(Relaxed),
+                    stats::SBSX_CROSS_PATH_SHARDS.load(Relaxed),
+                    stats::SBSX_ROAM_EVENTS.load(Relaxed),
+                    stats::SBSX_REPLAY_DROPPED.load(Relaxed),
+                    hints.loss_per_mille,
+                    hints.rtt_ms,
+                    (hints.censor_pressure_milli as f64) / 1000.0,
                 )
             }
             "dial.status" => match st.dial_router.as_ref() {

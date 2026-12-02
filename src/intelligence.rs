@@ -88,7 +88,7 @@ impl NetworkSample {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NetworkMode {
     Normal,
     Watch,
@@ -120,6 +120,9 @@ pub struct Prediction {
 pub struct PredictiveEngine {
     history: VecDeque<u8>,
     horizon_samples: usize,
+    /// Positive CUSUM drift accumulator catches sudden DPI/radio step-changes faster than slope alone.
+    cusum_drift: f64,
+    ewma_baseline: f64,
 }
 
 impl PredictiveEngine {
@@ -127,17 +130,32 @@ impl PredictiveEngine {
         Self {
             history: VecDeque::with_capacity(MAX_HISTORY),
             horizon_samples: horizon_samples.clamp(1, 16),
+            cusum_drift: 0.0,
+            ewma_baseline: 20.0,
         }
     }
 
     pub fn observe(&mut self, sample: NetworkSample) -> Prediction {
         let severity = sample.severity();
+        if self.history.is_empty() {
+            self.ewma_baseline = severity as f64;
+        }
         if self.history.len() == MAX_HISTORY {
             self.history.pop_front();
         }
         self.history.push_back(severity);
         let trend = linear_slope(&self.history);
-        let projected = (severity as f64 + trend.max(0.0) * self.horizon_samples as f64)
+        // CUSUM positive drift over baseline (slack = 6 severity pts)
+        let delta = (severity as f64) - self.ewma_baseline - 6.0;
+        self.cusum_drift = (self.cusum_drift + delta).clamp(0.0, 120.0);
+        self.ewma_baseline += 0.12 * ((severity as f64) - self.ewma_baseline);
+
+        let drift_boost = if self.cusum_drift >= 28.0 {
+            (self.cusum_drift * 0.25).min(15.0)
+        } else {
+            0.0
+        };
+        let projected = (severity as f64 + trend.max(0.0) * self.horizon_samples as f64 + drift_boost)
             .round()
             .clamp(0.0, 100.0) as u8;
         let enough = self.history.len() >= 4;
@@ -145,7 +163,9 @@ impl PredictiveEngine {
             severity_now: severity,
             projected_severity: projected,
             trend_per_sample: trend,
-            degradation_likely: enough && projected >= 55 && (trend >= 1.5 || severity >= 75),
+            degradation_likely: enough
+                && projected >= 55
+                && (trend >= 1.5 || severity >= 75 || self.cusum_drift >= 32.0),
             samples_used: self.history.len(),
         }
     }
@@ -165,6 +185,8 @@ impl PredictiveEngine {
 
     pub fn clear(&mut self) {
         self.history.clear();
+        self.cusum_drift = 0.0;
+        self.ewma_baseline = 20.0;
     }
 }
 
@@ -437,6 +459,12 @@ pub fn explain(sample: NetworkSample, mode: NetworkMode) -> DecisionExplanation 
     if sample.retransmit_pct >= 3.0 { reasons.push("retransmissions_elevated"); }
     evidence.push(EvidenceValue { metric: "connect_success_pct", observed: sample.connect_success_pct, threshold: 95.0 });
     if sample.connect_success_pct < 95.0 { reasons.push("connection_success_below_95pct"); }
+    if sample.loss_pct >= 6.0 && sample.jitter_ms >= 25.0 {
+        reasons.push("radio_burst_loss_sbsx_recommended");
+    }
+    if sample.connect_success_pct < 70.0 && sample.loss_pct >= 4.0 {
+        reasons.push("harsh_censor_sbsx_stealth");
+    }
     if reasons.is_empty() { reasons.push("no_strong_fault_evidence"); }
     let (action_advice, alternatives) = match mode {
         NetworkMode::Normal => ("observe_only", vec!["keep_current_settings", "continue_measurement"]),
@@ -734,6 +762,102 @@ pub struct IntelligenceReport {
     pub explanation: DecisionExplanation,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct BanditArm {
+    ewma_reward: f64,
+    pulls: u64,
+}
+
+/// Contextual UCB1 + EWMA bandit that learns which carrier performs best under each `NetworkMode`
+/// (Normal / Watch / Degraded / Critical) so the tunnel adapts across censorship & radio regimes.
+#[derive(Clone, Debug, Default)]
+pub struct CarrierBandit {
+    arms: HashMap<(NetworkMode, String), BanditArm>,
+    total_pulls: u64,
+}
+
+impl CarrierBandit {
+    /// Updates the arm for `(mode, carrier)` with a bounded reward in `[0.0, 1.0]`.
+    pub fn record(&mut self, mode: NetworkMode, carrier: &str, ok: bool, rtt_ms: f64, loss_pct: f64) {
+        if carrier.is_empty() || carrier.len() > 32 {
+            return;
+        }
+        let reward = if ok {
+            let rtt_term = ((400.0 - rtt_ms.clamp(0.0, 400.0)) / 400.0) * 0.35;
+            let loss_term = ((100.0 - loss_pct.clamp(0.0, 100.0)) / 100.0) * 0.35;
+            (0.30 + rtt_term + loss_term).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.total_pulls = self.total_pulls.saturating_add(1);
+        let key = (mode, carrier.to_string());
+        if self.arms.len() >= 128 && !self.arms.contains_key(&key) {
+            return;
+        }
+        let arm = self.arms.entry(key).or_insert(BanditArm {
+            ewma_reward: 0.5,
+            pulls: 0,
+        });
+        arm.pulls = arm.pulls.saturating_add(1);
+        let alpha = (1.0 / (arm.pulls as f64 + 1.0)).max(0.18);
+        arm.ewma_reward += alpha * (reward - arm.ewma_reward);
+        crate::stats::INTELLIGENCE_BANDIT_UPDATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Selects the highest-UCB1 carrier from `candidates` for the given `mode`.
+    pub fn select(&self, mode: NetworkMode, candidates: &[&str]) -> Option<String> {
+        let total = (self.total_pulls.max(1)) as f64;
+        let mut best: Option<(&str, f64)> = None;
+        for &c in candidates {
+            let score = match self.arms.get(&(mode, c.to_string())) {
+                None => 1.25, // encourage bounded exploration of unseen carriers
+                Some(arm) => {
+                    let explore = (0.35 * total.ln() / (arm.pulls.max(1) as f64)).sqrt();
+                    arm.ewma_reward + explore
+                }
+            };
+            if best.map_or(true, |(_, bs)| score > bs) {
+                best = Some((c, score));
+            }
+        }
+        best.map(|(c, _)| c.to_string())
+    }
+
+    pub fn arm_reward(&self, mode: NetworkMode, carrier: &str) -> Option<(f64, u64)> {
+        self.arms
+            .get(&(mode, carrier.to_string()))
+            .map(|a| (a.ewma_reward, a.pulls))
+    }
+}
+
+fn global_bandit() -> &'static std::sync::Mutex<CarrierBandit> {
+    static B: std::sync::OnceLock<std::sync::Mutex<CarrierBandit>> = std::sync::OnceLock::new();
+    B.get_or_init(|| std::sync::Mutex::new(CarrierBandit::default()))
+}
+
+fn current_global_mode() -> NetworkMode {
+    match crate::stats::INTELLIGENCE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => NetworkMode::Watch,
+        2 => NetworkMode::Degraded,
+        3 => NetworkMode::Critical,
+        _ => NetworkMode::Normal,
+    }
+}
+
+/// Feeds a live carrier dial/session outcome into the process-wide contextual regime bandit.
+pub fn record_global_carrier_outcome(carrier: &str, ok: bool, rtt_ms: f64, loss_pct: f64) {
+    let mode = current_global_mode();
+    let mut g = global_bandit().lock().unwrap_or_else(|e| e.into_inner());
+    g.record(mode, carrier, ok, rtt_ms, loss_pct);
+}
+
+/// Returns the bandit's learned preferred carrier for the current network regime.
+pub fn recommended_global_carrier(candidates: &[&str]) -> Option<String> {
+    let mode = current_global_mode();
+    let g = global_bandit().lock().unwrap_or_else(|e| e.into_inner());
+    g.select(mode, candidates)
+}
+
 #[derive(Clone, Debug)]
 pub struct NetworkIntelligence {
     predictors: HashMap<String, PredictiveEngine>,
@@ -742,6 +866,7 @@ pub struct NetworkIntelligence {
     budget: HardResourceBudget,
     calibrator: RiskCalibrator,
     collector: CalibrationCollector,
+    bandit: CarrierBandit,
 }
 
 impl NetworkIntelligence {
@@ -760,7 +885,16 @@ impl NetworkIntelligence {
             budget: HardResourceBudget::new(100_000, 256, 8 * 1024 * 1024),
             calibrator,
             collector: CalibrationCollector::default(),
+            bandit: CarrierBandit::default(),
         }
+    }
+
+    pub fn observe_carrier_outcome(&mut self, mode: NetworkMode, carrier: &str, ok: bool, rtt_ms: f64, loss_pct: f64) {
+        self.bandit.record(mode, carrier, ok, rtt_ms, loss_pct);
+    }
+
+    pub fn recommend_carrier(&self, mode: NetworkMode, candidates: &[&str]) -> Option<String> {
+        self.bandit.select(mode, candidates)
     }
 
     pub fn observe(&mut self, path_id: &str, sample: NetworkSample, now: Instant) -> Option<IntelligenceReport> {
@@ -831,6 +965,20 @@ impl NetworkIntelligence {
         }
         let loss_pm = (max_loss * 10.0).round().clamp(0.0, 1000.0) as u16;
         (loss_pm, max_rtt, censor_pressure.clamp(0.0, 1.0))
+    }
+
+    /// Recommends the best SBS-X radio/stealth profile from learned path telemetry.
+    pub fn recommend_sbsx_profile(&self) -> crate::sbsx::SbsxProfile {
+        let (loss_pm, rtt, pressure) = self.network_context();
+        if pressure >= 0.75 && loss_pm >= 60 {
+            crate::sbsx::SbsxProfile::BlackoutHybrid
+        } else if pressure >= 0.60 {
+            crate::sbsx::SbsxProfile::HostileStealth
+        } else if rtt >= 450.0 && loss_pm >= 80 {
+            crate::sbsx::SbsxProfile::RfHalfDuplex
+        } else {
+            crate::sbsx::SbsxProfile::WispBrutal
+        }
     }
 
     pub fn fit_calibrator(&mut self, examples: &[CalibrationExample]) -> bool {

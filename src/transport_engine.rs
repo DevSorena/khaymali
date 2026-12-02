@@ -28,6 +28,7 @@ pub enum CarrierKind {
     SpoofWg,
     Gre6to4,
     Gre4in6,
+    Sbsx,
 }
 
 impl CarrierKind {
@@ -45,6 +46,7 @@ impl CarrierKind {
             CarrierKind::SpoofWg => "spoof-wg",
             CarrierKind::Gre6to4 => "gre-6to4",
             CarrierKind::Gre4in6 => "gre-4in6",
+            CarrierKind::Sbsx => "sbsx",
         }
     }
 
@@ -62,6 +64,7 @@ impl CarrierKind {
             "spoof" | "spoof-wg" => Some(CarrierKind::SpoofWg),
             "6to4" | "gre-6to4" => Some(CarrierKind::Gre6to4),
             "4in6" | "gre-4in6" => Some(CarrierKind::Gre4in6),
+            "sbsx" | "sbs" | "radio" => Some(CarrierKind::Sbsx),
             _ => None,
         }
     }
@@ -189,6 +192,8 @@ impl TransportBenchmark {
 pub struct TransportRegistry {
     descriptors: Mutex<HashMap<CarrierKind, CarrierDescriptor>>,
     results: Mutex<HashMap<CarrierKind, BenchmarkSample>>,
+    /// Online EWMA reward bias learned from live dial/session outcomes (-15.0..=+15.0).
+    learned_bias: Mutex<HashMap<CarrierKind, f64>>,
     selected: Mutex<Option<(CarrierKind, Instant)>>,
     /// Observed network context used to bias selection (loss / rtt pressure).
     context: Mutex<NetworkContext>,
@@ -235,6 +240,7 @@ impl TransportRegistry {
             (CarrierKind::SpoofWg,    false, false, false,  1280, 91.0, 0.45, 0.30, 0.90),
             (CarrierKind::Gre6to4,    false, false, false,  1380, 82.0, 0.25, 0.50, 0.15),
             (CarrierKind::Gre4in6,    false, false, false,  1380, 82.0, 0.25, 0.50, 0.15),
+            (CarrierKind::Sbsx,       true,  true,  true,    960, 93.5, 0.98, 0.25, 0.96),
         ];
 
         for &(kind, mux, mig, fec, mtu, pref, loss_r, rtt_s, cens) in profiles {
@@ -258,6 +264,7 @@ impl TransportRegistry {
         Self {
             descriptors: Mutex::new(map),
             results: Mutex::new(HashMap::new()),
+            learned_bias: Mutex::new(HashMap::new()),
             selected: Mutex::new(None),
             context: Mutex::new(NetworkContext::default()),
             hysteresis_margin: 0.12, // slightly tighter than before for faster reaction
@@ -289,11 +296,35 @@ impl TransportRegistry {
         self.results.lock().unwrap_or_else(|e| e.into_inner()).get(&kind).copied()
     }
 
+    /// Online carrier learning: updates a bounded EWMA reward bias from real dial/session outcomes.
+    pub fn record_outcome(&self, kind: CarrierKind, ok: bool, rtt_ms: f64, loss_per_mille: u16) {
+        let target = if ok {
+            let rtt_bonus = ((250.0 - rtt_ms.clamp(0.0, 250.0)) / 250.0) * 6.0;
+            let loss_pen = (loss_per_mille as f64 / 100.0).min(8.0);
+            (8.0 + rtt_bonus - loss_pen).clamp(-10.0, 15.0)
+        } else {
+            -12.0
+        };
+        let mut g = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner());
+        let e = g.entry(kind).or_insert(0.0);
+        *e = (*e + 0.25 * (target - *e)).clamp(-15.0, 15.0);
+    }
+
+    pub fn learned_bias_for(&self, kind: CarrierKind) -> f64 {
+        self.learned_bias
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&kind)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
     /// Core optimization entry-point.
     /// Selects the best carrier using adaptive scoring + hysteresis.
     pub fn select_best(&self, now: Instant) -> CarrierKind {
         let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
         let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
+        let biases = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = *self.context.lock().unwrap_or_else(|e| e.into_inner());
 
         let mut best: Option<(CarrierKind, f64)> = None;
@@ -329,6 +360,7 @@ impl TransportRegistry {
                 s
             };
 
+            let score = (score + biases.get(k).copied().unwrap_or(0.0)).max(0.0);
             if best.map_or(true, |(_, bs)| score > bs) {
                 best = Some((*k, score));
             }
@@ -383,6 +415,7 @@ impl TransportRegistry {
     fn score_all(&self) -> Vec<(CarrierKind, f64)> {
         let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
         let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
+        let biases = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = *self.context.lock().unwrap_or_else(|e| e.into_inner());
         let mut scored = Vec::with_capacity(descs.len());
 
@@ -412,6 +445,7 @@ impl TransportRegistry {
                 }
                 s
             };
+            let score = (score + biases.get(k).copied().unwrap_or(0.0)).max(0.0);
             scored.push((*k, score));
         }
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -467,13 +501,15 @@ impl TransportRegistry {
         group
     }
 
-    /// Convenience: push intelligence context into the optimization core.
+    /// Convenience: push intelligence context into the optimization core AND active SBS-X sessions.
     pub fn ingest_intelligence_context(&self, loss_pm: u16, rtt_ms: f64, censor_pressure: f64) {
+        let clamped_p = censor_pressure.clamp(0.0, 1.0);
         self.update_context(NetworkContext {
             observed_loss_per_mille: loss_pm,
             observed_rtt_ms: rtt_ms,
-            censor_pressure: censor_pressure.clamp(0.0, 1.0),
+            censor_pressure: clamped_p,
         });
+        crate::sbsx::update_intelligence_hints(loss_pm, rtt_ms, clamped_p);
     }
 }
 
@@ -705,5 +741,24 @@ mod tests {
 
         let ws = WsH2Framer::encode_ws_binary(b"hello-ws-h2", Some([0xaa, 0xbb, 0xcc, 0xdd])).unwrap();
         assert_eq!(WsH2Framer::decode_ws_binary(&ws).unwrap(), b"hello-ws-h2");
+    }
+
+    #[test]
+    fn sbsx_registered_and_online_outcome_learning_adapts_selection() {
+        let reg = TransportRegistry::new();
+        assert_eq!(CarrierKind::from_str("sbsx"), Some(CarrierKind::Sbsx));
+        reg.update_context(NetworkContext {
+            observed_loss_per_mille: 120,
+            observed_rtt_ms: 90.0,
+            censor_pressure: 0.90,
+        });
+        for _ in 0..4 {
+            reg.record_outcome(CarrierKind::Sbsx, true, 55.0, 10);
+            reg.record_outcome(CarrierKind::Tcp, false, 0.0, 1000);
+        }
+        assert!(reg.learned_bias_for(CarrierKind::Sbsx) > 5.0);
+        assert!(reg.learned_bias_for(CarrierKind::Tcp) < -5.0);
+        let top = reg.select_top_n(3);
+        assert!(top.contains(&CarrierKind::Sbsx));
     }
 }

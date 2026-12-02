@@ -5,6 +5,7 @@
 use crate::camo::{self, CamoCfg, Replay};
 use crate::fallback::FallbackLimiter;
 use crate::ktunnel::{self, KtunnelListener};
+use crate::sbsx::{self, SbsxCarrierListener};
 use crate::udp_transport::{self, UdpCarrierListener};
 use crate::util::{hex, rand_bytes, unhex};
 use crate::ws_transport::{self, b64_decode, b64url_encode, WsCarrierListener};
@@ -25,6 +26,7 @@ pub const OFF_WS: u16 = 2;
 pub const OFF_WSS: u16 = 3;
 pub const OFF_UDP_FEC: u16 = 4;
 pub const OFF_KTUNNEL: u16 = 5;
+pub const OFF_SBSX: u16 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathTestCode {
@@ -257,8 +259,15 @@ pub async fn serve(
         }
     });
 
+    let mut sbsx_l = SbsxCarrierListener::bind(&format!("0.0.0.0:{}", base_port + OFF_SBSX), secret.clone()).await?;
+    tokio::spawn(async move {
+        while let Some((st, _)) = sbsx_l.accept().await {
+            tokio::spawn(echo_stream(st));
+        }
+    });
+
     println!("pathtest-code: {}", code.encode());
-    println!("ports:         {}..={} (TCP/UDP, Camo, WS, WSS, UDP+FEC, Ktunnel)", base_port, base_port + OFF_KTUNNEL);
+    println!("ports:         {}..={} (TCP/UDP, Camo, WS, WSS, UDP+FEC, Ktunnel, SBS-X)", base_port, base_port + OFF_SBSX);
     println!("expires-in:    {} minute(s)", minutes);
     println!("Run on the other server:\n  khaymali pathtest run {}", code.encode());
 
@@ -486,6 +495,25 @@ pub async fn run_client(code_str: &str) -> Result<Vec<CarrierProbeResult>> {
         },
         Err(e) => CarrierProbeResult {
             id: "ktunnel", name: "Ktunnel Mux (ktunnel://)", proto: "tcp", status: "fail",
+            rtt_ms: 0.0, jitter_ms: 0.0, loss_pct: 100.0, mbps: 0.0, score: 0, note: e.to_string(),
+        },
+    });
+
+    let sbsx_addr = format!("{host}:{}", base + OFF_SBSX);
+    out.push(match sbsx::connect(&sbsx_addr, &secret, Duration::from_secs(6)).await {
+        Ok(st) => match measure_stream_echo(st).await {
+            Ok((rtt, jit, mbps)) => CarrierProbeResult {
+                id: "sbsx", name: "SBS-X Radio/Stealth (sbsx://)", proto: "udp", status: "ok",
+                rtt_ms: rtt, jitter_ms: jit, loss_pct: 0.0, mbps,
+                score: calculate_score(0.0, rtt, jit), note: "RS-FEC+0fp".into(),
+            },
+            Err(e) => CarrierProbeResult {
+                id: "sbsx", name: "SBS-X Radio/Stealth (sbsx://)", proto: "udp", status: "fail",
+                rtt_ms: 0.0, jitter_ms: 0.0, loss_pct: 100.0, mbps: 0.0, score: 0, note: e.to_string(),
+            },
+        },
+        Err(e) => CarrierProbeResult {
+            id: "sbsx", name: "SBS-X Radio/Stealth (sbsx://)", proto: "udp", status: "fail",
             rtt_ms: 0.0, jitter_ms: 0.0, loss_pct: 100.0, mbps: 0.0, score: 0, note: e.to_string(),
         },
     });

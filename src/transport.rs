@@ -12,7 +12,10 @@
 use crate::camo::{self, CamoCfg};
 use crate::ktunnel;
 use crate::link;
+use crate::sbsx;
 use crate::spoof_carrier;
+use crate::transport_engine::{CarrierKind, TransportRegistry};
+use crate::transport_rank::{self, Kind as TKind};
 use crate::ssh_carrier;
 use crate::udp_transport;
 use crate::ws_transport;
@@ -164,9 +167,29 @@ impl Transport for KtunnelTransport {
     }
 }
 
+/// SBS-X Radio & Side-by-Side Hostile-Network Transport (`sbsx://HOST:PORT[+SEC:PORT]`).
+pub struct SbsxTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for SbsxTransport {
+    fn name(&self) -> &'static str {
+        "sbsx+rs-fec"
+    }
+
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        let clean = addr.strip_prefix("sbsx://").unwrap_or(addr).to_string();
+        Box::pin(async move {
+            sbsx::connect(&clean, &self.auth_key, self.connect_timeout).await
+        })
+    }
+}
+
 pub fn needs_multi_transport(exits: &[String]) -> bool {
     exits.iter().any(|e| {
-        e.starts_with("udp://")
+        e.starts_with("sbsx://")
+            || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
             || e.starts_with("auto://")
             || e.starts_with("ws://")
@@ -178,7 +201,8 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
 
 pub fn requires_carrier_secret(exits: &[String]) -> bool {
     exits.iter().any(|e| {
-        e.starts_with("udp://")
+        e.starts_with("sbsx://")
+            || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
             || e.starts_with("wss://")
     })
@@ -236,12 +260,24 @@ pub struct AutoTransport {
     pub connect_timeout: Duration,
 }
 
+impl AutoTransport {
+    /// Plain TCP (optionally camo-wrapped) stage of `auto://`.
+    async fn tcp_stage(&self, addr: &str, stage_timeout: Duration) -> Result<BoxRw> {
+        let tcp = timeout(stage_timeout, crate::util::connect_race(addr, RACE_STAGGER)).await??;
+        link::tune(&tcp);
+        match &self.camo {
+            Some(cfg) => camo::client(tcp, cfg).await,
+            None => Ok(Box::new(tcp) as BoxRw),
+        }
+    }
+}
+
 impl Transport for AutoTransport {
     fn name(&self) -> &'static str {
         if self.camo.is_some() {
-            "auto(udp+fec/ktunnel/wss/ws/camo/ssh/spoof/tcp)"
+            "auto(sbsx/udp+fec/ktunnel/wss/ws/camo/ssh/spoof/tcp)"
         } else {
-            "auto(udp+fec/ktunnel/ws/ssh/spoof/tcp)"
+            "auto(sbsx/udp+fec/ktunnel/ws/ssh/spoof/tcp)"
         }
     }
 
@@ -249,32 +285,65 @@ impl Transport for AutoTransport {
         Box::pin(async move {
             if let Some(auto_addr) = addr.strip_prefix("auto://") {
                 let stage_timeout = (self.connect_timeout / 4).max(Duration::from_secs(2));
+                // Carriers available for this configuration, in the static default order; the
+                // live ranking (`transport_rank`) only re-orders them, it never removes one.
+                let mut default: Vec<TKind> = Vec::with_capacity(5);
                 if !self.udp_auth_key.is_empty() {
-                    if let Ok(s) = udp_transport::connect(auto_addr, &self.udp_auth_key, stage_timeout).await {
-                        return Ok(s);
-                    }
-                    if let Ok(s) = ktunnel::connect(
-                        auto_addr,
-                        &self.udp_auth_key,
-                        ktunnel::DEFAULT_KTUN_FLOWS,
-                        stage_timeout,
-                    )
-                    .await
-                    {
-                        return Ok(s);
+                    default.push(TKind::Sbsx);
+                    default.push(TKind::Udp);
+                    default.push(TKind::Ktunnel);
+                }
+                if self.camo.is_some() {
+                    default.push(TKind::Wss);
+                }
+                default.push(TKind::Tcp);
+                let mut last_err: Option<anyhow::Error> = None;
+                for kind in transport_rank::order(auto_addr, &default) {
+                    let t0 = std::time::Instant::now();
+                    let res: Result<BoxRw> = match kind {
+                        TKind::Sbsx => sbsx::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
+                        TKind::Udp => udp_transport::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
+                        TKind::Ktunnel => {
+                            ktunnel::connect(
+                                auto_addr,
+                                &self.udp_auth_key,
+                                ktunnel::DEFAULT_KTUN_FLOWS,
+                                stage_timeout,
+                            )
+                            .await
+                        }
+                        TKind::Wss => match &self.camo {
+                            Some(cfg) => ws_transport::connect_wss(auto_addr, cfg, stage_timeout).await,
+                            None => continue,
+                        },
+                        TKind::Tcp => self.tcp_stage(auto_addr, stage_timeout).await,
+                    };
+                    let engine_kind = match kind {
+                        TKind::Sbsx => CarrierKind::Sbsx,
+                        TKind::Udp => CarrierKind::UdpArq,
+                        TKind::Ktunnel => CarrierKind::Ktunnel,
+                        TKind::Wss => CarrierKind::WssCamo,
+                        TKind::Tcp => if self.camo.is_some() { CarrierKind::TcpCamo } else { CarrierKind::Tcp },
+                    };
+                    let elapsed = t0.elapsed();
+                    match res {
+                        Ok(s) => {
+                            transport_rank::record(auto_addr, kind, true, elapsed);
+                            let rtt_ms = elapsed.as_secs_f64() * 1000.0;
+                            TransportRegistry::global().record_outcome(engine_kind, true, rtt_ms, 0);
+                            crate::intelligence::record_global_carrier_outcome(kind.as_str(), true, rtt_ms, 0.0);
+                            return Ok(s);
+                        }
+                        Err(e) => {
+                            transport_rank::record(auto_addr, kind, false, elapsed);
+                            let rtt_ms = elapsed.as_secs_f64() * 1000.0;
+                            TransportRegistry::global().record_outcome(engine_kind, false, rtt_ms, 1000);
+                            crate::intelligence::record_global_carrier_outcome(kind.as_str(), false, rtt_ms, 100.0);
+                            last_err = Some(e);
+                        }
                     }
                 }
-                if let Some(cfg) = &self.camo {
-                    if let Ok(s) = ws_transport::connect_wss(auto_addr, cfg, stage_timeout).await {
-                        return Ok(s);
-                    }
-                }
-                let tcp = timeout(stage_timeout, crate::util::connect_race(auto_addr, RACE_STAGGER)).await??;
-                link::tune(&tcp);
-                return match &self.camo {
-                    Some(cfg) => camo::client(tcp, cfg).await,
-                    None => Ok(Box::new(tcp) as BoxRw),
-                };
+                return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("auto: no carrier available")));
             }
             if addr.starts_with("wss://") {
                 let cfg = self
@@ -294,6 +363,9 @@ impl Transport for AutoTransport {
             }
             if let Some(ktun_addr) = addr.strip_prefix("ktunnel://") {
                 return ktunnel::connect(ktun_addr, &self.udp_auth_key, ktunnel::DEFAULT_KTUN_FLOWS, self.connect_timeout).await;
+            }
+            if let Some(sbsx_addr) = addr.strip_prefix("sbsx://") {
+                return sbsx::connect(sbsx_addr, &self.udp_auth_key, self.connect_timeout).await;
             }
             if let Some(udp_addr) = addr.strip_prefix("udp://") {
                 return udp_transport::connect(udp_addr, &self.udp_auth_key, self.connect_timeout).await;

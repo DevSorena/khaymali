@@ -283,6 +283,19 @@ pub fn tuning_for_regime(regime: HarshRegime, s: &TelemetrySnapshot) -> TunnelTu
     }
 }
 
+/// Maps a classified harsh-network regime to the matching SBS-X radio/stealth profile.
+pub fn preferred_sbsx_profile(regime: HarshRegime) -> crate::sbsx::SbsxProfile {
+    match regime {
+        HarshRegime::Clean | HarshRegime::Congested | HarshRegime::LossyBurst => {
+            crate::sbsx::SbsxProfile::WispBrutal
+        }
+        HarshRegime::DpiReset | HarshRegime::MtuBlackhole => {
+            crate::sbsx::SbsxProfile::HostileStealth
+        }
+        HarshRegime::SevereThrottling => crate::sbsx::SbsxProfile::BlackoutHybrid,
+    }
+}
+
 /// Stateful Micro-NLP controller with Shadow default, Auto-Rollback, and Cooldown Lockout.
 pub struct HarshNlpController {
     pub mode: PolicyMode,

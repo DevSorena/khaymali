@@ -21,8 +21,8 @@ use tokio::time::sleep;
 
 /// Telegram / full re-opt report interval (2 hours).
 pub const SOFT_OPT_INTERVAL: Duration = Duration::from_secs(2 * 3600);
-/// Internal health tick (path quality + foreign-path guardian).
-pub const SOFT_TICK: Duration = Duration::from_secs(90);
+/// Internal health & censorship forensics tick (30s for rapid filtering detection & Telegram alerts).
+pub const SOFT_TICK: Duration = Duration::from_secs(30);
 /// Minimum intelligence gain before changing preferred exit.
 pub const SOFT_OPT_MIN_GAIN: f64 = 6.0;
 /// If active streams exist but zero foreign byte progress for this long → treat as foreign blackhole.
@@ -99,9 +99,21 @@ pub fn render_brief(
             s.chunk_bytes,
             (s.loss_per_mille as f64) / 10.0
         ));
+        let best_learned = crate::intelligence::recommended_global_carrier(&["sbsx", "udp", "ktunnel", "wss", "tcp"])
+            .unwrap_or_else(|| "sbsx".into());
         out.push_str(&format!(
-            "Context: loss={}‰ rtt≈{:.0}ms pressure={:.2}\n",
-            loss_pm, rtt, pressure
+            "Context: loss={}‰ rtt≈{:.0}ms pressure={:.2} | prewarm={} | bandit_top={} | SBS-X profile={} (active={} fec_rec={} cross={} roam={} replay_drop={})\n",
+            loss_pm,
+            rtt,
+            pressure,
+            crate::predict::prewarm_active(),
+            best_learned,
+            ad.recommended_sbsx_profile().as_str(),
+            stats::SBSX_SESSIONS_ACTIVE.load(Relaxed),
+            stats::SBSX_FEC_RECOVERED.load(Relaxed),
+            stats::SBSX_CROSS_PATH_SHARDS.load(Relaxed),
+            stats::SBSX_ROAM_EVENTS.load(Relaxed),
+            stats::SBSX_REPLAY_DROPPED.load(Relaxed),
         ));
         let ranked = ad.ranked_paths();
         if !ranked.is_empty() {
@@ -115,6 +127,26 @@ pub fn render_brief(
         }
     } else {
         out.push_str("(intelligence غیرفعال)\n");
+    }
+
+    out.push_str("\n--- پالایش شبکه و فیلترینگ / Censorship Forensics ---\n");
+    {
+        let mon = crate::censor::CensorMonitor::global().lock().unwrap_or_else(|e| e.into_inner());
+        let reg = mon.confirmed_regime();
+        if let Some(a) = mon.last_assessment() {
+            out.push_str(&format!(
+                "{} {} ({}) | اطمینان {}% | شدت {} | حامل پیشنهادی: {}\n",
+                reg.icon(),
+                reg.title_fa(),
+                reg.as_str(),
+                a.confidence,
+                a.severity,
+                a.recommended_carrier
+            ));
+            out.push_str(&format!("  تحلیل: {}\n", a.summary_fa));
+        } else {
+            out.push_str(&format!("{} {} ({})\n", reg.icon(), reg.title_fa(), reg.as_str()));
+        }
     }
 
     out.push_str("\n--- اتوپایلت / Autopilot ---\n");
@@ -192,6 +224,24 @@ pub async fn run_soft_optimizer_with_alerts(
         let snaps = exits.snapshot();
         let any_exit_up = snaps.iter().any(|s| s.up && s.selectable);
         let all_exits_down = !snaps.is_empty() && snaps.iter().all(|s| !s.up);
+
+        // --- Real-time Network & Filtering Forensics -> Proactive Telegram Alert ---
+        {
+            let (assessment, maybe_alert) = crate::censor::evaluate_live(&snaps, &adaptive);
+            if let Some(alert_text) = maybe_alert {
+                let tag = format!(
+                    "censor: {} ({}% -> carrier={})",
+                    assessment.regime.as_str(),
+                    assessment.confidence,
+                    assessment.recommended_carrier
+                );
+                eprintln!("[censor] {tag}");
+                last_actions.push(tag);
+                if let Some(a) = &alerts {
+                    a.send_urgent(&alert_text);
+                }
+            }
+        }
 
         if streams > 0 && !progressed {
             let since = *stall_since.get_or_insert_with(Instant::now);

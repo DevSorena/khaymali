@@ -26,22 +26,25 @@ fn need_root() -> Result<()> {
 }
 
 fn banner() {
-    println!("\n==================================");
-    println!(" Khaymali Tunnels  (core-integrated)");
-    println!(" Classic kernel tunnels + Light");
-    println!("==================================");
-    println!("1) List protocols");
-    println!("2) Create tunnel");
-    println!("3) Khaymali Light setup");
-    println!("4) Light status / restart");
-    println!("5) Restore persisted tunnels");
-    println!("6) Install boot restore service");
-    println!("7) Optimize network (sysctl + BBR/fq)");
-    println!("8) QoS on tunnel iface (tc)");
-    println!("9) Benchmark peer (iperf3 / TCP)");
-    println!("c) Clean temporary interfaces");
-    println!("0) Exit");
-    println!("----------------------------------");
+    println!("\n=========================================");
+    println!(" Khaymali Tunnels v0.28 (core-integrated)");
+    println!(" Kernel tunnels + Light + SBS-X + Intel");
+    println!("=========================================");
+    println!(" 1) List kernel/light protocols");
+    println!(" 2) Create kernel tunnel");
+    println!(" 3) Khaymali Light setup");
+    println!(" 4) Light status / restart");
+    println!(" 5) Restore persisted tunnels");
+    println!(" 6) Install boot restore service");
+    println!(" 7) Optimize network (sysctl + BBR/fq)");
+    println!(" 8) QoS on tunnel iface (tc)");
+    println!(" 9) Benchmark peer (iperf3 / TCP)");
+    println!("10) Registered carriers & SBS-X capabilities");
+    println!("11) Network Forensics & Censorship status");
+    println!("12) Generate Ed25519 Bootstrap keypair (kb2)");
+    println!(" c) Clean temporary interfaces");
+    println!(" 0) Exit");
+    println!("-----------------------------------------");
 }
 
 pub fn run_menu() -> Result<()> {
@@ -59,6 +62,9 @@ pub fn run_menu() -> Result<()> {
             "7" => optimize_sysctl(),
             "8" => run_qos_interactive()?,
             "9" => run_bench_interactive()?,
+            "10" => show_registered_transports(),
+            "11" => show_censor_status(),
+            "12" => generate_bootstrap_ed25519(),
             "c" | "C" => auto_cleanup(true),
             "0" | "q" | "Q" => {
                 println!("Bye.");
@@ -263,4 +269,37 @@ fn run_bench_interactive() -> Result<()> {
     benchmark::rank(&mut list);
     benchmark::print_table(&list);
     Ok(())
+}
+
+fn show_registered_transports() {
+    let reg = crate::transport_engine::TransportRegistry::global();
+    println!("\nRegistered Native Transports (incl. SBS-X):");
+    for d in reg.list_descriptors() {
+        println!(
+            "  {:<12} mux={:<5} mig={:<5} fec={:<5} mtu={:<5} loss_res={:.2} censor_res={:.2} bias={:+.1}",
+            d.kind.as_str(),
+            d.supports_multiplex,
+            d.supports_migration,
+            d.supports_fec,
+            d.max_payload_bytes,
+            d.loss_resilience,
+            d.censor_resistance,
+            reg.learned_bias_for(d.kind),
+        );
+    }
+}
+
+fn show_censor_status() {
+    let json = crate::censor::CensorMonitor::global()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .status_json();
+    println!("\nNetwork Censorship Forensics: {json}");
+}
+
+fn generate_bootstrap_ed25519() {
+    let (seed, pk) = crate::bootstrap::keygen_ed25519();
+    println!("\nNew Ed25519 Bootstrap Keypair (kb2):");
+    println!("  seed (KEEP SECRET on operator): {}", crate::util::hex(&seed));
+    println!("  pubkey (embed in clients):      {}", crate::util::hex(&pk));
 }

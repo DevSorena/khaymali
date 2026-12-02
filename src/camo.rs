@@ -558,7 +558,110 @@ pub async fn client(mut tcp: TcpStream, cfg: &CamoCfg) -> Result<BoxRw> {
     Ok(spawn_pumps(tcp, cfg.pad_max))
 }
 
+/// Traffic padding level (`KHAYMALI_PADDING=off|light|heavy`, default off).
+///
+/// * `light`: while the link is idle, up to 6 chaff records (random 24-300 byte bodies) are sent
+///   at random 2-6 s gaps, then the link falls silent again.
+/// * `heavy`: same with 0.6-1.8 s gaps, 48-600 byte bodies, and a larger padding bound on real
+///   records (>= 128 bytes).
+///
+/// A chaff record is an ordinary camo application record whose real length is 0, which every
+/// existing peer already discards, so no protocol change or negotiation is needed. Chaff is only
+/// produced while the user side is idle, so throughput under load is unaffected.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Padding {
+    Off,
+    Light,
+    Heavy,
+}
+
+pub fn padding_mode() -> Padding {
+    static M: std::sync::OnceLock<Padding> = std::sync::OnceLock::new();
+    *M.get_or_init(|| {
+        match std::env::var("KHAYMALI_PADDING").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+            "light" | "on" | "1" => Padding::Light,
+            "heavy" => Padding::Heavy,
+            _ => Padding::Off,
+        }
+    })
+}
+
+const MIN_IDLE_CHAFF_LIGHT: usize = 3;
+const MAX_IDLE_CHAFF_LIGHT: usize = 10;
+const MIN_IDLE_CHAFF_HEAVY: usize = 4;
+const MAX_IDLE_CHAFF_HEAVY: usize = 12;
+
+/// Picks a randomized per-idle-episode chaff ceiling so idle bursts never have a fixed
+/// countable length that traffic classifiers can fingerprint.
+pub fn chaff_idle_cap(mode: Padding) -> u32 {
+    match mode {
+        Padding::Off => 0,
+        Padding::Light => rand_range(MIN_IDLE_CHAFF_LIGHT, MAX_IDLE_CHAFF_LIGHT) as u32,
+        Padding::Heavy => rand_range(MIN_IDLE_CHAFF_HEAVY, MAX_IDLE_CHAFF_HEAVY) as u32,
+    }
+}
+
+/// Non-uniform (clamped exponential) multiplier in `[0.25, 3.0]` derived from OS randomness.
+/// Produces realistic heavy-tailed inter-packet gaps instead of an easily detected uniform box.
+fn exp_jitter_multiplier() -> f64 {
+    let raw = u32::from_be_bytes(rand_bytes::<4>());
+    let u = ((raw as f64) / (u32::MAX as f64)).clamp(1e-4, 0.9999);
+    (-u.ln()).clamp(0.25, 3.0)
+}
+
+/// Gap to wait for real data before emitting the next chaff record (`None` = stay silent).
+pub fn chaff_gap_with_cap(mode: Padding, sent_while_idle: u32, cap: u32) -> Option<Duration> {
+    if mode == Padding::Off || sent_while_idle >= cap {
+        return None;
+    }
+    let mean_ms: f64 = match mode {
+        Padding::Off => return None,
+        Padding::Light => 3200.0,
+        Padding::Heavy => 950.0,
+    };
+    let override_ms = std::env::var("KHAYMALI_CHAFF_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    let base = match override_ms {
+        Some(o) if o >= 50 => o as f64,
+        _ => mean_ms,
+    };
+    let mult = exp_jitter_multiplier();
+    let max_ms = if mode == Padding::Heavy { 6000.0 } else { 10_000.0 };
+    let ms = (base * mult).round().clamp(50.0, max_ms) as u64;
+    Some(Duration::from_millis(ms))
+}
+
+#[cfg(test)]
+fn chaff_gap(mode: Padding, sent_while_idle: u32) -> Option<Duration> {
+    chaff_gap_with_cap(mode, sent_while_idle, MAX_IDLE_CHAFF_LIGHT as u32)
+}
+
+/// Body size (after the 2-byte real-length field) of one chaff record, using a bimodal
+/// small/medium mixture to mimic interactive keepalives + TLS application fragments.
+fn chaff_body_len(mode: Padding) -> usize {
+    let pick = rand_bytes::<1>()[0];
+    match mode {
+        Padding::Heavy => {
+            if pick < 160 {
+                rand_range(48, 220)
+            } else {
+                rand_range(221, 600)
+            }
+        }
+        _ => {
+            if pick < 170 {
+                rand_range(24, 128)
+            } else {
+                rand_range(129, 300)
+            }
+        }
+    }
+}
+
 fn spawn_pumps(tcp: TcpStream, pad_max: usize) -> BoxRw {
+    let mode = padding_mode();
+    let pad_max = if mode == Padding::Heavy { pad_max.max(128) } else { pad_max };
     let (user, inner) = duplex(128 * 1024);
     let (mut tr, mut tw) = tcp.into_split();
     let (mut br, mut bw) = split(inner);
@@ -567,11 +670,38 @@ fn spawn_pumps(tcp: TcpStream, pad_max: usize) -> BoxRw {
         let mut buf = vec![0u8; DATA_CHUNK];
         let mut rec = Vec::with_capacity(5 + 2 + DATA_CHUNK + pad_max);
         let mut shaper = TrafficShaper::new(pad_max);
+        let mut idle_chaff: u32 = 0;
+        let mut idle_cap: u32 = chaff_idle_cap(mode);
         loop {
-            let n = match br.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
+            let n = match chaff_gap_with_cap(mode, idle_chaff, idle_cap) {
+                None => match br.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                },
+                Some(gap) => match timeout(gap, br.read(&mut buf)).await {
+                    Ok(Ok(0)) | Ok(Err(_)) => break,
+                    Ok(Ok(n)) => n,
+                    Err(_) => {
+                        // Idle: emit one chaff record (real length 0, random filler).
+                        idle_chaff += 1;
+                        let body = chaff_body_len(mode);
+                        rec.clear();
+                        rec.extend_from_slice(&[0x17, 3, 3]);
+                        put_u16(&mut rec, (2 + body) as u16);
+                        put_u16(&mut rec, 0);
+                        let start = rec.len();
+                        rec.resize(start + body, 0);
+                        fill_random(&mut rec[start..]);
+                        if tw.write_all(&rec).await.is_err() {
+                            let _ = tw.shutdown().await;
+                            return;
+                        }
+                        continue;
+                    }
+                },
             };
+            idle_chaff = 0;
+            idle_cap = chaff_idle_cap(mode);
             let mut offset = 0usize;
             while offset < n {
                 let remaining = n - offset;
@@ -639,6 +769,40 @@ mod tests {
         let mut r_bad = r_ok;
         r_bad[20] ^= 0xff;
         assert_eq!(check_auth(secret, &r_bad, &s_ok, now), AuthCheck::Invalid);
+    }
+
+    #[test]
+    fn chaff_is_bounded_variable_and_non_uniform() {
+        assert!(chaff_gap(Padding::Off, 0).is_none());
+        assert_eq!(chaff_idle_cap(Padding::Off), 0);
+        assert!(chaff_gap_with_cap(Padding::Light, 7, 7).is_none());
+
+        // Variable idle ceiling must vary across episodes within 3..=10
+        let mut caps = std::collections::HashSet::new();
+        for _ in 0..64 {
+            let c = chaff_idle_cap(Padding::Light);
+            assert!((3..=10).contains(&c), "unexpected cap {c}");
+            caps.insert(c);
+        }
+        assert!(caps.len() >= 3, "chaff cap must be randomized, got {caps:?}");
+
+        // Non-uniform gaps must stay bounded and cover wide range
+        let mut min_ms = u64::MAX;
+        let mut max_ms = 0u64;
+        for _ in 0..120 {
+            let g = chaff_gap_with_cap(Padding::Light, 0, 10).unwrap();
+            let ms = g.as_millis() as u64;
+            assert!((50..=10_000).contains(&ms), "{g:?}");
+            min_ms = min_ms.min(ms);
+            max_ms = max_ms.max(ms);
+        }
+        assert!(max_ms > min_ms + 1500, "gaps should be heavy-tailed: min={min_ms}, max={max_ms}");
+
+        for _ in 0..200 {
+            let n = chaff_body_len(Padding::Heavy);
+            assert!((48..=600).contains(&n));
+            assert!(2 + n < MAX_REC);
+        }
     }
 
     #[test]

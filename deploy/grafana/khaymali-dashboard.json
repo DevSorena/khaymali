@@ -1,8 +1,8 @@
 {
-  "title": "Khaymali Tunnel v0.15.0 \u2014 Adaptive Network Intelligence",
+  "title": "Khaymali Tunnel v0.27 \u2014 Censorship Forensics, SBS-X & Intelligence",
   "uid": "khaymali-v015-intel",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 3,
   "refresh": "5s",
   "panels": [
     {
@@ -135,6 +135,89 @@
         {
           "expr": "khaymali_udp_loss_per_mille / 10",
           "legendFormat": "udp_loss_pct"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Transport Health Ranking & Predict Prewarm",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "khaymali_transport_rank_score",
+          "legendFormat": "score {{carrier}}"
+        },
+        {
+          "expr": "khaymali_transport_rank_ok_ratio * 100",
+          "legendFormat": "ok_pct {{carrier}}"
+        },
+        {
+          "expr": "khaymali_predict_prewarm_active * 100",
+          "legendFormat": "predict_prewarm"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "SBS-X Radio / RS-FEC & Stealth Idle Mux",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "khaymali_sbsx_sessions_active",
+          "legendFormat": "sbsx_sessions"
+        },
+        {
+          "expr": "rate(khaymali_sbsx_fec_recovered_total[1m])",
+          "legendFormat": "rs_fec_rec/s"
+        },
+        {
+          "expr": "rate(khaymali_sbsx_cross_path_shards_total[1m])",
+          "legendFormat": "cross_path/s"
+        },
+        {
+          "expr": "khaymali_stealth_idle_mux_closed_total",
+          "legendFormat": "stealth_mux_closed"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Network Censorship & Filtering Forensics",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "khaymali_censor_regime",
+          "legendFormat": "censor_regime (0=clean..8=flap)"
+        },
+        {
+          "expr": "khaymali_censor_confidence",
+          "legendFormat": "censor_confidence_pct"
+        },
+        {
+          "expr": "khaymali_censor_transitions_total",
+          "legendFormat": "censor_transitions"
+        },
+        {
+          "expr": "khaymali_censor_alerts_sent_total",
+          "legendFormat": "telegram_censor_alerts"
         }
       ]
     }

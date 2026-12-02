@@ -57,7 +57,9 @@ pub fn tcp_probe_target(addr: &str) -> Option<String> {
 }
 
 pub fn tunnel_healthy() -> bool {
-    stats::LINKS_READY.load(Relaxed) > 0
+    // A deliberate stealth-idle period (closed pool, no traffic) is not an outage.
+    crate::stealth::is_idle()
+        || stats::LINKS_READY.load(Relaxed) > 0
         || stats::MUX_CARRIERS_ACTIVE.load(Relaxed) > 0
         || stats::STREAMS_ACTIVE.load(Relaxed) > 0
 }
@@ -102,11 +104,18 @@ pub fn spawn(exit_addrs: Vec<String>) {
     tokio::spawn(async move {
         let mut down_since: Option<Instant> = None;
         let mut woke_at: Option<Instant> = None;
+        let mut ever_healthy = false;
+        let mut count_outage = false;
         loop {
             if tunnel_healthy() {
+                ever_healthy = true;
                 if let Some(t0) = down_since.take() {
                     let secs = t0.elapsed().as_secs();
                     stats::LAST_OUTAGE_SECS.store(secs, Relaxed);
+                    // Only real outages (tunnel was up before, down for >= 20 s) feed the predictor.
+                    if count_outage && secs >= 20 {
+                        crate::predict::record_outage(crate::util::now_unix().saturating_sub(secs));
+                    }
                     if let Some(w) = woke_at.take() {
                         let ms = w.elapsed().as_millis().min(u64::MAX as u128) as u64;
                         stats::LAST_RESUME_MS.store(ms, Relaxed);
@@ -121,6 +130,7 @@ pub fn spawn(exit_addrs: Vec<String>) {
             }
             stats::TUNNEL_UP.store(0, Relaxed);
             if down_since.is_none() {
+                count_outage = ever_healthy;
                 down_since = Some(Instant::now());
                 stats::NETWATCH_OUTAGES.fetch_add(1, Relaxed);
             }
@@ -147,6 +157,7 @@ mod tests {
         assert_eq!(tcp_probe_target("tcp://exit.example:4440").as_deref(), Some("exit.example:4440"));
         assert_eq!(tcp_probe_target("wss://cdn.example:443/path").as_deref(), Some("cdn.example:443"));
         assert_eq!(tcp_probe_target("1.2.3.4:443;w=2").as_deref(), Some("1.2.3.4:443"));
+        assert_eq!(tcp_probe_target("sbsx://1.2.3.4:4443"), None);
         assert_eq!(tcp_probe_target("udp://1.2.3.4:443"), None);
         assert_eq!(tcp_probe_target("ktunnel://1.2.3.4:443"), None);
         assert_eq!(tcp_probe_target("nohostport"), None);

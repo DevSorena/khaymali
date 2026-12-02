@@ -170,6 +170,19 @@ impl LinkPool {
         }
     }
 
+    /// Closes every pooled link (stealth idle). Returns how many were dropped.
+    fn drain_all(&self) -> usize {
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
+        let n = q.len();
+        q.clear();
+        stats::LINKS_READY.store(0, Relaxed);
+        drop(q);
+        if n > 0 {
+            self.has_space.notify_waiters();
+        }
+        n
+    }
+
     fn evict_expired_and_pop_for_check(&self, max_age: Duration, check_after: Duration) -> Option<Link> {
         let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
         let before = q.len();
@@ -306,6 +319,27 @@ impl MuxPool {
 
     /// Keep the configured number of carriers alive even when idle, so the first burst of streams
     /// is spread over all of them instead of piling onto the first carrier that comes up.
+    /// Safely closes every completely idle mux carrier (used by `KHAYMALI_STEALTH_IDLE=on`).
+    fn drain_idle_carriers(&self) -> usize {
+        let mut list = self.carriers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut closed = 0usize;
+        list.retain(|c| {
+            if !c.is_usable() {
+                return false;
+            }
+            if c.close_if_idle() {
+                closed += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if closed > 0 {
+            stats::STEALTH_IDLE_MUX_CLOSED.fetch_add(closed as u64, Relaxed);
+        }
+        closed
+    }
+
     async fn warm(
         self: &Arc<Self>,
         pool: &LinkPool,
@@ -313,6 +347,10 @@ impl MuxPool {
         direct: Option<&DirectDialer>,
         adaptive: &AdaptiveRuntime,
     ) {
+        if crate::stealth::is_idle() {
+            let _ = self.drain_idle_carriers();
+            return;
+        }
         if !self.needs_more() {
             return; // at target and not overloaded
         }
@@ -442,6 +480,9 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
         tokio::spawn(stats::serve(m, Some(exits.clone())));
     }
     control::spawn_signal_handler(ctl.clone());
+    crate::stealth::init();
+    crate::predict::spawn();
+    crate::bootstrap::spawn_auto();
     crate::netwatch::spawn(
         cfg.exits
             .iter()
@@ -455,8 +496,8 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
     // Background idle pool keepalive sweeper: detects silently dropped NAT/DPI links
     // before any client stalls on acquire().
     {
-        let (pool_sw, cfg_sw, adaptive_sw, ctl_sw) =
-            (pool.clone(), cfg.clone(), adaptive.clone(), ctl.clone());
+        let (pool_sw, mux_sw, cfg_sw, adaptive_sw, ctl_sw) =
+            (pool.clone(), mux_pool.clone(), cfg.clone(), adaptive.clone(), ctl.clone());
         tokio::spawn(async move {
             let check_after = (cfg_sw.max_age / 2)
                 .min(Duration::from_secs(20))
@@ -467,6 +508,14 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                     // fingerprint for traffic analysis.
                     _ = sleep(Duration::from_millis(crate::util::rand_range(5_500, 10_500) as u64)) => {}
                     _ = ctl_sw.drain_notify.notified() => break,
+                }
+                if crate::stealth::is_idle() {
+                    let n = pool_sw.drain_all();
+                    let m = mux_sw.as_ref().map(|mp| mp.drain_idle_carriers()).unwrap_or(0);
+                    if n > 0 || m > 0 {
+                        eprintln!("[stealth] idle: closed {n} pooled link(s) and {m} idle mux carrier(s); rebuilt lazily on next request");
+                    }
+                    continue;
                 }
                 for _ in 0..4 {
                     let Some(mut lk) = pool_sw.evict_expired_and_pop_for_check(cfg_sw.max_age, check_after) else {
@@ -581,7 +630,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
     let direct_dialer: Option<Arc<DirectDialer>> = if !cfg.exits.is_empty() {
         let tx_impl: Arc<dyn Transport> = if has_multi_exit {
             if transport::requires_carrier_secret(&cfg.exits) && cfg.camo.is_none() {
-                bail!("udp://, ktunnel://, and wss:// exits require --camo-secret");
+                bail!("sbsx://, udp://, ktunnel://, and wss:// exits require --camo-secret");
             }
             let udp_auth_key = cfg.camo.as_ref().map(|c| c.secret.clone()).unwrap_or_default();
             Arc::new(AutoTransport {
@@ -664,9 +713,15 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
             tokio::spawn(async move {
                 let mut backoff = adapt.tuning().backoff_min;
                 while !ctl.is_draining() {
-                    if idx >= adapt.tuning().pool_target {
+                    // Predictive reconnect: before a historically outage-prone hour use every dialer.
+                    let target = if crate::predict::prewarm_active() {
+                        adapt.tuning().pool_target.max(dialers)
+                    } else {
+                        adapt.tuning().pool_target
+                    };
+                    if idx >= target || crate::stealth::is_idle() {
                         tokio::select! {
-                            _ = sleep(Duration::from_millis(500)) => {}
+                            _ = crate::stealth::wait_active(Duration::from_millis(500)) => {}
                             _ = ctl.drain_notify.notified() => return,
                         }
                         continue;
@@ -831,6 +886,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                                     drop(c);
                                     continue;
                                 };
+                                let was_idle_fwd = crate::stealth::note_activity();
                                 let (pool, cfg, direct, adaptive, fstate, th) = (
                                     pool.clone(),
                                     cfg.clone(),
@@ -841,6 +897,9 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                                 );
                                 tokio::spawn(async move {
                                     let _permit = permit;
+                                    if was_idle_fwd {
+                                        crate::stealth::reconnect_delay().await;
+                                    }
                                     link::tune(&c);
                                     let Ok(req) = forward::encode_target_req(&th, target_port) else { return };
                                     if let Acquired::Link(lk) = acquire(&pool, &cfg, direct.as_deref(), &adaptive, &req).await {
@@ -976,6 +1035,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                     drop(c);
                     continue;
                 };
+                let was_idle = crate::stealth::note_activity();
                 let (pool, mux_p, cfg, direct, adaptive) = (
                     pool.clone(),
                     mux_pool.clone(),
@@ -985,6 +1045,9 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
                 );
                 tokio::spawn(async move {
                     let _permit = permit;
+                    if was_idle {
+                        crate::stealth::reconnect_delay().await;
+                    }
                     if let Err(e) = handle_socks(c, &pool, mux_p.as_ref(), &cfg, direct.as_deref(), adaptive).await {
                         stats::log_err_rl(&format!("[entry] socks: {e}"));
                     }

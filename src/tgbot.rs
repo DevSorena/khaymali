@@ -19,6 +19,9 @@ pub enum Cmd {
     Status,
     Pool,
     Health,
+    Censor,
+    Intel,
+    Sbsx,
     Autopilot,
     Backups,
     Drain(String),
@@ -51,6 +54,9 @@ pub fn parse_command(text: &str) -> Option<Cmd> {
         "status" => Cmd::Status,
         "pool" => Cmd::Pool,
         "health" => Cmd::Health,
+        "censor" | "filter" | "filtering" => Cmd::Censor,
+        "intel" | "intelligence" => Cmd::Intel,
+        "sbsx" | "radio" => Cmd::Sbsx,
         "autopilot" => Cmd::Autopilot,
         "backups" => Cmd::Backups,
         "drain" if valid_addr(&arg) => Cmd::Drain(arg),
@@ -63,7 +69,10 @@ pub fn parse_command(text: &str) -> Option<Cmd> {
 pub fn help_text() -> String {
     "Khaymali bot\n\
 /status  tunnel status\n\
-/pool  Exit pool (links, weights, drain)\n\
+/censor  پالایش شبکه و تشخیص نوع فیلترینگ (/filter)\n\
+/intel   گزارش هوش، یادگیری و پیش‌بینی تانل\n\
+/sbsx    وضعیت پروتکل رادیویی/ضدفیلترینگ SBS-X\n\
+/pool    Exit pool (links, weights, drain)\n\
 /health  3-layer health\n\
 /autopilot  Autopilot history\n\
 /backups  list backups\n\
@@ -148,6 +157,79 @@ pub fn format_pool(json: &str) -> String {
     s
 }
 
+/// Human-readable Persian + English formatter for `censor.status` RPC reply.
+pub fn format_censor(json: &str) -> String {
+    let j = match Json::parse(json.trim()) {
+        Ok(j) => j,
+        Err(_) => return json.trim().to_string(),
+    };
+    if !j.bool_of("ok") {
+        return format!("censor: {}", j.str_of("error"));
+    }
+    let regime = j.str_of("regime");
+    let icon = match regime.as_str() {
+        "clean" => "✅",
+        "international_blackout" => "🚨",
+        "tcp_rst_injection" | "sni_tls_blocking" | "udp_throttling_or_drop" => "🛡️",
+        "pmtu_blackhole" | "radio_burst_fading" => "📡",
+        _ => "⚠️",
+    };
+    let mut s = format!(
+        "{icon} پالایش شبکه و فیلترینگ\n         وضعیت: {} ({}) — اطمینان {}% | شدت {}\n\n         🔎 تحلیل: {}\n         📊 Loss: {:.1}% | RTT: {:.0}ms | Jitter: {:.0}ms | Resets/m: {}\n         🤖 اقدام خودکار: {}\n         🎯 حامل پیشنهادی: {} | SBS-X: {}\n         💡 توصیه: {}\n",
+        j.str_of("title_fa"),
+        regime,
+        j.i64_of("confidence"),
+        j.i64_of("severity"),
+        j.str_of("summary_fa"),
+        j.num_of("loss_pct"),
+        j.num_of("rtt_ms"),
+        j.num_of("jitter_ms"),
+        j.i64_of("resets_last_min"),
+        j.str_of("auto_action_fa"),
+        j.str_of("recommended_carrier"),
+        j.str_of("recommended_sbsx_profile"),
+        j.str_of("operator_hint_fa"),
+    );
+    let hist = j.arr_of("history");
+    if !hist.is_empty() {
+        s.push_str("\n🕒 تغییرات اخیر فیلترینگ:\n");
+        for h in hist {
+            s.push_str(&format!(
+                "• {} → {} ({}%)
+",
+                h.str_of("from"),
+                h.str_of("to"),
+                h.i64_of("confidence")
+            ));
+        }
+    }
+    s
+}
+
+/// Human-readable formatter for `sbsx.status` RPC reply.
+pub fn format_sbsx(json: &str) -> String {
+    let j = match Json::parse(json.trim()) {
+        Ok(j) => j,
+        Err(_) => return json.trim().to_string(),
+    };
+    if !j.bool_of("ok") {
+        return format!("sbsx: {}", j.str_of("error"));
+    }
+    format!(
+        "📡 SBS-X Radio / Stealth Status\n         • Active sessions: {}\n         • Active profile: {} (recommended: {})\n         • RS-FEC bursts recovered: {}\n         • Cross-path Side-by-Side shards: {}\n         • Zero-RTT roams: {} | Replay dropped: {}\n         • Live hints: loss={}‰ rtt={}ms pressure={:.2}",
+        j.i64_of("sessions_active"),
+        j.str_of("active_profile"),
+        j.str_of("recommended_profile"),
+        j.i64_of("fec_recovered_total"),
+        j.i64_of("cross_path_shards_total"),
+        j.i64_of("roam_events_total"),
+        j.i64_of("replay_dropped_total"),
+        j.i64_of("hint_loss_pm"),
+        j.i64_of("hint_rtt_ms"),
+        j.num_of("hint_pressure"),
+    )
+}
+
 pub fn clip(s: &str) -> String {
     const MAX: usize = 3500;
     if s.chars().count() <= MAX {
@@ -163,16 +245,37 @@ fn cfg_quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
 
-/// curl `-K -` config for one Bot API call.
-pub fn api_config(token: &str, method: &str, form: &[(&str, String)]) -> String {
+/// curl `-K -` config for one Bot API call with optional SOCKS5/HTTP proxy.
+pub fn api_config_with_proxy(
+    token: &str,
+    method: &str,
+    form: &[(&str, String)],
+    proxy: Option<&str>,
+) -> String {
     let mut c = format!("url = {}\n", cfg_quote(&format!("https://api.telegram.org/bot{token}/{method}")));
+    if let Some(p) = proxy {
+        if !p.trim().is_empty() {
+            c.push_str(&format!("proxy = {}\n", cfg_quote(p.trim())));
+        }
+    }
     for (k, v) in form {
         c.push_str(&format!("data-urlencode = {}\n", cfg_quote(&format!("{k}={v}"))));
     }
     c
 }
 
-pub fn api_call(token: &str, method: &str, form: &[(&str, String)], max_secs: u32) -> anyhow::Result<String> {
+/// curl `-K -` config for one Bot API call (no proxy).
+pub fn api_config(token: &str, method: &str, form: &[(&str, String)]) -> String {
+    api_config_with_proxy(token, method, form, None)
+}
+
+pub fn api_call_with_proxy(
+    token: &str,
+    method: &str,
+    form: &[(&str, String)],
+    max_secs: u32,
+    proxy: Option<&str>,
+) -> anyhow::Result<String> {
     let mut c = Command::new("curl")
         .args(["-sS", "-m", &max_secs.to_string(), "-K", "-"])
         .stdin(Stdio::piped())
@@ -180,27 +283,55 @@ pub fn api_call(token: &str, method: &str, form: &[(&str, String)], max_secs: u3
         .stderr(Stdio::null())
         .spawn()?;
     if let Some(mut si) = c.stdin.take() {
-        si.write_all(api_config(token, method, form).as_bytes())?;
+        si.write_all(api_config_with_proxy(token, method, form, proxy).as_bytes())?;
     }
     let out = c.wait_with_output()?;
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// Long-poll loop. `handle` turns a command into reply text.
-pub async fn run<F, Fut>(token: String, admins: Vec<i64>, mut handle: F) -> anyhow::Result<()>
+pub fn api_call(token: &str, method: &str, form: &[(&str, String)], max_secs: u32) -> anyhow::Result<String> {
+    api_call_with_proxy(token, method, form, max_secs, None)
+}
+
+/// Long-poll loop without proxy (kept for backwards compatibility).
+pub async fn run<F, Fut>(token: String, admins: Vec<i64>, handle: F) -> anyhow::Result<()>
+where
+    F: FnMut(Cmd) -> Fut,
+    Fut: std::future::Future<Output = String>,
+{
+    run_with_proxy(token, admins, None, handle).await
+}
+
+/// Long-poll loop with optional SOCKS5/HTTP proxy so the bot works behind Telegram filtering.
+pub async fn run_with_proxy<F, Fut>(
+    token: String,
+    admins: Vec<i64>,
+    proxy: Option<String>,
+    mut handle: F,
+) -> anyhow::Result<()>
 where
     F: FnMut(Cmd) -> Fut,
     Fut: std::future::Future<Output = String>,
 {
     let mut offset: i64 = 0;
     let mut fails: u32 = 0;
-    eprintln!("[tgbot] running for {} admin chat(s)", admins.len());
+    eprintln!(
+        "[tgbot] running for {} admin chat(s) (proxy={})",
+        admins.len(),
+        proxy.as_deref().unwrap_or("direct")
+    );
     loop {
         let t = token.clone();
+        let px = proxy.clone();
         let off = offset;
-        // A failed poll must never end the bot: log, back off, try again.
         let body = match tokio::task::spawn_blocking(move || {
-            api_call(&t, "getUpdates", &[("timeout", "25".into()), ("offset", off.to_string())], 40)
+            api_call_with_proxy(
+                &t,
+                "getUpdates",
+                &[("timeout", "25".into()), ("offset", off.to_string())],
+                40,
+                px.as_deref(),
+            )
         })
         .await
         {
@@ -220,7 +351,7 @@ where
             offset = n;
         }
         if api_ok {
-            fails = 0; // a normal long-poll timeout (no updates) is healthy: poll again at once
+            fails = 0;
         } else {
             fails = fails.saturating_add(1);
             tokio::time::sleep(std::time::Duration::from_secs(backoff_secs(fails))).await;
@@ -233,8 +364,15 @@ where
             }
             let reply = clip(&handle(cmd).await);
             let t = token.clone();
+            let px = proxy.clone();
             match tokio::task::spawn_blocking(move || {
-                api_call(&t, "sendMessage", &[("chat_id", u.chat.to_string()), ("text", reply)], 15)
+                api_call_with_proxy(
+                    &t,
+                    "sendMessage",
+                    &[("chat_id", u.chat.to_string()), ("text", reply)],
+                    15,
+                    px.as_deref(),
+                )
             })
             .await
             {

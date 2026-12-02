@@ -498,3 +498,22 @@ journalctl -u khaymali-entry -n 40 --no-pager
 | `KHAYMALI_DNS_CACHE_SECS=N` | زمان کش DNS اگزیت (پیش‌فرض ۳۰؛ `0` = خاموش) |
 
 متریک‌های جدید: `khaymali_tunnel_up`، `khaymali_last_outage_seconds`، `khaymali_last_resume_ms`، `khaymali_netwatch_wakes_total`.
+
+## قابلیت‌های v0.24 (طراحی: `docs/DESIGN_v0.24_FA.md`)
+
+| متغیر | کار |
+| --- | --- |
+| `KHAYMALI_TRANSPORT_RANK=off`، `KHAYMALI_TRANSPORT_RANK_WINDOW=20` | رتبه‌بندی زندهٔ carrierها در `auto://` (پیش‌فرض روشن) |
+| `KHAYMALI_PADDING=off\|light\|heavy`، `KHAYMALI_CHAFF_INTERVAL_MS` | chaff در سکوت و padding بیشتر (پیش‌فرض off) |
+| `KHAYMALI_STEALTH_IDLE=on`، `KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS=180` | بستن لینک‌های بی‌کار و ساخت دوباره با اولین درخواست |
+| `KHAYMALI_PREDICTIVE_RECONNECT=on`، `KHAYMALI_PREDICT_STATE`، `KHAYMALI_PREDICT_THRESHOLD=0.5`، `KHAYMALI_PREDICT_LEAD_SECS=300`، `KHAYMALI_PREDICT_MIN_DAYS=14` | پر کردن استخر قبل از ساعت‌های پرقطعی |
+| `KHAYMALI_BOOTSTRAP_KEY`، `KHAYMALI_BOOTSTRAP_CHANNELS`، `KHAYMALI_BOOTSTRAP_OUT` | کشف exit در روز صفر |
+
+نمونهٔ روز صفر:
+
+```bash
+# سمت اپراتور: امضا و انتشار (TXT رکورد DNS، فایل متنی http یا ارسال دستی)
+khaymali bootstrap-sign <KEY_HEX> "203.0.113.5:443,wss://cdn.example:443/x"
+# سمت کاربر
+khaymali bootstrap-fetch --key <KEY_HEX> --channels "dns:boot.example.com@1.1.1.1,http://static.example/b.txt,file:/sdcard/b.txt" --out exits.txt
+```

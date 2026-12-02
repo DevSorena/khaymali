@@ -391,6 +391,7 @@ pub struct MuxCarrier {
     ping_pending: AtomicBool,
     max_age: Duration,
     peer_pub: Vec<u8>,
+    close_tx: watch::Sender<bool>,
     state: StdMutex<CarrierState>,
 }
 
@@ -400,6 +401,8 @@ impl MuxCarrier {
         let (mut lr, mut lw) = link.split();
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(CARRIER_TX_CAP);
         let effective_max_age = max_age.min(REKEY_MAX_AGE).max(Duration::from_secs(5));
+        let (closed_tx, mut closed_rx) = watch::channel(false);
+        let mut closed_wr_rx = closed_rx.clone();
         let carrier = Arc::new(Self {
             tx,
             next_id: AtomicU32::new(1),
@@ -413,6 +416,7 @@ impl MuxCarrier {
             ping_pending: AtomicBool::new(false),
             max_age: effective_max_age,
             peer_pub,
+            close_tx: closed_tx.clone(),
             state: StdMutex::new(CarrierState {
                 pending_syn: HashMap::new(),
                 pending_attach: HashMap::new(),
@@ -421,9 +425,8 @@ impl MuxCarrier {
             }),
         });
         stats::MUX_CARRIERS_ACTIVE.fetch_add(1, Relaxed);
-        let (closed_tx, mut closed_rx) = watch::channel(false);
 
-        // Writer task + idle CMD_PING keepalive
+        // Writer task + idle CMD_PING keepalive (wakes immediately on stealth-idle close)
         let c_wr = carrier.clone();
         let closed_wr = closed_tx.clone();
         let closed_mon = closed_tx.clone();
@@ -441,17 +444,20 @@ impl MuxCarrier {
                 {
                     break;
                 }
-                let frame = match timeout(Duration::from_secs(15), rx.recv()).await {
-                    Ok(Some(f)) => f,
-                    Ok(None) => break,
-                    Err(_) => {
-                        if !matches!(
-                            timeout(CARRIER_WRITE_TIMEOUT, lw.send(&encode_frame(CMD_PING, 0, &[]))).await,
-                            Ok(Ok(()))
-                        ) {
-                            break;
+                let frame = tokio::select! {
+                    _ = closed_rd_wait(&mut closed_wr_rx) => break,
+                    res = timeout(Duration::from_secs(15), rx.recv()) => match res {
+                        Ok(Some(f)) => f,
+                        Ok(None) => break,
+                        Err(_) => {
+                            if !matches!(
+                                timeout(CARRIER_WRITE_TIMEOUT, lw.send(&encode_frame(CMD_PING, 0, &[]))).await,
+                                Ok(Ok(()))
+                            ) {
+                                break;
+                            }
+                            continue;
                         }
-                        continue;
                     }
                 };
                 let flen = frame.len() as u64;
@@ -717,6 +723,32 @@ impl MuxCarrier {
     pub fn load(&self) -> usize {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.streams.len() + st.resumable_owners.values().filter(|o| !o.closed.load(Relaxed)).count()
+    }
+
+    /// Safely closes this carrier ONLY if it currently holds zero active, pending, or resumable
+    /// streams (used by `KHAYMALI_STEALTH_IDLE=on` in `--mux` mode). Returns `true` if closed.
+    pub fn close_if_idle(&self) -> bool {
+        let can_close = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.resumable_owners.retain(|_, o| !o.closed.load(Relaxed));
+            let idle = crate::stealth::should_drain_mux(
+                true,
+                self.active_streams.load(Relaxed) + st.streams.len(),
+                st.pending_syn.len() + st.pending_attach.len(),
+                st.resumable_owners.len(),
+            );
+            if idle {
+                self.draining.store(true, Relaxed);
+                self.alive.store(false, Relaxed);
+            }
+            idle
+        };
+        if can_close {
+            let _ = self.close_tx.send(true);
+            true
+        } else {
+            false
+        }
     }
 
     /// Attach or reattach a `SessionOwner` onto this live `MuxCarrier` using `CMD_RESUME`.

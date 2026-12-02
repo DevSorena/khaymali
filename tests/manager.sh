@@ -85,6 +85,31 @@ J='khaymali://v1?ep=1.2.3.4:443&pk=aa&sni=s&sec=bb&ek=cc&epk=dd'
 tn "join bad scheme" join_check "http://x"
 [ "$(lc Bridge)" = bridge ] && ok || bad "case-insensitive mode"
 LC_ALL=C grep -q '[^ -~[:space:]]' "$HERE/scripts/khaymali-manager" && bad "manager not ASCII" || ok
+# v0.25 SBS-X manager helpers & unit generation
+[ "$(strip_uri_host "sbsx://1.2.3.4:4443+5.6.7.8:4443")" = "1.2.3.4" ] && ok || bad "strip_uri_host sbsx dual"
+[ "$(strip_uri_port "sbsx://1.2.3.4:4443+5.6.7.8:4443")" = "4443" ] && ok || bad "strip_uri_port sbsx dual"
+[ "$(strip_uri_host "auto://9.8.7.6:443")" = "9.8.7.6" ] && ok || bad "strip_uri_host auto"
+save_kv "$(conf exit)" LISTEN "0.0.0.0:443" SBSX_LISTEN "0.0.0.0:4443" SBSX_PROFILE "stealth" SBSX_POLICY "parity" ALLOW "aa" CAMO "bb" FALLBACK "example.com:443"
+write_env exit "$(printf 'c%.0s' {1..64})" ""
+write_unit exit >/dev/null 2>&1
+t "exit unit sbsx-listen" grep -q -- '--sbsx-listen 0.0.0.0:4443' "$T/units/khaymali-exit.service"
+t "exit unit sbsx profile" grep -q '^Environment=KHAYMALI_SBSX_PROFILE=stealth' "$T/units/khaymali-exit.service"
+t "exit unit sbsx policy"  grep -q '^Environment=KHAYMALI_SBSX_POLICY=parity' "$T/units/khaymali-exit.service"
+# v0.28 manager env helpers, full feature wiring & TUI syntax
+env_set entry KHAYMALI_ALERT_TELEGRAM "123:ABC:999"
+[ "$(env_get entry KHAYMALI_ALERT_TELEGRAM)" = "123:ABC:999" ] && ok || bad "env_set/env_get"
+[ "$(stat -c %a "$(envf entry)")" = 600 ] && ok || bad "env_set keeps mode 600"
+save_kv "$(conf entry)" AUTOPILOT "on" AP_CARRIERS "sbsx,wss,tcp" PADDING "heavy" STEALTH_IDLE "on" STEALTH_IDLE_TIMEOUT "240" PREDICT "on" CENSOR_COOLDOWN "180" BOOTSTRAP_PUBKEY "abcd" BOOTSTRAP_CHANNELS "dns:x@1.1.1.1"
+write_unit entry >/dev/null 2>&1
+t "entry unit autopilot"   grep -q -- '--autopilot --ap-state /var/lib/khaymali-entry/autopilot.state --ap-carriers sbsx,wss,tcp' "$U"
+t "entry unit padding"     grep -q '^Environment=KHAYMALI_PADDING=heavy' "$U"
+t "entry unit stealth"     grep -q '^Environment=KHAYMALI_STEALTH_IDLE=on' "$U"
+t "entry unit stealth sec" grep -q '^Environment=KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS=240' "$U"
+t "entry unit predict"     grep -q '^Environment=KHAYMALI_PREDICTIVE_RECONNECT=on' "$U"
+t "entry unit cooldown"    grep -q '^Environment=KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS=180' "$U"
+t "entry unit kb2 pubkey"  grep -q '^Environment=KHAYMALI_BOOTSTRAP_PUBKEY=abcd' "$U"
+tn "entry token off argv"  grep -q "123:ABC:999" "$U"
+t "tui python compiles"    python3 -m py_compile "$HERE/scripts/khaymali-tui"
 
 echo "manager tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]

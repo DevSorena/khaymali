@@ -14,6 +14,7 @@ use crate::session_resume::{SessionRegistry, DEFAULT_SESSION_DETACH_TTL};
 use crate::stats;
 use crate::udp;
 use crate::transport::{AutoTransport, CamoTransport, TcpTransport, Transport};
+use crate::sbsx::SbsxCarrierListener;
 use crate::udp_transport::UdpCarrierListener;
 use crate::util::*;
 use crate::watchdog;
@@ -36,6 +37,7 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct ExitCfg {
     pub listen: String,
     pub udp_listen: Option<String>,
+    pub sbsx_listen: Option<String>,
     pub ktunnel_listen: Option<String>,
     pub ws_listen: Option<String>,
     pub wss_listen: Option<String>,
@@ -103,12 +105,13 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
         (false, false) => "tcp",
     };
     eprintln!(
-        "[exit] listening on {} ({} allowed entry key(s), max_conns={}, camouflage {}, udp={}, ws={}, wss={}, tun={})",
+        "[exit] listening on {} ({} allowed entry key(s), max_conns={}, camouflage {}, udp={}, sbsx={}, ws={}, wss={}, tun={})",
         cfg.listen,
         cfg.allowed.len(),
         MAX_EXIT_CONNS,
         if cfg.camo.is_some() { "ON" } else { "off" },
         cfg.udp_listen.as_deref().unwrap_or("off"),
+        cfg.sbsx_listen.as_deref().unwrap_or("off"),
         cfg.ws_listen.as_deref().unwrap_or("off"),
         cfg.wss_listen.as_deref().unwrap_or("off"),
         cfg.tun.as_deref().unwrap_or("off"),
@@ -348,6 +351,43 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                             let _permit = permit;
                             if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
                                 stats::log_err_rl(&format!("[exit] udp {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(sbsx_addr) = cfg.sbsx_listen.clone() {
+        let sbsx_key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--sbsx-listen requires --camo-secret"))?;
+        let mut sl = SbsxCarrierListener::bind(&sbsx_addr, sbsx_key).await?;
+        eprintln!("[exit] SBS-X radio/side-by-side carrier listening on {sbsx_addr}");
+        let (cfg_s, conn_sem_s, peer_quota_s, ctl_s, sreg_s) = (
+            cfg.clone(),
+            conn_sem.clone(),
+            peer_quota.clone(),
+            ctl.clone(),
+            session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_s.drain_notify.notified() => break,
+                    res = sl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_s.clone().try_acquire_owned() else {
+                            continue;
+                        };
+                        let (cfg_c, pq_c, sr_c) = (cfg_s.clone(), peer_quota_s.clone(), sreg_s.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] sbsx {peer}: {e}"));
                             }
                         });
                     }

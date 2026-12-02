@@ -1,5 +1,5 @@
 use khaymali::{
-    alerts, autopilot, backup, bridge, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
+    alerts, autopilot, backup, bootstrap, bridge, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
     engines, entry, exit, fleet, forward, harsh_nlp, kani_nlp, l3, l3_wraps, link, ltm, node_cluster,
     ops_suite, pathtest, pool, rescue, revpath, setup_bundle, spoof_carrier, sshfwd, stats, sysrun,
     tgbot, transport, transport_engine, util, xray_engine,
@@ -158,13 +158,15 @@ fn usage() {
   khaymali ui | menu                    live dashboard (TUI) | setup & management menu
   khaymali keygen                       new static keypair + 12-char check code + SHA-256 fingerprint
   khaymali secret                       new random camouflage secret
+  khaymali bootstrap-sign KEY EXITS     sign an exit list for day-zero discovery (DNS TXT / http / file)
+  khaymali bootstrap-fetch [--key HEX] [--channels dns:NAME,http://H/P,file:/F] [--out FILE]
   khaymali tunnels | ltm                classic tunnels + Khaymali Light (interactive)
   khaymali tunnels-restore              restore persisted classic tunnels (boot)
   khaymali tunnels-clean                remove temporary tunnel interfaces
   khaymali tunnels-qos --dev IFACE         apply QoS (cake/fq_codel/htb) on tunnel iface
   khaymali light [--config PATH]        run Khaymali Light data plane
   khaymali check-code <HEX_PUBKEY>      print UI tag, 12-char check code & full SHA-256 fingerprint
-  khaymali join-code --endpoint HOST:PORT --exit-pub PUB [--transport auto|udp|ktunnel|camo|tcp]
+  khaymali join-code --endpoint HOST:PORT --exit-pub PUB [--transport auto|sbsx|udp|ktunnel|camo|tcp]
                      [--camo-sni NAME[,NAME2,...]] [--camo-secret HEX] [--forward 443,2052]
   khaymali parse-join <JOIN_CODE>       decode a khaymali://v1?... join code into CLI flags
   khaymali status [--control SOCK]      query live status from running service control socket
@@ -204,7 +206,7 @@ fn usage() {
   khaymali transports                   list registered carriers & capabilities
   khaymali verify-config <FILE> <KEY>   verify SignedConfig HMAC & anti-rollback revision
 
-  khaymali exit   --listen ADDR [--udp-listen ADDR] [--ktunnel-listen ADDR]
+  khaymali exit   --listen ADDR [--udp-listen ADDR] [--sbsx-listen ADDR] [--ktunnel-listen ADDR]
                   [--ws-listen ADDR] [--wss-listen ADDR]
                   [--reverse-entry HOST:PORT [--reverse-pool N]]
                   --key HEX --allow ENTRY_PUB [--allow ...] [--allow-private]
@@ -216,10 +218,10 @@ fn usage() {
                   [--listen-exit ADDR] [--tun khaymali0]
                   [--mux-carriers N] [--no-mux] [--no-session-resume] [--pool-max N] [--no-adapt] [--adapt-state FILE|off]
                   [--bridge-listen ADDR --allow-bridge BRIDGE_PUB [--allow-bridge ...] [--require-channel-binding]]
-                  [--exit HOST:PORT|auto://|udp://|ktunnel://|ws://|wss://|ssh://|spoof://...[;w=N;p=N;max=N;standby;drain] [--exit ...]]
+                  [--exit HOST:PORT|auto://|sbsx://|udp://|ktunnel://|ws://|wss://|ssh://|spoof://...[;w=N;p=N;max=N;standby;drain] [--exit ...]]
                   [--pool-mode failover|balance|sticky|latency|least] [--failback auto|manual]
                   [--autopilot|--no-autopilot] [--ap-down MIN] [--ap-cooldown MIN] [--ap-per-day N] [--ap-no-path-test]
-                                [--ap-quiet FROM-TO] [--ap-carriers tcp,udp,ktunnel,ws,wss,ssh,spoof,auto] [--ap-state FILE|off]]
+                                [--ap-quiet FROM-TO] [--ap-carriers tcp,sbsx,udp,ktunnel,ws,wss,ssh,spoof,auto] [--ap-state FILE|off]]
                   [--alert-webhook URL] [--alert-telegram BOT_TOKEN:CHAT_ID] [--alert-proxy socks5h://127.0.0.1:1088]
                   [--egress-bridge 127.0.0.1:1088] [--dial-mode auto|gre|public --dial-gre-addr IP:PORT --dial-public-addr IP:PORT]
                   [--camo-secret HEX --camo-sni NAME [--camo-pad N]]
@@ -406,6 +408,7 @@ sha256:     {}",
             let tr = m.get("tr").map(|s| s.as_str()).unwrap_or("auto");
             let exit_uri = match tr {
                 "auto" => format!("auto://{ep}"),
+                "sbsx" => format!("sbsx://{ep}"),
                 "udp" => format!("udp://{ep}"),
                 "ktunnel" => format!("ktunnel://{ep}"),
                 "ws" => format!("ws://{ep}"),
@@ -1207,10 +1210,15 @@ foreign_inner: {b_ip}/30");
         "tgbot" => {
             #[cfg(unix)]
             {
-                let token = a.get("token").or_else(|| std::env::var("KHAYMALI_TG_TOKEN").ok()).context("--token BOT_TOKEN (or KHAYMALI_TG_TOKEN) is required")?;
+                let token = a
+                    .get("token")
+                    .or_else(|| std::env::var("KHAYMALI_TG_TOKEN").ok())
+                    .or_else(|| std::env::var("KHAYMALI_TGBOT_TOKEN").ok())
+                    .context("--token BOT_TOKEN (or KHAYMALI_TG_TOKEN / KHAYMALI_TGBOT_TOKEN) is required")?;
                 let admins: Vec<i64> = a
                     .get("admin")
                     .or_else(|| std::env::var("KHAYMALI_TG_ADMIN").ok())
+                    .or_else(|| std::env::var("KHAYMALI_TGBOT_ADMIN").ok())
                     .context("--admin CHAT_ID[,CHAT_ID] is required (only these chats are answered)")?
                     .split(',')
                     .filter_map(|x| x.trim().parse().ok())
@@ -1218,10 +1226,15 @@ foreign_inner: {b_ip}/30");
                 if admins.is_empty() {
                     bail!("--admin must contain at least one numeric chat id");
                 }
+                let proxy = a
+                    .get("proxy")
+                    .or_else(|| std::env::var("KHAYMALI_TG_PROXY").ok())
+                    .or_else(|| std::env::var("KHAYMALI_ALERT_PROXY").ok())
+                    .filter(|s| !s.trim().is_empty());
                 let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
                 let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
                 let bdir = a.get("dir").unwrap_or_else(|| "/var/backups/khaymali".into());
-                tgbot::run(token, admins, move |cmd| {
+                tgbot::run_with_proxy(token, admins, proxy, move |cmd| {
                     let (sock, ap_state, bdir) = (sock.clone(), ap_state.clone(), bdir.clone());
                     async move {
                         use tgbot::Cmd;
@@ -1235,6 +1248,16 @@ foreign_inner: {b_ip}/30");
                             Cmd::Status => rpc("{\"method\":\"status\"}".into()).await,
                             Cmd::Pool => tgbot::format_pool(&rpc("{\"method\":\"pool.status\"}".into()).await),
                             Cmd::Health => rpc("{\"method\":\"health.three_layer\"}".into()).await,
+                            Cmd::Censor => tgbot::format_censor(&rpc("{\"method\":\"censor.status\"}".into()).await),
+                            Cmd::Intel => {
+                                let raw = rpc("{\"method\":\"intel.brief\"}".into()).await;
+                                khaymali::hjson::Json::parse(raw.trim())
+                                    .ok()
+                                    .map(|j| j.str_of("brief"))
+                                    .filter(|b| !b.is_empty())
+                                    .unwrap_or(raw)
+                            }
+                            Cmd::Sbsx => tgbot::format_sbsx(&rpc("{\"method\":\"sbsx.status\"}".into()).await),
                             Cmd::Autopilot => autopilot::status_text(&ap_state),
                             Cmd::Backups => {
                                 let l = backup::list(&bdir);
@@ -1539,15 +1562,18 @@ action:     {}",
             }
         }
         "transports" => {
-            let reg = transport_engine::TransportRegistry::new();
+            let reg = transport_engine::TransportRegistry::global();
             for d in reg.list_descriptors() {
                 println!(
-                    "{:<12} mux={:<5} migration={:<5} fec={:<5} mtu={}",
+                    "{:<12} mux={:<5} migration={:<5} fec={:<5} mtu={:<5} loss_res={:.2} censor_res={:.2} bias={:+.1}",
                     d.kind.as_str(),
                     d.supports_multiplex,
                     d.supports_migration,
                     d.supports_fec,
-                    d.max_payload_bytes
+                    d.max_payload_bytes,
+                    d.loss_resilience,
+                    d.censor_resistance,
+                    reg.learned_bias_for(d.kind),
                 );
             }
         }
@@ -1560,6 +1586,52 @@ action:     {}",
             let sc = fleet::SignedConfig::parse_file(&text)?;
             fleet::verify_signed_config_now(&sc, &key, min_rev)?;
             println!("OK: signed config revision={} verified", sc.revision);
+        }
+        "bootstrap-keygen" => {
+            // Generates an Ed25519 keypair for asymmetric `kb2` bootstrap bundles.
+            let (seed, pk) = bootstrap::keygen_ed25519();
+            println!("ed25519_seed:   {}", hex(&seed));
+            println!("ed25519_pubkey: {}", hex(&pk));
+        }
+        "bootstrap-sign" => {
+            // Operator side: publish the printed line as a DNS TXT record, an http:// text file, or send it as a file.
+            // Supports both asymmetric Ed25519 (`--ed25519 <SEED_HEX> <EXITS>`) and legacy HMAC (`<KEY_HEX> <EXITS>`).
+            if a.flag("ed25519") || argv.get(1).map(|s| s.as_str()) == Some("--ed25519") {
+                let offset = if argv.get(1).map(|s| s.as_str()) == Some("--ed25519") { 2 } else { 1 };
+                let seed_hex = argv.get(offset).context("usage: khaymali bootstrap-sign --ed25519 <SEED_HEX> <EXIT[,EXIT...]>")?;
+                let list = argv.get(offset + 1).context("missing <EXIT[,EXIT...]>")?;
+                let seed_v = unhex(seed_hex)?;
+                let seed: [u8; 32] = seed_v.try_into().map_err(|_| anyhow::anyhow!("ed25519 seed must be 32 bytes (64 hex chars)"))?;
+                let exits: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                println!("{}", bootstrap::sign_ed25519(&seed, util::now_unix(), &exits)?);
+            } else {
+                let key_hex = argv.get(1).context("usage: khaymali bootstrap-sign [--ed25519] <HEX_KEY> <EXIT[,EXIT...]>")?;
+                let list = argv.get(2).context("missing <EXIT[,EXIT...]>")?;
+                let key = unhex(key_hex)?;
+                let exits: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                println!("{}", bootstrap::sign(&key, util::now_unix(), &exits)?);
+            }
+        }
+        "bootstrap-fetch" => {
+            // Client side, day zero: no exit works yet, so ask independent channels for an authenticated list.
+            let key = match a.get("pubkey").or_else(|| a.get("key")) {
+                Some(h) => unhex(&h)?,
+                None => bootstrap::key_from_env().context("pass --pubkey HEX / --key HEX or set KHAYMALI_BOOTSTRAP_PUBKEY / KHAYMALI_BOOTSTRAP_KEY")?,
+            };
+            let channels: Vec<String> = match a.get("channels") {
+                Some(c) => c.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                None => bootstrap::channels_from_env(),
+            };
+            if channels.is_empty() {
+                bail!("no channels: --channels dns:NAME[@RESOLVER],http://HOST/PATH,file:/PATH (or KHAYMALI_BOOTSTRAP_CHANNELS)");
+            }
+            let b = bootstrap::discover(&key, &channels, 0).await?;
+            if let Some(out) = a.get("out") {
+                util::write_atomic(&out, format!("{}\n", b.exits.join("\n")).as_bytes(), 0o600)?;
+            }
+            for e in &b.exits {
+                println!("{e}");
+            }
         }
         "version" | "--version" => println!("khaymali {}", env!("CARGO_PKG_VERSION")),
         "exit" => {
@@ -1577,6 +1649,7 @@ action:     {}",
             exit::run(exit::ExitCfg {
                 listen: a.req("listen")?,
                 udp_listen: a.get("udp-listen"),
+                sbsx_listen: a.get("sbsx-listen"),
                 ktunnel_listen: a.get("ktunnel-listen"),
                 ws_listen: a.get("ws-listen"),
                 wss_listen: a.get("wss-listen"),
@@ -1749,7 +1822,7 @@ action:     {}",
 
             let tx_impl: Box<dyn transport::Transport> = if transport::needs_multi_transport(std::slice::from_ref(&exit_addr)) {
                 if transport::requires_carrier_secret(std::slice::from_ref(&exit_addr)) && camo.is_none() {
-                    bail!("udp://, ktunnel://, and wss:// exits require --camo-secret");
+                    bail!("sbsx://, udp://, ktunnel://, and wss:// exits require --camo-secret");
                 }
                 let udp_key = camo.as_ref().map(|c| c.secret.clone()).unwrap_or_default();
                 Box::new(transport::AutoTransport {

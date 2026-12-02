@@ -39,7 +39,7 @@ pub async fn run(cfg: BridgeCfg) -> Result<()> {
     let has_multi = transport::needs_multi_transport(&cfg.exits);
     let tx_impl: Arc<dyn Transport> = if has_multi {
         if transport::requires_carrier_secret(&cfg.exits) && cfg.camo.is_none() {
-            anyhow::bail!("udp://, ktunnel://, and wss:// exits require --camo-secret");
+            anyhow::bail!("sbsx://, udp://, ktunnel://, and wss:// exits require --camo-secret");
         }
         let udp_auth_key = cfg.camo.as_ref().map(|c| c.secret.clone()).unwrap_or_default();
         Arc::new(AutoTransport {

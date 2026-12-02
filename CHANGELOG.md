@@ -2,6 +2,15 @@
 
 Unverified: edited without a Rust toolchain. Run `cargo test --locked --lib` (new `tz_tests` and `porthop::tests`) before use.
 
+### v0.24 design ideas implemented (see `docs/DESIGN_v0.24_FA.md`)
+Unverified: edited without a Rust toolchain (brackets checked, nothing compiled). Run `cargo test --locked --lib`; new tests in `transport_rank`, `stealth`, `predict`, `bootstrap`, `bond`, `camo` (chaff).
+1. **Transport health ranking** (`transport_rank.rs`): `auto://` orders udp / ktunnel / wss / tcp+camo by a live per-exit score (success EWMA, RTT, decaying failure penalty). Never excludes a carrier; scores decay back to the default order. `KHAYMALI_TRANSPORT_RANK=off` disables.
+2. **Idle chaff + padding levels** (`camo.rs`): `KHAYMALI_PADDING=off|light|heavy` (default off). Chaff = a camo record with real length 0 (already ignored by every peer, so no protocol change); only while idle, at most 6 in a row.
+3. **Day-zero bootstrap** (`bootstrap.rs`, CLI `bootstrap-sign` / `bootstrap-fetch`): HMAC-authenticated exit bundles over DNS TXT (UDP), plain http:// or a file. Shared-key HMAC, not public-key; no DoH (no TLS client). The entry auto-discovers after 90 s of outage and writes `KHAYMALI_BOOTSTRAP_OUT`.
+4. **Link bonding core** (`bond.rs`): weighted scheduler, re-order buffer, frame header, all tested. **Not wired into `mux`** (needs a protocol change).
+5. **Predictive reconnect** (`predict.rs`): hour-of-week outage history (60 days, atomic file) from `netwatch`; before a historically outage-prone hour all dialers fill the pool. `KHAYMALI_PREDICTIVE_RECONNECT=on` (default off); silent until 14 days of history.
+6. **Stealth idle** (`stealth.rs`): `KHAYMALI_STEALTH_IDLE=on` closes pooled links after `KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS` (default 180) without traffic and rebuilds on the next SOCKS request with a 0-300 ms random delay. Pool mode only; mux carriers are not closed. `netwatch` does not count it as an outage.
+
 ### Hostile-network upgrades (Iran / China / Russia / Korea style filtering, short internet windows)
 Unverified: edited without a Rust toolchain (brackets checked, nothing compiled). Run `cargo test --locked --lib`; new tests: `evasion::tests`, `netwatch::tests`, `util::durability_and_dns_tests`.
 1. **ClientHello fragmentation** (`evasion.rs`, used by `camo::client`): the camo TLS hello is sent as 2-10 TCP segments (first piece 5-40 bytes, before the SNI) with 1-8 ms gaps. Filters that match the SNI in the first segment and do not reassemble TCP no longer see it. Servers need no change (they already read with `read_exact`). `KHAYMALI_FRAGMENT=off` disables it.

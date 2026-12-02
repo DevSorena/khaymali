@@ -57,6 +57,56 @@ pub static KTUNNEL_FLOWS_ACTIVE: AtomicI64 = AtomicI64::new(0);
 pub static UDP_RETRANSMITS: AtomicU64 = AtomicU64::new(0);
 pub static UDP_FEC_RECOVERED: AtomicU64 = AtomicU64::new(0);
 pub static UDP_FEC_GROUP_K: AtomicU64 = AtomicU64::new(0);
+pub static SBSX_SESSIONS_ACTIVE: AtomicI64 = AtomicI64::new(0);
+pub static SBSX_FEC_RECOVERED: AtomicU64 = AtomicU64::new(0);
+pub static SBSX_CROSS_PATH_SHARDS: AtomicU64 = AtomicU64::new(0);
+pub static SBSX_ROAM_EVENTS: AtomicU64 = AtomicU64::new(0);
+pub static SBSX_REPLAY_DROPPED: AtomicU64 = AtomicU64::new(0);
+pub static SBSX_PROFILE_ACTIVE: AtomicI64 = AtomicI64::new(0);
+pub static PREDICT_PREWARM_ACTIVE: AtomicI64 = AtomicI64::new(0);
+pub static STEALTH_IDLE_MUX_CLOSED: AtomicU64 = AtomicU64::new(0);
+pub static INTELLIGENCE_BANDIT_UPDATES: AtomicU64 = AtomicU64::new(0);
+pub static CENSOR_REGIME: AtomicI64 = AtomicI64::new(0);
+pub static CENSOR_CONFIDENCE: AtomicI64 = AtomicI64::new(0);
+pub static CENSOR_TRANSITIONS: AtomicU64 = AtomicU64::new(0);
+pub static CENSOR_ALERTS_SENT: AtomicU64 = AtomicU64::new(0);
+/// Per-carrier live transport_rank score in tenths (e.g. 700 = 70.0, -1 = unseen) & ok per-mille.
+pub static RANK_SCORE_SBSX: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_SCORE_UDP: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_SCORE_KTUNNEL: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_SCORE_WSS: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_SCORE_TCP: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_OK_PM_SBSX: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_OK_PM_UDP: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_OK_PM_KTUNNEL: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_OK_PM_WSS: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_OK_PM_TCP: AtomicI64 = AtomicI64::new(-1);
+
+pub fn update_transport_rank_metric(kind: &str, score_tenths: i64, ok_per_mille: i64) {
+    match kind {
+        "sbsx" => {
+            RANK_SCORE_SBSX.store(score_tenths, Relaxed);
+            RANK_OK_PM_SBSX.store(ok_per_mille, Relaxed);
+        }
+        "udp" => {
+            RANK_SCORE_UDP.store(score_tenths, Relaxed);
+            RANK_OK_PM_UDP.store(ok_per_mille, Relaxed);
+        }
+        "ktunnel" => {
+            RANK_SCORE_KTUNNEL.store(score_tenths, Relaxed);
+            RANK_OK_PM_KTUNNEL.store(ok_per_mille, Relaxed);
+        }
+        "wss" => {
+            RANK_SCORE_WSS.store(score_tenths, Relaxed);
+            RANK_OK_PM_WSS.store(ok_per_mille, Relaxed);
+        }
+        "tcp" => {
+            RANK_SCORE_TCP.store(score_tenths, Relaxed);
+            RANK_OK_PM_TCP.store(ok_per_mille, Relaxed);
+        }
+        _ => {}
+    }
+}
 pub static REVERSE_EXITS_CONNECTED: AtomicI64 = AtomicI64::new(0);
 pub static WS_SESSIONS_ACTIVE: AtomicI64 = AtomicI64::new(0);
 pub static WSS_SESSIONS_ACTIVE: AtomicI64 = AtomicI64::new(0);
@@ -239,6 +289,19 @@ pub fn render(exits: Option<&Exits>) -> String {
     line("udp_retransmits_total", UDP_RETRANSMITS.load(Relaxed) as i64);
     line("udp_fec_recovered_total", UDP_FEC_RECOVERED.load(Relaxed) as i64);
     line("udp_fec_group_size", UDP_FEC_GROUP_K.load(Relaxed) as i64);
+    line("sbsx_sessions_active", SBSX_SESSIONS_ACTIVE.load(Relaxed));
+    line("sbsx_fec_recovered_total", SBSX_FEC_RECOVERED.load(Relaxed) as i64);
+    line("sbsx_cross_path_shards_total", SBSX_CROSS_PATH_SHARDS.load(Relaxed) as i64);
+    line("sbsx_roam_events_total", SBSX_ROAM_EVENTS.load(Relaxed) as i64);
+    line("sbsx_replay_dropped_total", SBSX_REPLAY_DROPPED.load(Relaxed) as i64);
+    line("sbsx_profile_active", SBSX_PROFILE_ACTIVE.load(Relaxed));
+    line("predict_prewarm_active", PREDICT_PREWARM_ACTIVE.load(Relaxed));
+    line("stealth_idle_mux_closed_total", STEALTH_IDLE_MUX_CLOSED.load(Relaxed) as i64);
+    line("intelligence_bandit_updates_total", INTELLIGENCE_BANDIT_UPDATES.load(Relaxed) as i64);
+    line("censor_regime", CENSOR_REGIME.load(Relaxed));
+    line("censor_confidence", CENSOR_CONFIDENCE.load(Relaxed));
+    line("censor_transitions_total", CENSOR_TRANSITIONS.load(Relaxed) as i64);
+    line("censor_alerts_sent_total", CENSOR_ALERTS_SENT.load(Relaxed) as i64);
     line("reverse_exits_connected", REVERSE_EXITS_CONNECTED.load(Relaxed));
     line("ws_sessions_active", WS_SESSIONS_ACTIVE.load(Relaxed));
     line("wss_sessions_active", WSS_SESSIONS_ACTIVE.load(Relaxed));
@@ -253,6 +316,27 @@ pub fn render(exits: Option<&Exits>) -> String {
     if decoy_up >= 0 {
         line("decoy_up", decoy_up);
         line("decoy_rtt_ms", DECOY_RTT_MS.load(Relaxed) as i64);
+    }
+    let rank_rows: [(&str, i64, i64); 5] = [
+        ("sbsx", RANK_SCORE_SBSX.load(Relaxed), RANK_OK_PM_SBSX.load(Relaxed)),
+        ("udp", RANK_SCORE_UDP.load(Relaxed), RANK_OK_PM_UDP.load(Relaxed)),
+        ("ktunnel", RANK_SCORE_KTUNNEL.load(Relaxed), RANK_OK_PM_KTUNNEL.load(Relaxed)),
+        ("wss", RANK_SCORE_WSS.load(Relaxed), RANK_OK_PM_WSS.load(Relaxed)),
+        ("tcp", RANK_SCORE_TCP.load(Relaxed), RANK_OK_PM_TCP.load(Relaxed)),
+    ];
+    for (carrier, score_t, ok_pm) in rank_rows {
+        if score_t >= 0 {
+            s.push_str(&format!(
+                "khaymali_transport_rank_score{{carrier=\"{carrier}\"}} {:.1}\n",
+                score_t as f64 / 10.0
+            ));
+        }
+        if ok_pm >= 0 {
+            s.push_str(&format!(
+                "khaymali_transport_rank_ok_ratio{{carrier=\"{carrier}\"}} {:.3}\n",
+                ok_pm as f64 / 1000.0
+            ));
+        }
     }
     s.push_str(&format!(
         "# TYPE khaymali_build_info gauge\nkhaymali_build_info{{version=\"{}\"}} 1\n",

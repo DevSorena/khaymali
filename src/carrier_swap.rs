@@ -28,7 +28,7 @@ use tokio::time::sleep;
 
 pub const FRP_PROTOCOLS: &[&str] = &["tcp", "kcp", "quic", "websocket"];
 pub const BACKHAUL_TRANSPORTS: &[&str] = &["tcp", "tcpmux", "ws", "wss", "wsmux", "wssmux", "udp"];
-pub const KHAYMALI_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "tcp"];
+pub const KHAYMALI_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "sbsx", "tcp"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CarrierChoice {

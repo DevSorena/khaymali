@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.21.0"
+VERSION_MGR="0.28.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
 ETC="${KHAYMALI_CONF:-/etc/khaymali}"
@@ -30,6 +30,8 @@ valid_key(){ [[ "$1" =~ ^[0-9a-f]{64}$ ]]; }
 valid_ipv4(){ local IFS=.; local -a o; read -ra o <<<"$1"; [ ${#o[@]} = 4 ] || return 1
   for x in "${o[@]}"; do [[ "$x" =~ ^[0-9]{1,3}$ ]] && [ "$x" -le 255 ] || return 1; done; }
 is_private_ip(){ [[ "$1" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.) ]]; }
+strip_uri_host(){ local u="${1#*://}"; u="${u%%+*}"; u="${u%%,*}"; u="${u%%;*}"; u="${u%%/*}"; echo "${u%:*}"; }
+strip_uri_port(){ local u="${1#*://}"; u="${u%%+*}"; u="${u%%,*}"; u="${u%%;*}"; u="${u%%/*}"; [[ "$u" == *:* ]] && echo "${u##*:}" || echo 443; }
 
 keypair(){ local o; o=$("$BIN" keygen) || return 1
   echo "$(awk '/^private:/{print $2}' <<<"$o") $(awk '/^public:/{print $2}' <<<"$o")"; }
@@ -39,6 +41,22 @@ envf(){ echo "$ETC/$1.env"; }
 conf_get(){ grep -E "^$2=" "$ETC/$1.conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'; }
 conf_set(){ local f="$ETC/$1.conf"; touch "$f"; chmod 600 "$f"
   if grep -qE "^$2=" "$f"; then sed -i "s|^$2=.*|$2=\"$3\"|" "$f"; else echo "$2=\"$3\"" >>"$f"; fi; }
+env_get(){ grep -E "^$2=" "$ETC/$1.env" 2>/dev/null | head -1 | cut -d= -f2-; }
+env_set(){ local f="$ETC/$1.env"; ( umask 077; touch "$f"; chmod 600 "$f" )
+  if grep -qE "^$2=" "$f" 2>/dev/null; then sed -i "s|^$2=.*|$2=$3|" "$f"; else printf '%s=%s\n' "$2" "$3" >>"$f"; fi; chmod 600 "$f"; }
+rpc_call(){ local sock="$1" payload="$2"
+  [ -S "$sock" ] || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(2.0); s.connect(sys.argv[1]); s.sendall((sys.argv[2]+"\n").encode()); d=b"";
+while True:
+ c=s.recv(65536)
+ if not c: break
+ d+=c
+ if b"\n" in c: break
+print(d.decode("utf-8","replace").strip())' "$sock" "$payload" 2>/dev/null
+  elif command -v socat >/dev/null 2>&1; then
+    printf '%s\n' "$payload" | socat -T 2 - "UNIX-CONNECT:$sock" 2>/dev/null
+  else return 1; fi; }
 save_kv(){ local f="$1"; shift; touch "$f"; while [ $# -ge 2 ]; do
   if grep -qE "^$1=" "$f"; then sed -i "s|^$1=.*|$1=\"$2\"|" "$f"; else echo "$1=\"$2\"" >>"$f"; fi; shift 2; done; }
 # strict format: the file is sourced by root
@@ -97,7 +115,7 @@ EOF
 fix_clock(){
   if timedatectl set-ntp true 2>/dev/null; then sleep 4
     [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] && { ok "NTP enabled and synced"; return 0; }; fi
-  local r; r=$(ref_time "$(conf_get entry EXIT | cut -d: -f1)") || {
+  local r; r=$(ref_time "$(strip_uri_host "$(conf_get entry EXIT)")") || {
     err "no time reference reachable; set it by hand: date -u -s 'YYYY-MM-DD HH:MM:SS'"; return 1; }
   timedatectl set-ntp false 2>/dev/null; date -u -s "@$r" >/dev/null && ok "clock set: $(date -u '+%F %T') UTC"
   install_ktime; }
@@ -107,26 +125,37 @@ ensure_clock(){ # called by every setup
   local s; s=$(clock_skew "${1:-}"); if [ "$s" != "?" ] && [ "${s#-}" -gt 30 ]; then fix_clock; else install_ktime; fi; }
 
 # ---------- systemd ----------
-write_unit(){
+write_unit(){ (
   local role=$1 args="" mp
-  conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; return 1; }
+  conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; exit 1; }
   # shellcheck disable=SC1090
   set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
   case $role in
     exit)
       args="exit --listen ${LISTEN}"
+      [ -n "${SBSX_LISTEN:-}" ] && args+=" --sbsx-listen ${SBSX_LISTEN}"
+      [ -n "${UDP_LISTEN:-}" ] && args+=" --udp-listen ${UDP_LISTEN}"
+      [ -n "${KTUNNEL_LISTEN:-}" ] && args+=" --ktunnel-listen ${KTUNNEL_LISTEN}"
+      [ -n "${WS_LISTEN:-}" ] && args+=" --ws-listen ${WS_LISTEN}"
+      [ -n "${WSS_LISTEN:-}" ] && args+=" --wss-listen ${WSS_LISTEN}"
       for k in $(list_dedup "${ALLOW:-}"); do args+=" --allow $k"; done
       [ -n "${CAMO:-}" ] && args+=" --camo-secret ${CAMO} --camo-fallback ${FALLBACK}"
       [ -n "${REVERSE_ENTRY:-}" ] && args+=" --reverse-entry ${REVERSE_ENTRY}" ;;
     entry)
       args="entry --exit-pub ${EXIT_PUB} --socks ${SOCKS} --pool ${POOL:-$POOL_DEFAULT} --pool-max ${POOL_MAX:-128}"
+      [ -n "${MUX_CARRIERS:-}" ] && args+=" --mux-carriers ${MUX_CARRIERS}"
+      [ -n "${POOL_MODE:-}" ] && args+=" --pool-mode ${POOL_MODE}"
       if [ "$(lc "${MODE:-direct}")" = bridge ]; then
         args+=" --bridge-listen ${BRIDGE_LISTEN}"
         for k in $(list_dedup "${ALLOW_BRIDGE:-}"); do args+=" --allow-bridge $k"; done
       else
         for x in ${EXIT:-${EXITS:-}}; do args+=" --exit ${x//,/ --exit }"; done
         [ -n "${CAMO:-}" ] && args+=" --camo-secret ${CAMO} --camo-sni ${SNI}"
+      fi
+      if [ "$(lc "${AUTOPILOT:-off}")" = on ]; then
+        args+=" --autopilot --ap-state /var/lib/khaymali-entry/autopilot.state"
+        [ -n "${AP_CARRIERS:-}" ] && args+=" --ap-carriers ${AP_CARRIERS}"
       fi
       if [ -n "${FORWARDS:-}" ]; then local f; for f in ${FORWARDS//;/ }; do args+=" --forward $f"; done; fi ;;
     bridge)
@@ -135,7 +164,8 @@ write_unit(){
   esac
   args+=" --metrics 127.0.0.1:$mp --control /run/khaymali/$role.sock --adapt-state /var/lib/khaymali-$role/adapt.state"
   mkdir -p "$UNIT"
-  cat >"$UNIT/khaymali-$role.service" <<EOF
+  {
+    cat <<EOF
 [Unit]
 Description=Khaymali $role (managed by khaymali-manager)
 After=network-online.target time-sync.target
@@ -144,6 +174,18 @@ StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=$ETC/$role.env
+EOF
+    [ -n "${SBSX_PROFILE:-}" ] && echo "Environment=KHAYMALI_SBSX_PROFILE=${SBSX_PROFILE}"
+    [ -n "${SBSX_POLICY:-}" ] && echo "Environment=KHAYMALI_SBSX_POLICY=${SBSX_POLICY}"
+    [ -n "${PADDING:-}" ] && echo "Environment=KHAYMALI_PADDING=${PADDING}"
+    [ -n "${STEALTH_IDLE:-}" ] && echo "Environment=KHAYMALI_STEALTH_IDLE=${STEALTH_IDLE}"
+    [ -n "${STEALTH_IDLE_TIMEOUT:-}" ] && echo "Environment=KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS=${STEALTH_IDLE_TIMEOUT}"
+    [ -n "${PREDICT:-}" ] && echo "Environment=KHAYMALI_PREDICTIVE_RECONNECT=${PREDICT}"
+    [ -n "${TRANSPORT_RANK:-}" ] && echo "Environment=KHAYMALI_TRANSPORT_RANK=${TRANSPORT_RANK}"
+    [ -n "${CENSOR_COOLDOWN:-}" ] && echo "Environment=KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS=${CENSOR_COOLDOWN}"
+    [ -n "${BOOTSTRAP_PUBKEY:-}" ] && echo "Environment=KHAYMALI_BOOTSTRAP_PUBKEY=${BOOTSTRAP_PUBKEY}"
+    [ -n "${BOOTSTRAP_CHANNELS:-}" ] && echo "Environment=KHAYMALI_BOOTSTRAP_CHANNELS=${BOOTSTRAP_CHANNELS}"
+    cat <<EOF
 ExecStart=$BIN $args
 RuntimeDirectory=khaymali
 RuntimeDirectoryPreserve=yes
@@ -158,9 +200,10 @@ NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
 EOF
+  } >"$UNIT/khaymali-$role.service"
   chmod 644 "$UNIT/khaymali-$role.service"
   systemctl daemon-reload
-}
+); }
 apply_role(){ # validate + restart with rollback
   local role=$1
   local bak="$UNIT/khaymali-$role.service.prev"
@@ -184,8 +227,10 @@ path_ok(){ local okc=0; for _ in 1 2 3; do timeout 4 bash -c "echo > /dev/tcp/$1
 # so the Iran side needs ONE paste and nothing has to be copied back.
 setup_exit(){
   mkdir -p "$ETC"; chmod 700 "$ETC"
-  local port fb ip priv pub camo epriv epub bpriv bpub
-  port=$(ask "Listen port" 443); fb=$(ask "Camouflage fallback site" www.microsoft.com:443)
+  local port sbsx_port fb ip priv pub camo epriv epub bpriv bpub
+  port=$(ask "Listen TCP port" 443)
+  sbsx_port=$(ask "SBS-X radio/stealth UDP port (same port enables auto://, empty=off)" "$port")
+  fb=$(ask "Camouflage fallback site" www.microsoft.com:443)
   ip=$(ask "Public IP of this server" "$(myip)")
   valid_ipv4 "$ip" || warn "IP looks unusual: $ip"
   read -r priv pub < <(keypair); read -r epriv epub < <(keypair); read -r bpriv bpub < <(keypair)
@@ -193,9 +238,12 @@ setup_exit(){
   write_env exit "$priv"
   : >"$ETC/exit.conf"
   conf_set exit LISTEN "0.0.0.0:$port"; conf_set exit FALLBACK "$fb"; conf_set exit CAMO "$camo"
+  [ -n "$sbsx_port" ] && conf_set exit SBSX_LISTEN "0.0.0.0:$sbsx_port"
+  conf_set exit SBSX_PROFILE "wisp"; conf_set exit SBSX_POLICY "parity"
   conf_set exit PUBLIC_IP "$ip"; conf_set exit PUB "$pub"; conf_set exit ALLOW "$epub $bpub"
-  conf_set exit JOIN "khaymali://v1?ep=$ip:$port&pk=$pub&sni=${fb%%:*}&sec=$camo&ek=$epriv&epk=$epub&bk=$bpriv&bpk=$bpub"
-  open_port "$port/tcp"; ensure_clock
+  conf_set exit JOIN "khaymali://v1?ep=$ip:$port&pk=$pub&sni=${fb%%:*}&sec=$camo&ek=$epriv&epk=$epub&bk=$bpriv&bpk=$bpub${sbsx_port:+&sbsx=$sbsx_port}"
+  open_port "$port/tcp"; [ -n "$sbsx_port" ] && open_port "$sbsx_port/udp"
+  ensure_clock
   apply_role exit
   show_join
 }
@@ -223,10 +271,11 @@ push_to(){
 # ---------- 2. ENTRY (Iran) ----------
 setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   mkdir -p "$ETC"; chmod 700 "$ETC"
-  local code="${1:-}" mode="${2:-}" priv pub ep pk sni sec
+  local code="${1:-}" mode="${2:-}" priv pub ep pk sni sec sbsx_p tr exit_spec
   [ -z "$code" ] && code=$(ask "Paste Exit join code")
   join_check "$code" || return 1
   ep=$(qparam "$code" ep); pk=$(qparam "$code" pk); sni=$(qparam "$code" sni); sec=$(qparam "$code" sec)
+  sbsx_p=$(qparam "$code" sbsx)
   valid_key "$pk" || { err "join code has no valid exit key"; return 1; }
   priv=$(qparam "$code" ek); pub=$(qparam "$code" epk)
   if ! valid_key "$priv"; then read -r priv pub < <(keypair); warn "old-style code: on the Exit run  khaymali-manager allow $pub"; fi
@@ -236,9 +285,20 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     else warn "Exit NOT reachable from this server (international traffic blocked)"; mode=$(ask "Mode: direct or bridge" bridge); fi
   fi
   mode=$(lc "$mode"); [ "$mode" = bridge ] || mode=direct
+  exit_spec="$ep"
+  if [ "$mode" = direct ] && [ -n "$sbsx_p" ]; then
+    tr="auto"
+    [ -t 0 ] && tr=$(lc "$(ask "Carrier transport [auto|sbsx|tcp]" "auto")")
+    case "$tr" in
+      sbsx) exit_spec="sbsx://${ep%:*}:$sbsx_p" ;;
+      auto) exit_spec="auto://$ep" ;;
+      *)    exit_spec="$ep" ;;
+    esac
+  fi
   write_env entry "$priv"
   : >"$ETC/entry.conf"
-  conf_set entry MODE "$mode"; conf_set entry EXIT_PUB "$pk"; conf_set entry EXIT "$ep"
+  conf_set entry MODE "$mode"; conf_set entry EXIT_PUB "$pk"; conf_set entry EXIT "$exit_spec"
+  conf_set entry SBSX_PROFILE "wisp"; conf_set entry SBSX_POLICY "parity"
   conf_set entry CAMO "$sec"; conf_set entry SNI "${sni:-www.microsoft.com}"
   conf_set entry SOCKS "${KHAYMALI_SOCKS:-127.0.0.1:1080}"; conf_set entry PUB "$pub"; conf_set entry POOL "$POOL_DEFAULT"
   if [ "$mode" = bridge ]; then
@@ -289,6 +349,9 @@ status(){
       printf "  traffic down %s MB / up %s MB   rtt %s ms   loss %s/1000\n" "$(( ${dn:-0} / 1048576 ))" "$(( ${up:-0} / 1048576 ))" "$(m "$M" nlp_link_rtt_ms)" "$(m "$M" nlp_link_loss_per_mille)"
       local it names=(healthy early_rst byte_freeze pmtu_drop throttle route_or_dns_fail unrelated); it=$(m "$M" nlp_last_intent); it=${it%.*}
       printf "  nlp intent %s   actions %s   reverts %s   camo accepted %s fallback %s\n" "${names[${it:-0}]:-?}" "$(m "$M" nlp_actions_total)" "$(m "$M" nlp_reverts_total)" "$(m "$M" camo_accepted_total)" "$(m "$M" camo_fallback_total)"
+      printf "  sbsx active %s   rs_fec_rec %s   cross_path %s   roam %s   replay_drop %s\n" "$(m "$M" sbsx_sessions_active)" "$(m "$M" sbsx_fec_recovered_total)" "$(m "$M" sbsx_cross_path_shards_total)" "$(m "$M" sbsx_roam_events_total)" "$(m "$M" sbsx_replay_dropped_total)"
+      local cr cnames=(clean blackout rst_dpi sni_block udp_drop pmtu_drop radio_fading throttle route_flap); cr=$(m "$M" censor_regime); cr=${cr%.*}
+      printf "  censor regime %s   confidence %s%%   transitions %s   tg_alerts %s\n" "${cnames[${cr:-0}]:-?}" "$(m "$M" censor_confidence)" "$(m "$M" censor_transitions_total)" "$(m "$M" censor_alerts_sent_total)"
     fi
     local sk; sk=$(journalctl -u "khaymali-$r" --since "-2min" --no-pager -o cat 2>/dev/null | grep -o 'timestamp skew [0-9]*s' | tail -1)
     [ -n "$sk" ] && err "peer rejected because of clock: $sk -> run  khaymali-manager fix-clock  on BOTH servers"
@@ -329,7 +392,7 @@ allow_key(){ local r v k; k=$(lc "$(trim "$1")"); valid_key "$k" || { err "inval
 # ---------- 9. DOCTOR ----------
 doctor(){
   local host=${1:-} port=${2:-}
-  if [ -z "$host" ] && has_role entry; then host=$(conf_get entry EXIT | cut -d: -f1); port=$(conf_get entry EXIT | cut -d: -f2); fi
+  if [ -z "$host" ] && has_role entry; then local ex_raw; ex_raw=$(conf_get entry EXIT); host=$(strip_uri_host "$ex_raw"); port=$(strip_uri_port "$ex_raw"); fi
   [ -z "$host" ] && { host=$(ask "Exit IP"); port=$(ask "Port" 443); }
   port=${port:-443}
   echo "--- host ---"; "$BIN" doctor 2>&1 | tail -5
@@ -337,10 +400,20 @@ doctor(){
   echo "--- path to $host:$port ---"
   local okc=0 p; for _ in 1 2 3 4 5; do timeout 4 bash -c "echo > /dev/tcp/$host/$port" 2>/dev/null && okc=$((okc+1)); done
   echo "TCP connects: $okc/5"
-  getent hosts www.google.com >/dev/null && echo "DNS: ok" || warn "DNS: broken (fix /etc/resolv.conf)"
-  if [ $okc -ge 4 ]; then ok "Verdict: DIRECT mode should work"
-  elif [ $okc -ge 1 ]; then warn "Verdict: unstable path, try another port or BRIDGE"
-  else err "Verdict: blocked -> BRIDGE mode (through an Iran server that has international access)"
+  if timeout 2 bash -c "printf 'probe' > /dev/udp/$host/$port" 2>/dev/null; then
+    echo "UDP egress:   ok (socket open to $host:$port; run PathTest to measure loss/DPI)"
+  else
+    warn "UDP egress:   local UDP send failed"
+  fi
+  getent hosts www.google.com >/dev/null && echo "DNS:          ok" || warn "DNS: broken (fix /etc/resolv.conf)"
+  if has_role entry; then
+    local sk; sk=$(conf_get entry SOCKS)
+    local ext_ip; ext_ip=$(curl -s -m 5 --socks5-hostname "$sk" https://ifconfig.me 2>/dev/null || true)
+    if [ -n "$ext_ip" ]; then ok "SOCKS5 ($sk): live exit IP = $ext_ip"; else warn "SOCKS5 ($sk): not responding yet"; fi
+  fi
+  if [ $okc -ge 4 ]; then ok "Verdict: DIRECT mode (auto:// or sbsx://) should work well"
+  elif [ $okc -ge 1 ]; then warn "Verdict: unstable/filtered path -> try SBS-X (stealth) or BRIDGE"
+  else err "Verdict: TCP blocked -> try SBS-X UDP, another port, or BRIDGE mode"
     for p in 80 443 2053 2083 8080 8443; do timeout 3 bash -c "echo > /dev/tcp/$host/$p" 2>/dev/null && echo "  hint: port $p is OPEN -> move the Exit to port $p"; done
   fi
 }
@@ -412,10 +485,10 @@ uninstall(){ [ "$(ask 'Type YES to remove all khaymali services and config')" = 
   backup; for r in exit entry bridge; do systemctl disable --now "khaymali-$r" 2>/dev/null; rm -f "$UNIT/khaymali-$r.service"; done
   rm -f /etc/cron.d/khaymali-ktime /usr/local/bin/ktime; rm -rf "$ETC"; systemctl daemon-reload; ok "removed (binary kept at $BIN, backup in $BK)"; }
 
-# ---------- advanced menu (v0.21.0) ----------
+# ---------- modern interactive menu (v0.28.0, pure ASCII) ----------
 c_c=$'\e[36m'; c_m=$'\e[35m'; c_d=$'\e[2m'; c_R=$'\e[1;31m'
 [ -t 1 ] || { c_c=; c_m=; c_d=; c_R=; }
-LINE="=================================================================="
+LINE="===================================================================="
 banner(){
   echo "${c_R}"
   cat <<'EOF'
@@ -426,62 +499,285 @@ banner(){
   |_|\_\|_| |_| \__,_| \__, ||_| |_| |_| \__,_||_||_|
                        |___/
 EOF
-  echo "${c_0}${c_d}  Khaymali manager v$VERSION_MGR  -  camouflaged multi-link tunnel${c_0}"
+  echo "${c_0}${c_c}  Khaymali Manager v$VERSION_MGR  ${c_d}-  SBS-X Radio, Forensics & Adaptive Tunnel${c_0}"
   echo "${c_d}  github.com/$REPO${c_0}"
 }
 svc_badge(){ local st; st=$(systemctl is-active "khaymali-$1" 2>/dev/null)
   case $st in active) echo "${c_g}[ON]${c_0}";; failed) echo "${c_r}[FAIL]${c_0}";; *) echo "${c_y}[OFF]${c_0}";; esac; }
-status_strip(){
-  local r line="" v; v=$("$BIN" version 2>/dev/null | head -1)
-  for r in exit entry bridge; do has_role $r && line+=" $r $(svc_badge $r) "; done
-  [ -z "$line" ] && line=" ${c_y}no role configured yet${c_0}"
-  echo "  ${c_b}binary:${c_0} ${v:-?}   ${c_b}host:${c_0} $(hostname 2>/dev/null)"
-  echo "  ${c_b}roles:${c_0}$line"
-  has_role entry && echo "  ${c_b}entry:${c_0} mode $(conf_get entry MODE)  exit $(conf_get entry EXIT)  socks $(conf_get entry SOCKS)"
-  has_role exit  && echo "  ${c_b}exit:${c_0}  listen $(conf_get exit LISTEN)  ip $(conf_get exit PUBLIC_IP)"
+censor_badge(){
+  local r M cr conf names=(CLEAN BLACKOUT DPI-RST SNI-BLOCK UDP-DROP PMTU-DROP RADIO-FADE THROTTLE ROUTE-FLAP)
+  for r in entry exit; do
+    has_role "$r" || continue
+    M=$(curl -s -m 1 "127.0.0.1:$(metrics_port "$r")/metrics" 2>/dev/null)
+    [ -n "$M" ] || continue
+    cr=$(m "$M" censor_regime); cr=${cr%.*}; conf=$(m "$M" censor_confidence); conf=${conf%.*}
+    local lbl="${names[${cr:-0}]:-CLEAN}"
+    if [ "${cr:-0}" = 0 ]; then echo "${c_g}[${lbl}]${c_0}"
+    elif [ "${cr:-0}" = 1 ] || [ "${cr:-0}" = 2 ] || [ "${cr:-0}" = 3 ]; then echo "${c_r}[${lbl} ${conf:-0}%]${c_0}"
+    else echo "${c_y}[${lbl} ${conf:-0}%]${c_0}"; fi
+    return 0
+  done
+  echo "${c_d}[IDLE]${c_0}"
 }
-item(){ printf "  ${c_r}%4s)${c_0} ${c_b}%-22s${c_0} ${c_d}%s${c_0}\n" "$1" "$2" "$3"; }
-section(){ echo; echo "  ${c_m}${c_b}$*${c_0}"; }
+status_strip(){
+  local r line="" v cb
+  v=$("$BIN" version 2>/dev/null | head -1)
+  for r in exit entry bridge; do has_role $r && line+=" $r $(svc_badge $r) "; done
+  [ -f "$UNIT/khaymali-tgbot.service" ] && line+=" tgbot $(svc_badge tgbot) "
+  [ -z "$line" ] && line=" ${c_y}no role configured yet (press 1 to set up)${c_0}"
+  cb=$(censor_badge)
+  echo "  ${c_b}binary:${c_0} ${v:-?}   ${c_b}host:${c_0} $(hostname 2>/dev/null)   ${c_b}net:${c_0} $cb"
+  echo "  ${c_b}roles:${c_0}$line"
+  if has_role entry; then
+    local sp pol pad st pr ap tga
+    sp=$(conf_get entry SBSX_PROFILE); pol=$(conf_get entry SBSX_POLICY)
+    pad=$(conf_get entry PADDING); st=$(conf_get entry STEALTH_IDLE)
+    pr=$(conf_get entry PREDICT); ap=$(conf_get entry AUTOPILOT)
+    [ -n "$(env_get entry KHAYMALI_ALERT_TELEGRAM)" ] && tga=on || tga=off
+    echo "  ${c_b}entry:${c_0}  mode $(conf_get entry MODE)  exit $(conf_get entry EXIT)  socks $(conf_get entry SOCKS)"
+    echo "  ${c_b}core:${c_0}   sbsx=${sp:-wisp}/${pol:-parity}  pad=${pad:-off}  stealth=${st:-off}  predict=${pr:-off}  ap=${ap:-off}  tg-alert=${tga}"
+  fi
+  if has_role exit; then
+    echo "  ${c_b}exit:${c_0}   tcp $(conf_get exit LISTEN)  sbsx $(conf_get exit SBSX_LISTEN | sed 's/^$/off/')  ip $(conf_get exit PUBLIC_IP)"
+  fi
+}
+item(){ printf "  ${c_r}%4s)${c_0} ${c_b}%-24s${c_0} ${c_d}%s${c_0}\n" "$1" "$2" "$3"; }
+section(){ echo; echo "  ${c_m}${c_b}-- $* --${c_0}"; }
 header(){ clear 2>/dev/null; banner; echo "${c_d}$LINE${c_0}"; status_strip; echo "${c_d}$LINE${c_0}"; [ -n "${1:-}" ] && echo "  ${c_c}${c_b}>> $1${c_0}"; }
 choice(){ local v; read -rp "$(printf '\n  %sEnter your choice%s %s: ' "$c_b" "$c_0" "${1:-}")" v; lc "$(trim "$v")"; }
 role_pick(){ local n; n=$(roles | wc -l); [ "$n" = 0 ] && { warn "set up a role first (no exit/entry/bridge .conf in $ETC)" >&2; return 1; }
   [ "$n" = 1 ] && { roles; return 0; }; lc "$(ask "Role ($(roles | xargs))" "$(roles | head -1)")"; }
 
-menu_setup(){ while true; do header "Setup"
+menu_setup(){ while true; do header "Setup Wizard"
   section "Install a role on THIS server"
-  item 1 "Setup EXIT"     "abroad server, creates the join code"
-  item 2 "Setup ENTRY"    "Iran server, paste the join code"
-  item 3 "Setup BRIDGE"   "Iran server WITH international access"
-  item 4 "Show join code" "print the one-line Iran command again"
-  item 5 "Push to Iran"   "copy + install over SSH (GitHub blocked)"
-  item 0 "Back"           ""
+  item 1 "Setup EXIT (Abroad)"    "TCP + SBS-X UDP, auto-generates join code"
+  item 2 "Setup ENTRY (Iran)"     "paste join code, choose auto:// or sbsx://"
+  item 3 "Setup BRIDGE (Relay)"   "Iran server WITH international access"
+  section "Deployment Helpers"
+  item 4 "Show Join Code"         "print the one-line Iran install command"
+  item 5 "Push to Iran over SSH"  "copy binary + scripts when GitHub is blocked"
+  item 0 "Back"                   ""
   case $(choice "[0-5]") in 1) setup_exit;; 2) setup_entry;; 3) setup_bridge;; 4) show_join;; 5) push_to "";; 0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
 
-menu_manage(){ while true; do header "Manage"
-  section "Service"
-  item 1 "Status"            "links, traffic, rtt, loss, nlp, exit ip"
-  item 2 "Live dashboard"    "TUI, real-time graphs"
-  item 3 "Logs"              "last 60 lines"
-  item 4 "Follow logs"       "live journal (Ctrl+C to stop)"
-  item 5 "Start"             "start service"
-  item 6 "Restart"           "restart service"
-  item 7 "Stop"              "stop service"
-  section "Configuration"
-  item 8 "Keys / join code"  "allowed keys, add/delete, new bridge"
-  item 9 "Port forwards"     "443 | 2053/udp | 8080=80 | ranges"
-  item 10 "Edit config"      "opens editor, auto-rollback on failure"
-  item 11 "Telegram bot"     "paste token + chat id, auto-reconnect service"
-  item 0 "Back"              ""
+menu_manage(){ while true; do header "Service, Keys & Ports"
+  section "Service Control"
+  item 1 "Full Status Report"     "links, traffic, rtt, loss, sbsx, censor, exit IP"
+  item 2 "Live Dashboard (TUI)"   "real-time graphs, Forensics & SBS-X tabs"
+  item 3 "Recent Logs"            "last 60 journal lines"
+  item 4 "Follow Live Logs"       "stream journal (Ctrl+C to stop)"
+  item 5 "Start Service"          "systemctl start"
+  item 6 "Restart Service"        "systemctl restart"
+  item 7 "Stop Service"           "systemctl stop"
+  section "Keys, Forwards & Config"
+  item 8 "Keys & Join Code"       "allowed keys, add/delete, new bridge code"
+  item 9 "Port Forwards (L4)"     "443 | 2053/udp | 8080=80 | port ranges"
+  item 10 "Edit Role Config"      "opens editor with automatic rollback on failure"
+  item 11 "Pool & Mux Tuning"     "pool size, mux-carriers, pool-mode"
+  item 0 "Back"                   ""
   case $(choice "[0-11]") in
-    1) status;; 2) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
-    3) logs;; 4) r=$(role_pick) && journalctl -u "khaymali-$r" -f -o cat;;
-    5) svc start;; 6) svc restart;; 7) svc stop;; 8) manage_keys;; 9) forwards;; 10) edit_cfg;; 11) menu_tgbot;;
+    1) status;;
+    2) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
+    3) logs;;
+    4) r=$(role_pick) && journalctl -u "khaymali-$r" -f -o cat;;
+    5) svc start;; 6) svc restart;; 7) svc stop;;
+    8) manage_keys;; 9) forwards;; 10) edit_cfg;;
+    11) has_role entry || { warn "Entry role not configured"; pause; continue; }
+        local p mc pm
+        p=$(ask "Base pool size" "$(conf_get entry POOL | sed "s/^$/$POOL_DEFAULT/")")
+        mc=$(ask "Mux carriers (blank=default)" "$(conf_get entry MUX_CARRIERS)")
+        pm=$(lc "$(ask "Pool mode [failover|balance|sticky|latency|least|blank]" "$(conf_get entry POOL_MODE)")")
+        conf_set entry POOL "$p"; conf_set entry MUX_CARRIERS "$mc"; conf_set entry POOL_MODE "$pm"
+        apply_role entry ;;
     0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
+
+show_live_censor(){
+  local sock="/run/khaymali/entry.sock" resp
+  [ -S "$sock" ] || sock="/run/khaymali/exit.sock"
+  if resp=$(rpc_call "$sock" '{"method":"censor.status"}') && [ -n "$resp" ]; then
+    echo "${c_b}=== Live Network & Filtering Forensics ===${c_0}"
+    if command -v python3 >/dev/null 2>&1; then
+      python3 -c 'import json,sys
+j=json.loads(sys.argv[1])
+if not j.get("ok"):
+  print("error:", j.get("error")); sys.exit(0)
+print(f"  Regime:      {j.get(\"regime\")}  (confidence {j.get(\"confidence\")}% | severity {j.get(\"severity\")}/100)")
+print(f"  Loss/RTT:    loss={j.get(\"loss_pct\")}%  rtt={j.get(\"rtt_ms\")}ms  jitter={j.get(\"jitter_ms\")}ms  resets/m={j.get(\"resets_last_min\")}")
+print(f"  Recommend:   carrier={j.get(\"recommended_carrier\")}  sbsx_profile={j.get(\"recommended_sbsx_profile\")}")
+print(f"  Transitions: {j.get(\"transitions_total\")}  |  Telegram alerts sent: {j.get(\"alerts_sent\")}")
+hist=j.get("history") or []
+if hist:
+  print("  Recent transitions:")
+  for h in hist:
+    print(f"    - {h.get(\"from\")} -> {h.get(\"to\")} ({h.get(\"confidence\")}%)")' "$resp" 2>/dev/null || echo "$resp"
+    else
+      echo "$resp"
+    fi
+  else
+    warn "control socket not reachable ($sock); falling back to /metrics:"
+    status
+  fi
+}
+
+setup_tg_alerts(){
+  has_role entry || { warn "Entry role must be configured first"; return 1; }
+  header "Instant Telegram Filtering Alerts"
+  echo "  Alerts fire automatically within 30-60s when DPI RST, SNI block, UDP drop,"
+  echo "  PMTU blackhole, radio fading, blackout, or network recovery is detected."
+  echo
+  local cur_tg cur_px cur_cd tok chat tg_val px cd
+  cur_tg=$(env_get entry KHAYMALI_ALERT_TELEGRAM)
+  cur_px=$(env_get entry KHAYMALI_ALERT_PROXY)
+  cur_cd=$(conf_get entry CENSOR_COOLDOWN)
+  [ -n "$cur_tg" ] && echo "  Current Telegram alert: configured (hidden)" || echo "  Current Telegram alert: OFF"
+  tok=$(ask "Bot token from @BotFather (blank to DISABLE alerts)" "")
+  if [ -z "$tok" ]; then
+    env_set entry KHAYMALI_ALERT_TELEGRAM ""
+    env_set entry KHAYMALI_ALERT_PROXY ""
+    apply_role entry
+    ok "Telegram alerts disabled"
+    return 0
+  fi
+  [[ "$tok" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { err "invalid bot token format"; return 1; }
+  chat=$(ask "Your Telegram numeric chat/user ID" "")
+  [[ "$chat" =~ ^-?[0-9]+$ ]] || { err "chat ID must be numeric"; return 1; }
+  local def_px="socks5h://$(conf_get entry SOCKS)"
+  px=$(ask "Proxy URL for Telegram API (empty=direct)" "${cur_px:-$def_px}")
+  cd=$(ask "Alert cooldown seconds (30-3600)" "${cur_cd:-300}")
+  tg_val="${tok}:${chat}"
+  env_set entry KHAYMALI_ALERT_TELEGRAM "$tg_val"
+  env_set entry KHAYMALI_ALERT_PROXY "$px"
+  conf_set entry CENSOR_COOLDOWN "$cd"
+  apply_role entry
+  ok "Instant Telegram filtering alerts enabled (stored securely in $ETC/entry.env)"
+  local yn; yn=$(lc "$(ask "Send a test alert to Telegram now? [Y/n]" "y")")
+  if [ "$yn" = y ]; then
+    local pflag=""
+    [ -n "$px" ] && pflag="proxy = \"$px\""
+    curl -sS -m 10 -K - -o /dev/null <<CURLCFG && ok "Test alert sent to Telegram!" || warn "Could not reach Telegram API (check proxy/token)"
+url = "https://api.telegram.org/bot${tok}/sendMessage"
+${pflag}
+data-urlencode = "chat_id=${chat}"
+data-urlencode = "text=[$(hostname 2>/dev/null)] Khaymali v${VERSION_MGR}: Network Forensics & Filtering Alerts ACTIVE."
+CURLCFG
+  fi
+}
+
+menu_forensics_telegram(){ while true; do header "Network Forensics & Telegram Center"
+  local tga="OFF" tgb
+  has_role entry && [ -n "$(env_get entry KHAYMALI_ALERT_TELEGRAM)" ] && tga="ON"
+  tgb=$(systemctl is-active khaymali-tgbot 2>/dev/null || echo off)
+  section "Filtering Forensics & Diagnostics"
+  item 1 "Live Filtering Diagnosis"  "show censor regime, confidence, carrier advice"
+  item 2 "Live Intelligence Brief"   "paths, CUSUM severity, bandit, SBS-X, autopilot"
+  item 3 "Multi-Carrier PathTest"    "benchmark TCP, Camo, WSS, UDP, Ktunnel, SBS-X"
+  section "Telegram Alerts & Control Bot"
+  item 4 "Instant Filtering Alerts"  "status: $tga  (auto-notify on DPI/UDP/blackout)"
+  item 5 "Setup / Reconfig TG Bot"   "status: $tgb  (/censor /intel /sbsx /status)"
+  item 6 "Restart / Stop TG Bot"     "manage khaymali-tgbot service"
+  item 0 "Back"                      ""
+  case $(choice "[0-6]") in
+    1) show_live_censor ;;
+    2) local sock="/run/khaymali/entry.sock" resp
+       [ -S "$sock" ] || sock="/run/khaymali/exit.sock"
+       if resp=$(rpc_call "$sock" '{"method":"intel.brief"}') && [ -n "$resp" ]; then
+         python3 -c 'import json,sys; j=json.loads(sys.argv[1]); print(j.get("brief", sys.argv[1]))' "$resp" 2>/dev/null || echo "$resp"
+       else warn "control socket not reachable ($sock)"; fi ;;
+    3) read -rp "  [serve|run]: " pm
+       if [ "$pm" = serve ]; then read -rp "  public IPv4: " ip
+         if valid_ipv4 "$ip"; then "$BIN" pathtest serve --host "$ip"; else warn "not a valid IPv4: $ip"; fi
+       elif [ "$pm" = run ]; then read -rp "  pt1_ code: " code; "$BIN" pathtest run "$code"
+       else warn "enter serve or run"; fi ;;
+    4) setup_tg_alerts ;;
+    5) menu_tgbot ;;
+    6) local act; act=$(lc "$(ask "Action [restart|stop|status|logs]" "status")")
+       case "$act" in
+         restart|stop|start) systemctl "$act" khaymali-tgbot && ok "khaymali-tgbot: $act";;
+         status) systemctl status khaymali-tgbot --no-pager -l | head -20;;
+         logs) journalctl -u khaymali-tgbot -n 40 --no-pager -o cat;;
+         *) warn "unknown action";;
+       esac ;;
+    0|b|"") return;; *) warn "unknown choice";;
+  esac; pause; done; }
+
+menu_intel_stealth(){ while true; do header "Intelligence, Learning & Stealth"
+  local ap pad st pr rk nlp bpk
+  ap=$(conf_get entry AUTOPILOT); [ -z "$ap" ] && ap=off
+  pad=$(conf_get entry PADDING); [ -z "$pad" ] && pad=off
+  st=$(conf_get entry STEALTH_IDLE); [ -z "$st" ] && st=off
+  pr=$(conf_get entry PREDICT); [ -z "$pr" ] && pr=off
+  rk=$(conf_get entry TRANSPORT_RANK); [ -z "$rk" ] && rk=on
+  nlp=$(env_get entry KHAYMALI_NLP_MODE); [ -z "$nlp" ] && nlp=shadow
+  bpk=$(conf_get entry BOOTSTRAP_PUBKEY); [ -n "$bpk" ] && bpk="set" || bpk="off"
+
+  section "Adaptive Learning & Resilience"
+  item 1 "Autopilot Switching"       "current: $ap  (auto-moves dead tunnel across carriers)"
+  item 2 "Predictive Reconnect"      "current: $pr  (prewarms pool + boosts outage survivors)"
+  item 3 "Transport Health Ranking"  "current: $rk  (live EWMA + LRU ranking for auto://)"
+  item 4 "Micro-NLP Engine Mode"     "current: $nlp (shadow | active | off)"
+  section "Stealth, Chaff & Day-Zero Recovery"
+  item 5 "Variable Chaff & Padding"  "current: $pad (off | light | heavy; random cap + exp gap)"
+  item 6 "Stealth Idle (Pool + Mux)" "current: $st  (closes idle pool & mux carriers safely)"
+  item 7 "Ed25519 Bootstrap (kb2)"   "pubkey: $bpk  (keygen / sign kb2 / configure channels)"
+  section "One-Click Profiles"
+  item 8 "Apply Smart Preset"        "Hostile Iran | Radio/WISP | Low-Profile Stealth"
+  item 0 "Back"                      ""
+  case $(choice "[0-8]") in
+    1) has_role entry || { warn "Entry role not configured"; pause; continue; }
+       local v c; v=$(lc "$(ask "Autopilot [on|off]" "$ap")")
+       if [ "$v" = on ]; then
+         c=$(ask "Allowed carriers" "$(conf_get entry AP_CARRIERS | sed 's/^$/sbsx,udp,ktunnel,wss,tcp,auto/')")
+         conf_set entry AUTOPILOT on; conf_set entry AP_CARRIERS "$c"; apply_role entry
+       else conf_set entry AUTOPILOT off; apply_role entry; fi ;;
+    2) has_role entry || { warn "Entry role not configured"; pause; continue; }
+       local v; v=$(lc "$(ask "Predictive reconnect [on|off]" "$pr")")
+       case "$v" in on|off) conf_set entry PREDICT "$v"; apply_role entry;; *) warn "enter on or off";; esac ;;
+    3) has_role entry || { warn "Entry role not configured"; pause; continue; }
+       local v; v=$(lc "$(ask "Transport health ranking [on|off]" "$rk")")
+       case "$v" in on|off) conf_set entry TRANSPORT_RANK "$v"; apply_role entry;; *) warn "enter on or off";; esac ;;
+    4) local r m; r=$(role_pick) || { pause; continue; }
+       m=$(lc "$(ask "NLP mode [shadow|active|off]" "$(env_get "$r" KHAYMALI_NLP_MODE | sed 's/^$/shadow/')")")
+       case "$m" in shadow|active|off) env_set "$r" KHAYMALI_NLP_MODE "$m"; apply_role "$r";; *) warn "invalid mode";; esac ;;
+    5) local r m; r=$(role_pick) || { pause; continue; }
+       m=$(lc "$(ask "Padding & variable chaff [off|light|heavy]" "$(conf_get "$r" PADDING | sed 's/^$/off/')")")
+       case "$m" in off|light|heavy) conf_set "$r" PADDING "$m"; apply_role "$r";; *) warn "enter off, light, or heavy";; esac ;;
+    6) has_role entry || { warn "Entry role not configured"; pause; continue; }
+       local v t; v=$(lc "$(ask "Stealth Idle for pool + mux [on|off]" "$st")")
+       if [ "$v" = on ]; then
+         t=$(ask "Idle timeout seconds (30-3600)" "$(conf_get entry STEALTH_IDLE_TIMEOUT | sed 's/^$/180/')")
+         conf_set entry STEALTH_IDLE on; conf_set entry STEALTH_IDLE_TIMEOUT "$t"; apply_role entry
+       else conf_set entry STEALTH_IDLE off; apply_role entry; fi ;;
+    7) echo "  a) Generate new Ed25519 keypair (operator)"
+       echo "  b) Sign a kb2 exit bundle with Ed25519 seed (operator)"
+       echo "  c) Configure Entry pubkey + discovery channels (client)"
+       case $(lc "$(ask "Choice [a|b|c]" a)") in
+         a) "$BIN" bootstrap-keygen ;;
+         b) local sd ex; sd=$(ask "Ed25519 seed (64 hex)"); ex=$(ask "Comma-separated exits (e.g. sbsx://1.2.3.4:4443,wss://1.2.3.4:443)")
+            [ -n "$sd" ] && [ -n "$ex" ] && "$BIN" bootstrap-sign --ed25519 "$sd" "$ex" ;;
+         c) has_role entry || { warn "Entry role not configured"; pause; continue; }
+            local pk ch; pk=$(lc "$(ask "Operator Ed25519 pubkey (64 hex, blank=disable)" "$(conf_get entry BOOTSTRAP_PUBKEY)")")
+            ch=$(ask "Channels (dns:name@1.1.1.1,http://host/exits.txt,file:/path)" "$(conf_get entry BOOTSTRAP_CHANNELS)")
+            conf_set entry BOOTSTRAP_PUBKEY "$pk"; conf_set entry BOOTSTRAP_CHANNELS "$ch"; apply_role entry ;;
+       esac ;;
+    8) has_role entry || { warn "Entry role not configured"; pause; continue; }
+       echo "  1) Hostile Iran (Balanced):  SBS-X stealth/parity + Autopilot + Predict + Padding light"
+       echo "  2) Radio / WISP High-Loss:   SBS-X wisp/parity    + Autopilot + Predict + Padding off"
+       echo "  3) Low-Profile Stealth:      SBS-X stealth/parity + Stealth Idle 180s   + Autopilot"
+       case $(ask "Preset [1-3]" 1) in
+         1) conf_set entry SBSX_PROFILE stealth; conf_set entry SBSX_POLICY parity; conf_set entry AUTOPILOT on
+            conf_set entry PREDICT on; conf_set entry PADDING light; conf_set entry STEALTH_IDLE off; apply_role entry ;;
+         2) conf_set entry SBSX_PROFILE wisp; conf_set entry SBSX_POLICY parity; conf_set entry AUTOPILOT on
+            conf_set entry PREDICT on; conf_set entry PADDING off; conf_set entry STEALTH_IDLE off; apply_role entry ;;
+         3) conf_set entry SBSX_PROFILE stealth; conf_set entry SBSX_POLICY parity; conf_set entry AUTOPILOT on
+            conf_set entry PREDICT on; conf_set entry PADDING off; conf_set entry STEALTH_IDLE on
+            conf_set entry STEALTH_IDLE_TIMEOUT 180; apply_role entry ;;
+         *) warn "unknown preset";;
+       esac ;;
+    0|b|"") return;; *) warn "unknown choice";;
+  esac; pause; done; }
 
 menu_tgbot(){
   local role="" tok admin sock unit s
   if [ "$(roles | wc -l)" = 0 ]; then
-    # No role .conf in $ETC. Do not return silently: fall back to a control socket that exists.
     s=$(ls /run/khaymali/*.sock 2>/dev/null | head -1)
     warn "no exit/entry/bridge config in $ETC; using a control socket instead"
     sock=$(ask "Control socket path" "${s:-/run/khaymali/entry.sock}")
@@ -492,10 +788,10 @@ menu_tgbot(){
     has_role "$role" || { warn "unknown role: $role (have: $(roles | xargs))"; return 1; }
     sock="/run/khaymali/$role.sock"
   fi
-  header "Telegram Bot"
+  header "Telegram Control Bot Setup"
+  echo "  Commands supported: /censor /intel /sbsx /status /pool /health /autopilot /drain"
   echo "  1) Get a token from @BotFather on Telegram (send /newbot)"
   echo "  2) Get YOUR user id from @userinfobot on Telegram (send /start)"
-  echo "     (use your own user id, not a group id: commands are checked against the sender)"
   echo
   tok=$(ask "Bot token" "")
   [ -n "$tok" ] || { warn "token required"; return 1; }
@@ -503,6 +799,9 @@ menu_tgbot(){
   admin=$(ask "Admin user id(s), comma-separated" "")
   [ -n "$admin" ] || { warn "admin id required"; return 1; }
   [[ "$admin" =~ ^-?[0-9]+(,-?[0-9]+)*$ ]] || { warn "admin ids must be numbers separated by commas"; return 1; }
+  local def_px="" px
+  has_role entry && def_px="socks5h://$(conf_get entry SOCKS)"
+  px=$(ask "Proxy URL for Telegram API (empty=direct, e.g. socks5h://127.0.0.1:1080)" "$def_px")
 
   unit="$UNIT/khaymali-tgbot.service"
   mkdir -p "$ETC"
@@ -510,6 +809,7 @@ menu_tgbot(){
   cat >"$ETC/tgbot.env" <<ENVEOF
 KHAYMALI_TGBOT_TOKEN=$tok
 KHAYMALI_TGBOT_ADMIN=$admin
+KHAYMALI_TG_PROXY=$px
 ENVEOF
   cat >"$unit" <<UNITEOF
 [Unit]
@@ -521,7 +821,7 @@ StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=$ETC/tgbot.env
-ExecStart=$BIN tgbot --token \${KHAYMALI_TGBOT_TOKEN} --admin \${KHAYMALI_TGBOT_ADMIN} --control $sock
+ExecStart=$BIN tgbot --control $sock
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -534,47 +834,48 @@ UNITEOF
   sleep 2
   if systemctl is-active --quiet khaymali-tgbot; then
     ok "Telegram bot connected (service: khaymali-tgbot, restarts on reboot)"
-    echo "  Open Telegram and send /help to your bot to confirm."
+    echo "  Open Telegram and send /censor or /help to your bot to confirm."
   else
     err "khaymali-tgbot is not running. See: journalctl -u khaymali-tgbot -n 30"
     return 1
   fi
 }
 
-menu_optimize(){ while true; do header "Optimize"
-  item 1 "Kernel tuning / BBR" "fq, bbr, big buffers, port range"
-  item 2 "Revert tuning"       "back to cubic / system defaults"
-  item 3 "Tuning status"       "current qdisc + congestion control"
-  item 4 "Fix clock"           "NTP or ktime (fixes timestamp skew)"
-  item 5 "Clock check"         "skew against HTTPS time"
-  item 6 "Restart timer"       "daily scheduled restart"
-  item 0 "Back"                ""
+menu_optimize(){ while true; do header "Optimize & Clock"
+  item 1 "Kernel Tuning / BBR"   "fq, bbr, 32MB buffers, port range"
+  item 2 "Revert Kernel Tuning"  "back to cubic / system defaults"
+  item 3 "Tuning Status"         "current qdisc + congestion control"
+  item 4 "Fix Clock (NTP/ktime)" "prevents +-120s timestamp skew rejects"
+  item 5 "Clock Skew Check"      "check against HTTPS time"
+  item 6 "Daily Restart Timer"   "scheduled systemd restart timer"
+  item 0 "Back"                  ""
   case $(choice "[0-6]") in 1) tune;; 2) tune_revert;; 3) sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc;;
     4) fix_clock;; 5) clock_report;; 6) timers;; 0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
 
-menu_backup(){ while true; do header "Backup & Restore"
-  item 1 "Backup now"     "all roles + keys in one file"
-  item 2 "Restore"        "pick an archive, re-apply roles"
-  item 3 "List backups"   "$BK"
-  item 4 "Disk cleanup"   "vacuum logs, keep 5 newest backups"
-  item 0 "Back"           ""
-  case $(choice "[0-4]") in 1) backup;; 2) restore;; 3) ls -lht "$BK" 2>/dev/null || warn "no backups";; 4) cleanup;;
-    0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
-
-menu_update(){ while true; do header "Update"
-  item 1 "Update all"       "binary + manager + TUI, re-apply roles"
-  item 2 "Update manager"   "only scripts"
-  item 3 "Versions"         "installed versions"
-  item 0 "Back"             ""
-  case $(choice "[0-3]") in 1) update;; 2) update_manager;; 3) echo "manager $VERSION_MGR | $("$BIN" version 2>/dev/null)";;
-    0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
+menu_maintenance(){ while true; do header "Backup, Update & Uninstall"
+  section "Backup & Disk"
+  item 1 "Backup Now"            "all roles + keys in one encrypted-perm archive"
+  item 2 "Restore Backup"        "pick an archive and re-apply roles"
+  item 3 "List Backups"          "$BK"
+  item 4 "Disk Cleanup"          "vacuum logs, keep 5 newest backups"
+  section "Updates & Versions"
+  item 5 "Update All"            "binary + manager + TUI, re-apply roles"
+  item 6 "Update Scripts Only"   "khaymali-manager + khaymali-tui"
+  item 7 "Show Versions"         "manager & binary versions"
+  section "Danger Zone"
+  item 8 "Uninstall Khaymali"    "remove services & config (backup kept)"
+  item 0 "Back"                  ""
+  case $(choice "[0-8]") in
+    1) backup;; 2) restore;; 3) ls -lht "$BK" 2>/dev/null || warn "no backups";; 4) cleanup;;
+    5) update;; 6) update_manager;; 7) echo "manager $VERSION_MGR | $("$BIN" version 2>/dev/null)";;
+    8) uninstall;; 0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
 
 # ---------- Native Khaymali Tunneling Suite (pure tunneling, no web panel) ----------
 menu_tunnel_suite(){ while true; do header "Khaymali Tunneling Suite"
   section "Diagnostics & Routing"
   item 1 "Tunnel health (3-layer)"   "service + session + live data check"
   item 2 "Dial route (auto/gre/pub)" "show or change smart dial mode"
-  item 3 "Multi-carrier PathTest"    "serve or run pt1_ carrier benchmark"
+  item 3 "Multi-carrier PathTest"    "serve or run pt1_ benchmark (incl. SBS-X)"
   item 4 "Reverse-Path Doctor"       "diagnose/fix asymmetric routing"
   item 5 "Kernel Ops Doctor & Tune"  "BBR, fq qdisc, MTU probing, rp_filter"
   section "Carriers & Engines"
@@ -582,12 +883,14 @@ menu_tunnel_suite(){ while true; do header "Khaymali Tunneling Suite"
   item 7 "Spoof + WireGuard"         "generate configs, spf1_ bundle, status"
   item 8 "FRP / Backhaul Setup"      "iran/foreign/from-bundle (hsh1_/bh1_/gh1_)"
   item 9 "Xray REALITY / SSH Fwd"    "keygen, VLESS/bridge JSON, SSH lock-key"
-  item 10 "Live Carrier Swap"        "swap active exit URI or build bundle"
-  section "Resilience & Micro-NLP"
+  item 10 "Live Carrier Swap"        "swap active exit URI (incl. khaymali:sbsx)"
+  section "Resilience, Radio & Forensics"
   item 11 "Cluster Hub Mesh & LB"    "hc1_ join code, hub-fwd, nft LB rules"
   item 12 "Harsh-Network Micro-NLP"  "status or switch shadow / active live"
+  item 13 "SBS-X Radio / Stealth"    "profile, Side-by-Side dual-path, RS-FEC stats"
+  item 14 "Network Forensics"        "live censorship regime & Telegram alerts"
   item 0 "Back"                      ""
-  case $(choice "[0-12]") in
+  case $(choice "[0-14]") in
     1) "$BIN" health || true;;
     2) read -rp "  mode [status|auto|gre|public]: " m
        case "${m:-status}" in status) "$BIN" dial status || true;;
@@ -615,41 +918,114 @@ menu_tunnel_suite(){ while true; do header "Khaymali Tunneling Suite"
     12) "$BIN" harsh-nlp status 2>/dev/null || "$BIN" harsh-nlp eval --mode shadow
         read -rp "  Switch live mode [shadow|active|skip]: " nm
         case "$nm" in shadow|active) "$BIN" harsh-nlp mode "$nm" || true;; esac;;
+    13) menu_sbsx; continue;;
+    14) menu_forensics_telegram; continue;;
     0|b|"") return;; *) warn "unknown choice";; esac; pause; done; }
+
+menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
+  section "Server & Client Paths"
+  item 1 "Exit SBS-X / Multi-Listen" "configure --sbsx-listen, udp, wss, ktunnel"
+  item 2 "Entry SBS-X / Auto URI"    "auto://, sbsx://P1:PORT, or sbsx://P1+P2"
+  item 3 "Add Failover Exit URI"     "append backup carrier to Entry exit pool"
+  section "Radio & Anti-DPI Tuning"
+  item 4 "Switch SBS-X Profile"      "wisp | stealth | rf | blackout"
+  item 5 "Switch Side-by-Side Policy" "parity (cross-path) | duplicate | single"
+  section "Live Telemetry"
+  item 6 "Live SBS-X & Rank Metrics" "RS-FEC, cross-path, roam, replay, rank scores"
+  item 7 "Registered Transports"     "carrier capabilities & learned bias"
+  item 0 "Back"                      ""
+  case $(choice "[0-7]") in
+    1) has_role exit || { warn "Exit role not configured on this server"; pause; continue; }
+       local sp up wp kp
+       sp=$(ask "SBS-X UDP listen port (blank=off)" "$(conf_get exit SBSX_LISTEN | cut -d: -f2)")
+       up=$(ask "UDP+FEC listen port (blank=off)" "$(conf_get exit UDP_LISTEN | cut -d: -f2)")
+       wp=$(ask "WSS listen port (blank=off)" "$(conf_get exit WSS_LISTEN | cut -d: -f2)")
+       kp=$(ask "Ktunnel listen port (blank=off)" "$(conf_get exit KTUNNEL_LISTEN | cut -d: -f2)")
+       if [ -n "$sp" ]; then conf_set exit SBSX_LISTEN "0.0.0.0:$sp"; open_port "$sp/udp"; else conf_set exit SBSX_LISTEN ""; fi
+       if [ -n "$up" ]; then conf_set exit UDP_LISTEN "0.0.0.0:$up"; open_port "$up/udp"; else conf_set exit UDP_LISTEN ""; fi
+       if [ -n "$wp" ]; then conf_set exit WSS_LISTEN "0.0.0.0:$wp"; open_port "$wp/tcp"; else conf_set exit WSS_LISTEN ""; fi
+       if [ -n "$kp" ]; then conf_set exit KTUNNEL_LISTEN "0.0.0.0:$kp"; open_port "$kp/tcp"; else conf_set exit KTUNNEL_LISTEN ""; fi
+       apply_role exit ;;
+    2) has_role entry || { warn "Entry role not configured on this server"; pause; continue; }
+       echo "  Examples:"
+       echo "    auto://1.2.3.4:443                  (SBS-X + live ranking + fallback)"
+       echo "    sbsx://1.2.3.4:4443                 (direct SBS-X radio/stealth)"
+       echo "    sbsx://1.2.3.4:4443+5.6.7.8:4443    (Side-by-Side dual-path parity)"
+       local ex; ex=$(ask "Entry EXIT URI" "$(conf_get entry EXIT)")
+       [ -n "$ex" ] && { conf_set entry EXIT "$ex"; apply_role entry; } ;;
+    3) has_role entry || { warn "Entry role not configured on this server"; pause; continue; }
+       local cur add; cur=$(conf_get entry EXIT)
+       echo "  Current EXIT(s): $cur"
+       add=$(ask "Backup exit URI to append (e.g. wss://1.2.3.4:8443)" "")
+       [ -n "$add" ] && { conf_set entry EXIT "${cur:+$cur,}$add"; apply_role entry; } ;;
+    4) local r p; r=$(role_pick) || { pause; continue; }
+       p=$(lc "$(ask "SBS-X profile [wisp|stealth|rf|blackout]" "$(conf_get "$r" SBSX_PROFILE)")")
+       case "$p" in
+         wisp|stealth|rf|blackout) conf_set "$r" SBSX_PROFILE "$p"; apply_role "$r" ;;
+         *) warn "invalid profile (expected wisp, stealth, rf, or blackout)" ;;
+       esac ;;
+    5) local r pol; r=$(role_pick) || { pause; continue; }
+       pol=$(lc "$(ask "Side-by-Side policy [parity|duplicate|single]" "$(conf_get "$r" SBSX_POLICY)")")
+       case "$pol" in
+         parity|duplicate|single) conf_set "$r" SBSX_POLICY "$pol"; apply_role "$r" ;;
+         *) warn "invalid policy (expected parity, duplicate, or single)" ;;
+       esac ;;
+    6) for r in $(roles); do
+         local M; M=$(curl -s -m 3 "127.0.0.1:$(metrics_port "$r")/metrics")
+         if [ -z "$M" ]; then warn "[$r] metrics not reachable"; else
+           echo "${c_b}[$r]${c_0} active=$(m "$M" sbsx_sessions_active) rs_fec_rec=$(m "$M" sbsx_fec_recovered_total) cross=$(m "$M" sbsx_cross_path_shards_total) roam=$(m "$M" sbsx_roam_events_total) replay_drop=$(m "$M" sbsx_replay_dropped_total) profile=$(m "$M" sbsx_profile_active)"
+           grep '^khaymali_transport_rank_' <<<"$M" | sed 's/^/    /' || true
+         fi
+       done ;;
+    7) "$BIN" transports || true ;;
+    0|b|"") return;; *) warn "unknown choice";;
+  esac; pause; done; }
 
 cli_help(){ cat <<EOF
   ${c_b}Command line (no menu):${c_0}
     khaymali-manager setup-exit | join CODE [direct|bridge] | join-bridge CODE
     khaymali-manager join-code | push USER@IP | allow KEY
     khaymali-manager status | doctor [IP PORT] | logs | clock | fix-clock
+    khaymali-manager sbsx | censor | alerts | tgbot | intel | suite
     khaymali-manager tune | tune-revert | tune-status | backup | restore FILE
-    khaymali-manager suite | update | update-manager | cleanup | version
+    khaymali-manager update | update-manager | cleanup | version
 EOF
 }
 
 menu(){
   while true; do
     header
+    section "Quick Start & Diagnostics"
+    item 1 "Setup Wizard"           "exit (abroad) / entry (Iran) / bridge / push"
+    item 2 "Status & Live Health"   "links, traffic, SBS-X, censoring, exit IP"
+    item 3 "Live Dashboard (TUI)"   "real-time graphs, Forensics & SBS-X tabs"
+    item 4 "Connection Doctor"      "direct vs bridge, TCP/UDP, clock, DNS"
+    section "Radio, Anti-Censorship & Intelligence"
+    item 5 "SBS-X Radio / Stealth"  "profile, Side-by-Side (P1+P2), RS-FEC stats"
+    item 6 "Forensics & Telegram"   "live filter status, instant alerts, TG bot"
+    item 7 "Intelligence & Stealth" "autopilot, predict, stealth-idle, chaff, kb2"
+    item 8 "Tunneling Suite"        "PathTest, GRE, Spoof+WG, FRP/BH, Xray, Mesh"
+    section "Operations & Maintenance"
+    item 9 "Service, Keys & Ports"  "start/stop/restart, logs, keys, forwards"
+    item 10 "Optimize & Clock"      "BBR/fq/buffers, clock/ktime, restart timer"
+    item 11 "Backup, Update & Wipe" "backup/restore, cleanup, update, uninstall"
+    item 0 "Exit"                   ""
     echo
-    item 0 "Connection Test"   "doctor: direct or bridge? clock, DNS, ports"
-    item 1 "Setup"             "exit (abroad) / entry (Iran) / bridge"
-    item 2 "Manage"            "status, logs, service, keys, forwards"
-    item 3 "Status"            "quick health report"
-    item 4 "Live Dashboard"    "real-time TUI"
-    item 5 "Optimize"          "BBR, buffers, clock, restart timer"
-    item 6 "Backup & Restore"  "all config in one file, cleanup"
-    item 7 "Update"            "latest GitHub release"
-    item ts "Tunneling Suite"  "GRE, Spoof, FRP/Backhaul, Xray, Mesh, NLP"
-    item 8 "Uninstall"         "remove everything (backup kept)"
-    item 9 "Exit"              ""
-    echo
-    printf "  ${c_d}shortcuts: e=setup exit  i=setup iran  j=join code  p=push  k=keys  f=forwards  ts=suite  h=help${c_0}\n"
+    printf "  ${c_d}shortcuts: e=exit i=iran j=join p=push s=sbsx c=censor a=intel t=tui ts=suite k=keys f=fwd h=help${c_0}\n"
     echo "${c_d}$LINE${c_0}"
-    case $(choice "[0-9]") in
-      0) doctor;; 1) menu_setup; continue;; 2) menu_manage; continue;; 3) status;;
-      4|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
-      5) menu_optimize; continue;; ts|suite) menu_tunnel_suite; continue;; 6) menu_backup; continue;; 7) menu_update; continue;;
-      8|99) uninstall;; 9|0q|q|quit|exit) exit 0;;
+    case $(choice "[0-11]") in
+      1) menu_setup; continue;;
+      2) status;;
+      3|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
+      4) doctor;;
+      5|s) menu_sbsx; continue;;
+      6|c) menu_forensics_telegram; continue;;
+      7|a) menu_intel_stealth; continue;;
+      8|ts|suite) menu_tunnel_suite; continue;;
+      9) menu_manage; continue;;
+      10) menu_optimize; continue;;
+      11) menu_maintenance; continue;;
+      0|q|quit|exit) exit 0;;
       e) setup_exit;; i) setup_entry;; j) show_join;; p) push_to "";; k) manage_keys;; f) forwards;; h|"?") cli_help;;
       "") continue;; *) warn "unknown choice";;
     esac
@@ -673,6 +1049,11 @@ case "$(lc "${1:-menu}")" in
   update) update;; update-manager) update_manager;; backup) backup;; restore) shift; restore "${1:-}";;
   tune) tune;; tune-revert) tune_revert;; tune-status) sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc;;
   suite|ts) menu_tunnel_suite;;
+  sbsx) menu_sbsx;;
+  censor|forensics) show_live_censor;;
+  alerts) setup_tg_alerts;;
+  tgbot) menu_tgbot;;
+  intel|stealth) menu_intel_stealth;;
   cleanup) cleanup;; version) echo "khaymali-manager $VERSION_MGR";;
-  *) echo "usage: khaymali-manager [menu|setup-exit|join CODE [direct|bridge]|join-bridge CODE|join-code|push USER@IP|allow KEY|status|doctor [IP PORT]|fix-clock|clock|logs|update|update-manager|backup|restore FILE|tune|tune-revert|suite|cleanup]"; exit 2;;
+  *) echo "usage: khaymali-manager [menu|setup-exit|join CODE [direct|bridge]|join-bridge CODE|join-code|push USER@IP|allow KEY|status|doctor [IP PORT]|fix-clock|clock|logs|sbsx|censor|alerts|tgbot|intel|suite|update|update-manager|backup|restore FILE|tune|tune-revert|cleanup]"; exit 2;;
 esac

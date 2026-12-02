@@ -39,6 +39,7 @@ pub struct Alerts {
     cfg: AlertCfg,
     host: String,
     last: Mutex<Option<Instant>>,
+    last_urgent: Mutex<Option<(Instant, String)>>,
 }
 
 fn cfg_quote(s: &str) -> String {
@@ -70,13 +71,26 @@ pub fn webhook_config(url: &str, host: &str, text: &str) -> String {
     )
 }
 
+/// Safely clips Telegram messages below the 4096-character Bot API limit so alerts never 400.
+pub fn clip_telegram(s: &str) -> String {
+    const MAX_CHARS: usize = 3800;
+    if s.chars().count() <= MAX_CHARS {
+        s.to_string()
+    } else {
+        let mut o: String = s.chars().take(MAX_CHARS).collect();
+        o.push_str("\n…");
+        o
+    }
+}
+
 /// curl `-K -` config for Telegram.
 pub fn telegram_config(token: &str, chat: &str, host: &str, text: &str) -> String {
+    let clipped = clip_telegram(text);
     format!(
         "url = {}\ndata-urlencode = {}\ndata-urlencode = {}\n",
         cfg_quote(&format!("https://api.telegram.org/bot{token}/sendMessage")),
         cfg_quote(&format!("chat_id={chat}")),
-        cfg_quote(&format!("text=[{host}] {text}")),
+        cfg_quote(&format!("text=[{host}] {clipped}")),
     )
 }
 
@@ -107,25 +121,17 @@ impl Alerts {
             cfg,
             host: if host.is_empty() { "khaymali".into() } else { host },
             last: Mutex::new(None),
+            last_urgent: Mutex::new(None),
         }))
     }
 
-    /// Fire and forget. At most one message per second so a flapping tunnel cannot flood a chat.
-    pub fn send(&self, text: &str) {
-        {
-            let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
-            if l.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-                return;
-            }
-            *l = Some(Instant::now());
-        }
+    fn dispatch(&self, text: &str) {
         let mut jobs = Vec::new();
         let proxy_line = self
             .cfg
             .proxy
             .as_ref()
-            .map(|p| format!("proxy = {}
-", cfg_quote(p)))
+            .map(|p| format!("proxy = {}\n", cfg_quote(p)))
             .unwrap_or_default();
         if let Some(u) = &self.cfg.webhook {
             jobs.push(format!("{}{}", webhook_config(u, &self.host, text), proxy_line));
@@ -143,6 +149,36 @@ impl Alerts {
                 }
             }
         }
+    }
+
+    /// Fire and forget. At most one message per second so a flapping tunnel cannot flood a chat.
+    pub fn send(&self, text: &str) {
+        {
+            let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
+            if l.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+                return;
+            }
+            *l = Some(Instant::now());
+        }
+        self.dispatch(text);
+    }
+
+    /// High-priority censorship/outage alert: bypasses regular 1s throttle with a 250ms burst
+    /// guard and 30s identical-message deduplication so critical network alerts are never dropped.
+    pub fn send_urgent(&self, text: &str) {
+        {
+            let mut u = self.last_urgent.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, prev)) = u.as_ref() {
+                if at.elapsed() < Duration::from_millis(250) {
+                    return;
+                }
+                if prev == text && at.elapsed() < Duration::from_secs(30) {
+                    return;
+                }
+            }
+            *u = Some((Instant::now(), text.to_string()));
+        }
+        self.dispatch(text);
     }
 }
 
