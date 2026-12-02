@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.31.0"
+VERSION_MGR="0.32.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
@@ -1132,37 +1132,259 @@ menu_optimize(){ while true; do header "Optimize, Backup & Update"
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
-menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
-  section "CLASSIC KERNEL TUNNELS & KHAYMALI LIGHT"
-  item 1 "Interactive LTM Menu"    "khaymali tunnels (create, Light, restore)"
-  item 2 "Restore Saved Tunnels"   "khaymali tunnels-restore (from tunnels.json)"
-  item 3 "Clean Temp Interfaces"   "khaymali tunnels-clean"
-  section "QOS & BENCHMARK (LTM)"
-  item 4 "Apply QoS (CAKE/HTB)"    "khaymali tunnels-qos --dev IFACE --profile"
-  item 5 "QoS Status / Clear"      "inspect or clear tc qdisc on tunnel iface"
-  item 6 "Benchmark Peer (iperf)"  "khaymali tunnels-bench server or client"
-  item 7 "Khaymali Light Service"  "status / restart khaymali-light.service"
+ltm_dir(){ echo "${KHAYMALI_LTM_DIR:-/etc/khaymali/tunnels}"; }
+ltm_tunnels_json(){ echo "$(ltm_dir)/tunnels.json"; }
+kmlight_dir(){ echo "${KHAYMALI_LIGHT_DIR:-/etc/khaymali-light}"; }
+kmlight_cfg(){ echo "$(kmlight_dir)/config.json"; }
+
+ltm_list_saved(){
+  local f; f=$(ltm_tunnels_json)
+  box_top "$SUB_W"
+  box_row "$SUB_W" "$(printf "%s%s%s %sSAVED KERNEL TUNNELS (%s)%s" "${c_R}" "$S_SQ" "${c_0}" "${c_w}" "$f" "${c_0}")"
   box_thin "$SUB_W"
-  box_row "$SUB_W" "$(printf "%sLTM protocols:%s kmlight, ipip, gre, gretap, vxlan, geneve, sit, l2tp, wg" "${c_d}" "${c_0}")"
-  item 0 "Back"                    ""
+  if [ ! -s "$f" ] || [ "$(tr -d '[:space:]' <"$f")" = "[]" ]; then
+    box_row "$SUB_W" "$(printf "%sNo saved tunnels yet. Use option 1 to create one.%s" "${c_d}" "${c_0}")"
+  else
+    python3 - "$f" <<'PY' | while IFS= read -r line; do box_row "$SUB_W" "$line"; done
+import json, sys
+try:
+    arr = json.load(open(sys.argv[1]))
+except Exception as e:
+    print(f"parse error: {e}")
+    sys.exit(0)
+if not arr:
+    print("No saved tunnels.")
+for idx, t in enumerate(arr, 1):
+    p = t.get("proto", "?")
+    d = t.get("dev", "?")
+    rem = t.get("remote", "-")
+    mip = t.get("my_ip", "-")
+    pip = t.get("peer_ip", "-")
+    mtu = t.get("mtu", 1400)
+    print(f"{idx}) {d:<10} [{p}]  remote={rem}  {mip}<->{pip}  mtu={mtu}")
+PY
+  fi
+  footer
+}
+
+ltm_create_tunnel(){
+  header "Create Kernel Tunnel (LTM L2 / L3)"
+  box_thin "$SUB_W"
+  box_row "$SUB_W" "$(printf "%sL3:%s gre | ipip | sit (6in4) | wireguard" "${c_w}" "${c_0}")"
+  box_row "$SUB_W" "$(printf "%sL2:%s gretap | vxlan (4789) | geneve (6081) | l2tp (5000)" "${c_w}" "${c_0}")"
+  footer
+  echo
+  local proto remote local_ip my_ip peer_ip mtu dev port="null"
+  proto=$(lc "$(ask "Protocol [gre|ipip|gretap|vxlan|geneve|sit|l2tp|wireguard]" "gre")")
+  case "$proto" in
+    gre|ipip|gretap|sit) port="null" ;;
+    vxlan) port="4789" ;;
+    geneve) port="6081" ;;
+    l2tp) port="5000" ;;
+    wireguard) port="51820" ;;
+    kmlight) ltm_light_setup; return $? ;;
+    *) warn "unsupported protocol: $proto"; return 1 ;;
+  esac
+  if [ "$proto" != "wireguard" ]; then
+    remote=$(ask "Remote server public IP" "")
+    [ -n "$remote" ] || { warn "remote IP required"; return 1; }
+    local_ip=$(ask "Local bind IP" "$(myip)")
+  else
+    remote="0.0.0.0"
+    local_ip="0.0.0.0"
+  fi
+  my_ip=$(ask "Inner local IP" "10.99.1.1")
+  peer_ip=$(ask "Inner peer IP" "10.99.1.2")
+  mtu=$(ask "MTU" "1400")
+  [[ "$mtu" =~ ^[0-9]+$ ]] || mtu=1400
+  dev="${proto}_0"
+
+  mkdir -p "$(ltm_dir)"
+  python3 - "$(ltm_tunnels_json)" "$proto" "$dev" "$local_ip" "$remote" "$my_ip" "$peer_ip" "$mtu" "$port" <<'PY'
+import json, os, sys
+path, proto, dev, local_ip, remote, my_ip, peer_ip, mtu, port_s = sys.argv[1:]
+port = None if port_s == "null" else int(port_s)
+arr = []
+if os.path.exists(path):
+    try:
+        arr = json.load(open(path))
+    except Exception:
+        arr = []
+arr = [x for x in arr if x.get("dev") != dev]
+arr.append({
+    "proto": proto,
+    "dev": dev,
+    "local": local_ip,
+    "remote": remote,
+    "my_ip": my_ip,
+    "peer_ip": peer_ip,
+    "mtu": int(mtu),
+    "port": port,
+})
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(arr, f, indent=2)
+os.replace(tmp, path)
+PY
+  if "$BIN" tunnels-restore; then
+    ok "Tunnel $dev ($proto) is UP: $my_ip <-> $peer_ip (MTU $mtu)"
+    echo "  ${c_d}On peer server, run same protocol with inner IPs swapped ($peer_ip <-> $my_ip).${c_0}"
+  else
+    warn "Saved to $(ltm_tunnels_json), but interface bring-up returned an error (check kernel module / remote IP)."
+  fi
+}
+
+ltm_light_setup(){
+  header "Khaymali Light Setup (Stamped-UDP TUN)"
+  box_thin "$SUB_W"
+  box_row "$SUB_W" "$(printf "%sFast encrypted L3 TUN over UDP (default port 2096, mode 0600)%s" "${c_d}" "${c_0}")"
+  footer
+  echo
+  local role secret tun_name tun_ip peer_ip mtu listen_addr="" remote_addr=""
+  role=$(lc "$(ask "Role [server|client]" "server")")
+  [ "$role" = "client" ] || role="server"
+  secret=$(ask "Shared secret (blank = auto-generate 32-hex)" "")
+  if [ -z "$secret" ]; then
+    secret=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+  fi
+  [ "${#secret}" -ge 8 ] || { warn "secret must be at least 8 characters"; return 1; }
+  tun_name=$(ask "TUN interface name" "kmlight0")
+  if [ "$role" = "server" ]; then
+    tun_ip=$(ask "Inner local IP" "10.200.0.1")
+    peer_ip=$(ask "Inner peer IP" "10.200.0.2")
+  else
+    tun_ip=$(ask "Inner local IP" "10.200.0.2")
+    peer_ip=$(ask "Inner peer IP" "10.200.0.1")
+  fi
+  mtu=$(ask "MTU" "1400")
+  [[ "$mtu" =~ ^[0-9]+$ ]] || mtu=1400
+
+  if [ "$role" = "server" ]; then
+    local port bind
+    port=$(ask "Listen UDP port" "2096")
+    bind=$(ask "Listen bind IP" "0.0.0.0")
+    listen_addr="$bind:$port"
+    open_port "$port/udp"
+  else
+    remote_addr=$(ask "Remote server host:port" "")
+    [ -n "$remote_addr" ] || { warn "remote host:port required"; return 1; }
+  fi
+
+  mkdir -p "$(kmlight_dir)"
+  chmod 700 "$(kmlight_dir)"
+  local cfg_f; cfg_f=$(kmlight_cfg)
+  python3 - "$cfg_f" "$role" "$listen_addr" "$remote_addr" "$secret" "$tun_name" "$tun_ip" "$peer_ip" "$mtu" <<'PY'
+import json, os, sys
+path, role, listen, remote, secret, tun_name, tun_ip, peer_ip, mtu = sys.argv[1:]
+obj = {
+    "role": role,
+    "listen": listen,
+    "remote": remote,
+    "local": "",
+    "secret": secret,
+    "tun_name": tun_name,
+    "tun_ip": tun_ip,
+    "peer_ip": peer_ip,
+    "prefix": 30,
+    "mtu": int(mtu),
+    "keepalive": 3,
+}
+tmp = path + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(obj, f, indent=2)
+os.replace(tmp, path)
+os.chmod(path, 0o600)
+PY
+
+  cat >"$UNIT/khaymali-light.service" <<UNITEOF
+[Unit]
+Description=Khaymali Light tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$BIN light --config $cfg_f
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+  systemctl daemon-reload
+  systemctl enable --now khaymali-light
+  sleep 1
+  if systemctl is-active --quiet khaymali-light; then
+    ok "Khaymali Light ($role) is active on $tun_name ($tun_ip <-> $peer_ip)"
+    echo "  ${c_w}Shared Secret:${c_0} $secret"
+  else
+    err "khaymali-light failed to start. Check: journalctl -u khaymali-light -n 25"
+    return 1
+  fi
+}
+
+ltm_install_boot(){
+  cat >"$UNIT/khaymali-tunnels-restore.service" <<UNITEOF
+[Unit]
+Description=Restore Khaymali classic tunnels
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$BIN tunnels-restore
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+  systemctl daemon-reload
+  systemctl enable khaymali-tunnels-restore
+  ok "khaymali-tunnels-restore.service enabled for boot"
+}
+
+menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
+  section "KERNEL TUNNELS & KHAYMALI LIGHT"
+  item 1 "Create Kernel Tunnel"     "GRE, IPIP, GRETAP, VXLAN, GENEVE, SIT, WG"
+  item 2 "Khaymali Light Setup"     "encrypted UDP TUN server/client (:2096)"
+  item 3 "Light Service Control"    "status / restart / stop / logs"
+  item 4 "Saved Tunnels & Restore"  "view tunnels.json, restore, boot unit"
+  section "QOS, BENCHMARK & CLEANUP"
+  item 5 "Apply QoS (CAKE / HTB)"   "shape bufferbloat on active tunnel iface"
+  item 6 "Benchmark Peer (iperf)"   "measure throughput, RTT & loss on tunnel"
+  item 7 "Clean Temp Interfaces"    "remove temporary LTM interfaces"
+  box_thin "$SUB_W"
+  box_row "$SUB_W" "$(printf "%sLTM:%s kmlight, ipip, gre, gretap, vxlan, geneve, sit, l2tp, wireguard" "${c_d}" "${c_0}")"
+  item 0 "Back"                     ""
   footer
   case $(choice "[0-7]") in
-    1) "$BIN" tunnels || true ;;
-    2) "$BIN" tunnels-restore || true ;;
-    3) "$BIN" tunnels-clean || true ;;
-    4) local dev prof rate
-       dev=$(ask "Tunnel interface" "kmlight0")
-       prof=$(lc "$(ask "Profile [host|low-latency|cake|cake-limit|htb]" "cake")")
+    1) ltm_create_tunnel ;;
+    2) ltm_light_setup ;;
+    3) local act; act=$(lc "$(ask "khaymali-light [status|restart|stop|logs]" "status")")
+       case "$act" in
+         restart|stop) systemctl "$act" khaymali-light && ok "$act khaymali-light" ;;
+         logs) journalctl -u khaymali-light -n 35 --no-pager -o cat || true ;;
+         *) systemctl status khaymali-light --no-pager -n 15 || true ;;
+       esac ;;
+    4) ltm_list_saved
+       local sub; sub=$(lc "$(ask "Action [restore|boot-enable|skip]" "restore")")
+       case "$sub" in
+         restore) "$BIN" tunnels-restore && ok "All saved tunnels restored" || true ;;
+         boot-enable|boot) ltm_install_boot ;;
+       esac ;;
+    5) local dev prof rate
+       dev=$(ask "Active tunnel interface" "kmlight0")
+       prof=$(lc "$(ask "Profile [cake|cake-limit|low-latency|htb|host|status|clear]" "cake")")
        case "$prof" in
          cake-limit|htb) rate=$(ask "Bandwidth limit (e.g. 80mbit)" "80mbit")
            "$BIN" tunnels-qos --dev "$dev" --profile "$prof" --rate "$rate" || true ;;
          host) "$BIN" tunnels-qos --profile host || true ;;
+         status) "$BIN" tunnels-qos --dev "$dev" --status || true ;;
+         clear) "$BIN" tunnels-qos --dev "$dev" --clear || true ;;
          *) "$BIN" tunnels-qos --dev "$dev" --profile "$prof" || true ;;
        esac ;;
-    5) local dev act
-       dev=$(ask "Tunnel interface" "kmlight0")
-       act=$(lc "$(ask "Action [status|clear]" "status")")
-       [ "$act" = clear ] && "$BIN" tunnels-qos --dev "$dev" --clear || "$BIN" tunnels-qos --dev "$dev" --status ;;
     6) local role target port dur
        role=$(lc "$(ask "Benchmark role [server|client]" "client")")
        port=$(ask "Port" "5201"); dur=$(ask "Duration secs" "5")
@@ -1172,11 +1394,7 @@ menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
          target=$(ask "Peer inner IP (e.g. 10.99.1.2)" "")
          [ -n "$target" ] && "$BIN" tunnels-bench --target "$target" --port "$port" --duration "$dur" || warn "target required"
        fi ;;
-    7) local act; act=$(lc "$(ask "khaymali-light [status|restart|stop]" "status")")
-       case "$act" in
-         restart|stop) systemctl "$act" khaymali-light && ok "$act khaymali-light" ;;
-         *) systemctl status khaymali-light --no-pager -n 15 || true ;;
-       esac ;;
+    7) "$BIN" tunnels-clean && ok "Temporary tunnel interfaces cleaned" || true ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
@@ -1243,7 +1461,7 @@ menu(){
     render_main_menu
     case $(choice "[0-11]") in
       1) menu_setup; continue;;
-      2|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
+      2|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; continue; else warn "khaymali-tui not installed"; fi;;
       3) status; echo; doctor;;
       4|c) show_catalog;;
       5|s) menu_sbsx; continue;;

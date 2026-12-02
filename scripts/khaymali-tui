@@ -556,7 +556,7 @@ def manager(stdscr, *args):
     mgr = shutil.which("khaymali-manager") or "/usr/local/bin/khaymali-manager"
     if not os.path.exists(mgr):
         return
-    run_shell_interactive(stdscr, [mgr, *args], pause=True)
+    run_shell_interactive(stdscr, [mgr, *args], pause=False)
 
 
 def current_role(store) -> str:
@@ -657,7 +657,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.31.0"
+        ver = store.status.get("version") or "0.32.0"
         title = f"KHAYMALI PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 
@@ -1165,11 +1165,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                         tab_idx = 5
                         focus = "main"
                     else:
-                        kbin = shutil.which("khaymali") or "/usr/local/bin/khaymali"
-                        if os.path.exists(kbin):
-                            run_shell_interactive(stdscr, [kbin, "tunnels"], pause=False)
-                        else:
-                            manager(stdscr, "ltm")
+                        manager(stdscr, "ltm")
                 elif action == "forensics":
                     tab_idx = 4
                     focus = "main"

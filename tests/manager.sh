@@ -117,5 +117,15 @@ grep -q "t.me/nullroutedev" <<<"$MAIN_W" && ok || bad "telegram channel in main 
 grep -q "Linux Tunnel Mgr (LTM)" <<<"$MAIN_W" && ok || bad "LTM in main menu"
 grep -q "l2tpv3:5000" <<<"$CAT_OUT" && grep -q "gretap" <<<"$CAT_OUT" && grep -q "kmlight:2096" <<<"$CAT_OUT" && ok || bad "LTM protocols in catalog"
 
+
+# v0.32 native Pro LTM tests (tunnels.json + khaymali-light config.json)
+export KHAYMALI_LTM_DIR="$T/ltm" KHAYMALI_LIGHT_DIR="$T/light"
+printf "gre\n198.51.100.5\n203.0.113.1\n10.99.1.1\n10.99.1.2\n1400\n" | ltm_create_tunnel >/dev/null 2>&1
+t "ltm saves tunnels.json"   grep -q '"proto": "gre"' "$T/ltm/tunnels.json"
+t "ltm saves peer_ip"        grep -q '"peer_ip": "10.99.1.2"' "$T/ltm/tunnels.json"
+printf "server\nmysecretkey123\nkmlight0\n10.200.0.1\n10.200.0.2\n1400\n2096\n0.0.0.0\n" | ltm_light_setup >/dev/null 2>&1
+t "kmlight saves config.json" grep -q '"secret": "mysecretkey123"' "$T/light/config.json"
+t "kmlight installs unit"     grep -q 'light --config' "$T/units/khaymali-light.service"
+
 echo "manager tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]
