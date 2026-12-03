@@ -189,6 +189,7 @@ impl Transport for SbsxTransport {
 pub fn needs_multi_transport(exits: &[String]) -> bool {
     exits.iter().any(|e| {
         e.starts_with("sbsx://")
+            || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
             || e.starts_with("auto://")
@@ -202,6 +203,7 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
 pub fn requires_carrier_secret(exits: &[String]) -> bool {
     exits.iter().any(|e| {
         e.starts_with("sbsx://")
+            || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
             || e.starts_with("wss://")
@@ -366,6 +368,17 @@ impl Transport for AutoTransport {
             }
             if let Some(sbsx_addr) = addr.strip_prefix("sbsx://") {
                 return sbsx::connect(sbsx_addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if let Some(fnt_addr) = addr.strip_prefix("fnt://") {
+                #[cfg(feature = "fountain-carrier")]
+                {
+                    return crate::fountain_carrier::connect(fnt_addr, &self.udp_auth_key, self.connect_timeout).await;
+                }
+                #[cfg(not(feature = "fountain-carrier"))]
+                {
+                    let _ = fnt_addr;
+                    anyhow::bail!("fnt:// carrier is not compiled in (build with --features fountain-carrier)");
+                }
             }
             if let Some(udp_addr) = addr.strip_prefix("udp://") {
                 return udp_transport::connect(udp_addr, &self.udp_auth_key, self.connect_timeout).await;

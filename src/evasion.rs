@@ -68,6 +68,42 @@ pub async fn write_fragmented(tcp: &mut TcpStream, data: &[u8]) -> io::Result<()
     Ok(())
 }
 
+/// Splits a WebSocket/HTTP2 application record into randomized non-uniform frame sizes to break
+/// constant-size frame fingerprinting on CDN/WSS links. Always sums to `len`.
+pub fn ws_frame_split_plan(len: usize) -> Vec<usize> {
+    if len <= 256 {
+        return vec![len];
+    }
+    let mut out = Vec::new();
+    let mut left = len;
+    while left > 0 {
+        let take = if left <= 320 || out.len() >= 7 {
+            left
+        } else {
+            rand_range(160, 720).min(left)
+        };
+        out.push(take);
+        left -= take;
+    }
+    out
+}
+
+/// Applies symmetric percentage jitter (`pct` in 0..=50) to keepalive/ping intervals to remove
+/// periodic beacon patterns.
+pub fn jittered_interval_ms(base_ms: u64, pct: u8) -> u64 {
+    if base_ms == 0 || pct == 0 {
+        return base_ms;
+    }
+    let p = (pct.min(50)) as u64;
+    let delta = (base_ms.saturating_mul(p)) / 100;
+    if delta == 0 {
+        return base_ms;
+    }
+    let lo = base_ms.saturating_sub(delta).max(1) as usize;
+    let hi = base_ms.saturating_add(delta).min(usize::MAX as u64) as usize;
+    rand_range(lo, hi) as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +120,19 @@ mod tests {
                     assert!((5..=40).contains(&p[0]), "first piece {} out of range", p[0]);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn ws_frame_split_and_jitter_stay_within_bounds() {
+        for len in [0usize, 100, 256, 500, 2048, 8192] {
+            let p = ws_frame_split_plan(len);
+            assert_eq!(p.iter().sum::<usize>(), len);
+            assert!(p.len() <= 8);
+        }
+        for _ in 0..30 {
+            let j = jittered_interval_ms(8000, 25);
+            assert!((6000..=10000).contains(&j));
         }
     }
 }

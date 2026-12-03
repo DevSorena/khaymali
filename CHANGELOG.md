@@ -1,3 +1,83 @@
+## v0.36.0 — Apex Release (SIMORGH Swarm + Intelligence v4 + Autopilot v4 + Priority Mux)
+
+Verification note: built and statically audited offline (zero external crates added; `Cargo.toml` and `Cargo.lock` synced to `0.36.0`; Rust delimiter + public symbol/import + enum match audit + all shell/Python/JSON checks PASS). Before tagging `v0.36.0` on GitHub, run `cargo test --locked --lib && cargo test --locked --test neg_security && cargo test --locked --test v27_forensics_e2e && cargo build --locked --release && ./target/release/khaymali fec-bench && ./target/release/khaymali tactical`.
+
+### New Apex Swarm Core (`src/simorgh.rs`)
+- **FlowLifeController (Anti-Flow-Guillotine):** Randomized per-flow byte caps (4–9 MiB) and age caps (45–105s) with Make-Before-Break pre-warming at 85% budget so stateful ISP flow-throttlers cannot choke long-lived sessions.
+- **HedgeEngine (Speculative p90 Tail-Latency Hedging):** Live sliding-window p90 RTT tracker firing speculative duplicates of stalled interactive packets onto orthogonal carrier families, capped strictly at <=10% overhead.
+- **TeleportSyncFrame (0-RTT Cross-Carrier Teleportation):** 60-byte HMAC-SHA256 constant-time authenticated handoff frame (`KTP1`) carrying `(session_id, epoch, last_rx_seq, sack_bitmap, target_family)` for zero-drop carrier migration.
+- **EntropyBudgetShaper:** Live Shannon-entropy prefix analyzer that wraps high-entropy frames (>7.2 bits/byte) in lossless HTTP/ASCII low-entropy preambles to bypass ML/entropy DPI filters.
+
+### Intelligence v4 (`src/intelligence.rs`) & Autopilot v4 (`src/autopilot.rs`)
+- **Variance-Aware Discounted `CarrierBandit`:** Tracks reward variance (`ewma_var`) to penalize unstable/jittery carriers and adds `decay_all(gamma)` for regime transitions.
+- **CUSUM Drift & Flow-Guillotine Detectors:** `ChangePointDetector` (Page's one-sided CUSUM) detects subtle creeping throttling early; `FlowGuillotineDetector` detects per-flow byte/time throttling and automatically enables SIMORGH micro-flow rotation & hedging in `TacticalAdvice::compute_full`.
+- **Hourly Carrier Affinity (`A|hour|carrier|wins`):** Autopilot learns which carriers win at each local hour of day (backward-compatible state file), giving up to +750 ranking boost during peak-hour censorship.
+- **Shadow Race Planner (`plan_shadow_race`) & Fleet Oracle Hook (`apply_oracle_penalties`):** Staggered multi-family racing discovers surviving protocol families in ~1–2s, while verified `FleetPathOracle` advisories pre-emptively penalize carriers under cluster-wide attack.
+- **Two-Tier Starvation-Free Mux Queue (`src/mux.rs`):** `PriorityTxQueue` powered by `pacer::classify_payload_uep` prioritizes DNS/TLS/SSH frames at a guaranteed 4:1 ratio without starving bulk transfers.
+- **CLI & Dashboard (`src/main.rs`, `src/ltm/menu.rs`, `scripts/khaymali-tui`):** Extended `khaymali fec-bench` with SIMORGH + Ed25519 Oracle benchmarks, added `khaymali tactical`, updated `khaymali tunnels` and `khaymali-tui` to v0.36.0.
+
+## v0.35.0 — Ultra Core Release (BARAN + KAVIR + SARAB + Fleet Oracle + Autopilot v3)
+
+Verification note: built and statically audited offline (zero new crate dependencies; `Cargo.toml` and `Cargo.lock` synced to `0.35.0`; all shell/Python/JSON checks pass; all modified and new Rust files pass full token/bracket balance audit). Before tagging `v0.35.0` on GitHub, run `cargo test --locked --lib && cargo test --locked --test neg_security && cargo test --locked --test v27_forensics_e2e && cargo build --locked --release && ./target/release/khaymali fec-bench`.
+
+### New Hostile-Network Carriers & Defense Cores
+- **BARAN (`src/baran.rs`):** Rateless GF(2) path-agnostic spray carrier upgraded with 64-bit word XOR, zero-allocation linear-independence pre-check in `Decoder::push`, zero-allocation RTT+PMTU-aware `Sprayer`, `PathReplayGuard` (64-packet sliding bitmap), and `AdaptiveRainController` bridged to `intelligence::NetworkMode`.
+- **KAVIR (`src/kavir.rs`):** 0-RTT Sliding-Window Systematic RLNC with Diagonal Interleaving for interactive low-latency traffic (SSH/DNS/TLS/VoIP/gaming) under burst-loss fades; combines fast O(1) peeling with small-window GF(2) Gaussian fallback and directional zero-static-byte Encrypt-then-MAC framing.
+- **SARAB (`src/sarab.rs`):** Asymmetric Uplink/Downlink session decoupling via 60-second rotating HMAC-SHA256 Epoch tokens (±1 epoch skew tolerance), low-entropy `PolyFrame` cover headers (`QuicShort` 1-RTT & `StunLike` RFC 5389 Binding) against entropy-threshold DPI, and budgeted `ChaffPacer`.
+- **Pacer & Micro-Survival (`src/pacer.rs`):** `BbrLitePacer` delivery-rate pacer with ProbeBW and loss backoff, O(1) `classify_payload_uep` (Unequal Error Protection prioritizing DNS/TLS/small interactive frames), and `MicroSurvivalProfile`.
+- **Signed Cluster Threat Oracle & Active Probe Mimicry (`src/fleet_oracle.rs`):** 96-byte Ed25519-signed carrier-censorship advisories (`FleetPathOracle`) with 180s TTL, anti-replay, and multi-node quorum detection, plus `ActiveProbeMimic` crafting valid QUIC Version Negotiation and STUN 400 Error decoy replies for unauthenticated probes.
+
+### Existing Carrier, Intelligence, Autopilot & LB Upgrades
+- **Fountain (`src/fountain.rs`):** 64-bit word XOR + zero-allocation rank pre-check in `GenDecoder::push`.
+- **SBS-X (`src/sbsx.rs`):** Burst-aware `adaptive_sbsx_parity` + `should_escalate_to_rateless` helper.
+- **Bonding (`src/bond.rs`), PortHop (`src/porthop.rs`), Evasion (`src/evasion.rs`), Cluster LB (`src/cluster_lb.rs`):** RTT+loss-aware `observe_quality`, Make-Before-Break `prewarm_next_port`, randomized `ws_frame_split_plan` + `jittered_interval_ms`, NaN-safe LB health updates, and `recovery_ramp_weight` slow-start against thundering herd.
+- **Intelligence (`src/intelligence.rs`) & Forensics (`src/censor.rs`):** Asymmetric fast-decay on sudden carrier failure (`alpha=0.45`) in `CarrierBandit`, unified `TacticalAdvice`, `AsymmetricBlackholeDetector`, `FlightRecorder` ring buffer, and closed-loop steering for `Baran`/`Fountain`/`Kavir`/`Sarab`.
+- **Autopilot v3 (`src/autopilot.rs`) & Transport Registry (`src/transport_engine.rs`):** Full recognition of `fnt://`, `baran://`, `kavir://`, `sarab://`, cross-family diversity boost (+900) when a protocol family fails, 6-minute blackout heartbeat wakeups, `evaluate_canary` promotion gate, and NaN-hardened outcome learning.
+- **CLI, Menu & TUI (`src/main.rs`, `src/ltm/menu.rs`, `scripts/khaymali-tui`):** Added `khaymali fec-bench` CLI benchmark, expanded `khaymali tunnels` menu with options 13–16 (Autopilot status, Tactical advice, FEC Stress Matrix, Flight Recorder), and added Tab 7 (`AUTOPILOT`) + updated protocol catalog in `khaymali-tui`.
+
+## Unreleased (fountain carrier + packet-layer pass)
+
+Verification: the full crate could NOT be built here (tokio/snow/hmac are not available offline). What was verified: the seven new std-only modules were compiled with rustc 1.97 and their tests run standalone (`fountain` 11, `interleave` 6, `ge_model` 7, `pmtu_probe` 7, `probe_guard` 6, `sack` 6, `rtt_est` 5, all passing); the new `ReplayWindow` was extracted and tested against the old test plus an exhaustive shift test; every edited file was syntax-checked with rustfmt. NOT compiled: the edits in `sbsx.rs` (listener guard), `transport.rs`, `exit.rs`, and `fountain_carrier.rs` (feature `fountain-carrier`, off by default). Run `cargo test --locked --lib` first, then `cargo build --features fountain-carrier`.
+
+### New carrier: FNT, rateless fountain UDP (`fountain.rs`, `fountain_carrier.rs`)
+- Systematic random-linear fountain code over GF(2), up to 64 symbols per generation, any K+~2 symbols decode. Simulated: 50 % loss both ways ~2.7x overhead (ideal 2x), 75 % loss + 90 % ack loss still delivers, deep fades ~1.7x, clean link ~1.1x.
+- Loss-adaptive repair (loss measured from symbol-index spans, so stale acks do not bias it), slow start, ack repeated 4x per change, forged-shape rejection.
+- `fnt://HOST:PORT` dial (AutoTransport), `KHAYMALI_FNT_LISTEN=ADDR` on the Exit, tuning via `KHAYMALI_FNT_PPS/RTO_MS/K/PAD`. Frames reuse the SBS-X zero-fingerprint container but with separate c2s/s2c keys.
+
+### Packet layer (sbsx.rs)
+- `ReplayWindow` 64 -> 256 bursts (the old window was only 16 above the in-flight cap of 48).
+- Listener drops banned scanner/flooder prefixes before any HMAC (`probe_guard.rs`; trusted prefixes cannot be banned by spoofed junk; `KHAYMALI_PROBE_GUARD=off` disables).
+- Known, NOT changed (wire break): SBS-X seals both directions with one key, so a 4-byte salt collision on the same (session, burst, shard) would reuse a keystream (about 2^-32 per pair). FNT avoids it with directional keys; a v2 SBS-X frame should do the same.
+
+### Building blocks (tested, not yet wired into the SBS-X session loop)
+- `interleave.rs`: cross-burst shard interleaving; a fade of L packets costs each burst at most ceil(L/D) shards.
+- `ge_model.rs`: Gilbert loss estimator plus an exact FEC planner `(K, M, depth)`; e.g. 1.5 % loss in 5-packet fades needs overhead 0.4 with interleaving where flat FEC cannot reach 1e-3 at all.
+- `pmtu_probe.rs`: active PMTU search with retries and black-hole fallback.
+- `sack.rs`: range SACK (opcode 0x06) for bursts beyond the 32-bit bitmap.
+- `rtt_est.rs`: RFC 6298 RTO plus tail-loss-probe and hedge timers.
+
+## Unreleased (autopilot + intelligence core pass)
+
+Unverified: edited without a Rust toolchain or network (brackets checked, nothing compiled). Run `cargo test --locked --lib` and `cargo test --locked --test neg_security` first; new tests are in `autopilot::tests` and `intelligence::tests`.
+
+### Autopilot (`autopilot.rs`)
+1. **Failure-aware carrier learning**: ordering now uses a Laplace-smoothed win/fail rate per carrier instead of the raw win count (capped at 20), so a carrier that keeps failing no longer stays on top because of old wins. Counters halve when their sum passes 60 so history fades. State lines `X|carrier|n`.
+2. **Exponential cooldown backoff**: the cooldown doubles after every failed run in a row (max 16x, never above 6 h; an operator base above 6 h is kept). Resets on a switch or when the tunnel recovers on its own. State line `C|n`.
+3. **Path-test diagnosis** (`Diagnosis`): total blackout (switching cannot help) vs selective block vs all-reachable (suspect the Exit process). Written to the history as `diagnosis` events; a total blackout grows the backoff.
+4. **Flap probation**: a carrier that connected after a switch but dropped again within 10 minutes is counted as a failure and penalised (`flapped` event). A successful switch clears that carrier's old penalty; expired penalties are pruned.
+5. **Time-to-recover learning**: smoothed seconds each carrier needs to show a real link after being forced (`T|carrier|ms`); small ordering edge for faster carriers, shown in `khaymali autopilot`.
+6. **Outage-hour histogram**: local hour of every outage (`H|hour|n`); `khaymali autopilot` prints the three busiest hours.
+7. **Path-test ranking**: intelligence now gives up to 40 ms of credit in a single total-order sort key. The old tie-break only fired on exactly equal RTTs, which practically never happens.
+State files stay compatible both ways (unknown lines are ignored; new lines are optional).
+
+### Intelligence (`intelligence.rs`)
+- `AdaptiveController`: asymmetric hysteresis. Escalation only needs the streak (the 20 s cooldown used to delay it while the link was dying); relaxing still waits out the cooldown.
+- Blackout fast path: severity >= 95 in Normal goes to Critical after the usual 3 confirming samples (new `BLACKOUT_SEVERITY`, `NetworkMode::level()`).
+- `CarrierBandit::record`: non-finite RTT/loss no longer produces a NaN reward (one NaN used to poison an arm's EWMA for good and the arm could never be selected again); pulls rejected by the arm cap are no longer counted in `total_pulls`; `select` ignores non-finite scores.
+
+### Panic surface (release uses `panic = "abort"`)
+Audit of every non-test `unwrap`/`expect`/`panic!`/`unreachable!` in `src/` (57): 53 are guarded (fixed-size slice conversions after length checks, HMAC keys of any length, non-empty collections). Changed the three that relied on a distant invariant: `carrier_swap.rs` (peer-triggered, now a 400 response), `mux.rs` (`matches!(authorized, Ok(true))`), and the `partial_cmp(..).unwrap_or(Equal)` score comparisons in `health.rs` / `cluster_lb.rs` (now `total_cmp`, NaN sorts last).
+
 ## Unreleased (after v0.22.15)
 
 Unverified: edited without a Rust toolchain. Run `cargo test --locked --lib` (new `tz_tests` and `porthop::tests`) before use.

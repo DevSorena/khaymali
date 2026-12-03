@@ -48,3 +48,20 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
 4. Review `unwrap()` use on network paths (`mux.rs`, `session_resume.rs`, `health.rs`, `cluster_mesh.rs`);
    most are probably poisoned-lock unwraps, confirm and convert hot-path ones.
 5. Consider a multi-core-aware load generator (the Python origin and generator are the likely bottleneck).
+
+## v0.35.0 Ultra Core pass (2026-12-03)
+- Added `baran.rs` (upgraded), `kavir.rs`, `sarab.rs`, `pacer.rs`, `fleet_oracle.rs`; zero new crates.
+- Upgraded `fountain.rs`, `sbsx.rs`, `bond.rs`, `porthop.rs`, `evasion.rs`, `cluster_lb.rs`,
+  `transport_engine.rs`, `intelligence.rs`, `censor.rs`, `autopilot.rs`, `main.rs` (`fec-bench`),
+  `ltm/menu.rs` (v0.35), and `scripts/khaymali-tui` (Tab 7 AUTOPILOT).
+- Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.35.0`. Run `cargo test --locked --lib`
+  and `cargo test --locked --test neg_security` before tagging `v0.35.0`.
+
+## v0.36.0 Apex Release pass (2026-12-03)
+- Added `simorgh.rs` (FlowLifeController, HedgeEngine, TeleportSyncFrame, EntropyBudgetShaper).
+- Upgraded `intelligence.rs` (variance-aware discounted bandit, CUSUM `ChangePointDetector`,
+  `FlowGuillotineDetector`, `TacticalAdvice::compute_full`, clean `FlightRecorder` formatting).
+- Upgraded `autopilot.rs` (`simorgh://`, `hourly_wins` `A|h|c|n`, `plan_shadow_race`,
+  `apply_oracle_penalties`), `mux.rs` (`PriorityTxQueue`), `transport_engine.rs`, `censor.rs`,
+  `main.rs` (`fec-bench` + `tactical`), `ltm/menu.rs` & `scripts/khaymali-tui` (v0.36.0).
+- Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.36.0`. Zero new crates.

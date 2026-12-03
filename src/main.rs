@@ -1577,6 +1577,105 @@ action:     {}",
                 );
             }
         }
+        "fec-bench" => {
+            let t0 = std::time::Instant::now();
+            let payload: Vec<u8> = (0..(32 * 256)).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
+            let mut rng = khaymali::baran::SplitMix(0xB4A4_2026);
+            let enc_b = khaymali::baran::Encoder::new(1, &payload, 256)?;
+            let mut dec_b = khaymali::baran::Decoder::new(1, payload.len(), 256)?;
+            let budget = khaymali::baran::packets_to_send(enc_b.k(), 0.30, 0.99);
+            for seq in 0..budget as u32 {
+                if rng.unit() >= 0.30 {
+                    let _ = dec_b.push(seq, &enc_b.symbol(seq))?;
+                    if dec_b.is_complete() { break; }
+                }
+            }
+            let b_ok = dec_b.finish().as_deref() == Some(payload.as_slice());
+            let b_us = t0.elapsed().as_micros();
+
+            let t1 = std::time::Instant::now();
+            let mut rng2 = khaymali::baran::SplitMix(0xF017_2026);
+            let enc_f = khaymali::fountain::GenEncoder::new(1, &payload, 256).context("fountain enc")?;
+            let mut dec_f = khaymali::fountain::GenDecoder::new(enc_f.k(), 256, payload.len() as u32);
+            for idx in 0..90u32 {
+                if rng2.unit() >= 0.30 {
+                    let _ = dec_f.push(1, idx, &enc_f.symbol(idx));
+                    if dec_f.is_done() { break; }
+                }
+            }
+            let f_ok = dec_f.take_result().as_deref() == Some(payload.as_slice());
+            let f_us = t1.elapsed().as_micros();
+
+            let t2 = std::time::Instant::now();
+            let mut enc_k = khaymali::kavir::KavirEncoder::new(256, 24, 2)?;
+            let mut dec_k = khaymali::kavir::KavirDecoder::new(256);
+            let mut rec_k = 0usize;
+            for i in 0..16u64 {
+                let msg = format!("kavir-bench-pkt-{i:02}").into_bytes();
+                for f in enc_k.push_data(&msg)? {
+                    if !f.is_repair && (4..=7).contains(&f.seq) { continue; }
+                    rec_k += dec_k.push_frame(&f)?.len();
+                }
+            }
+            for _ in 0..3 {
+                let r = enc_k.emit_repair();
+                rec_k += dec_k.push_frame(&r)?.len();
+            }
+            let k_ok = rec_k == 16;
+            let k_us = t2.elapsed().as_micros();
+
+            let t3 = std::time::Instant::now();
+            let s_key = b"bench-simorgh-key";
+            let tf = khaymali::simorgh::TeleportSyncFrame::new([0x42; 16], 3, 9999, 0xFFFF, 1, 0);
+            let tp_ok = khaymali::simorgh::TeleportSyncFrame::open(s_key, &tf.seal(s_key)) == Some(tf);
+            let shaper = khaymali::simorgh::EntropyBudgetShaper::new(6.2, 128);
+            let shaped = shaper.shape(&payload[..256], 0xABCD);
+            let sh_ok = shaper.unshape(&shaped) == Some(&payload[..256]);
+            let s_ok = tp_ok && sh_ok;
+            let s_us = t3.elapsed().as_micros();
+
+            let t4 = std::time::Instant::now();
+            let (sk, pk) = khaymali::ed25519::keygen();
+            let now_ts = util::now_unix();
+            let wire = khaymali::fleet_oracle::FleetAdvisory::sign_wire(&sk, now_ts, 350, 210, 88, "udp");
+            let mut oracle = khaymali::fleet_oracle::FleetPathOracle::new(vec![pk]);
+            let o_ok = oracle.ingest_wire(&wire, now_ts).is_some()
+                && oracle.is_carrier_under_attack("udp", 1, 80.0, now_ts);
+            let o_us = t4.elapsed().as_micros();
+
+            println!("BARAN   (GF(2) rateless spray, 30% random loss): {} ({} us)", if b_ok { "PASS" } else { "FAIL" }, b_us);
+            println!("FNT     (GF(2) fountain codec, 30% random loss): {} ({} us)", if f_ok { "PASS" } else { "FAIL" }, f_us);
+            println!("KAVIR   (0-RTT sliding RLNC, 4-pkt burst fade):  {} ({} us)", if k_ok { "PASS" } else { "FAIL" }, k_us);
+            println!("SIMORGH (0-RTT teleport + entropy DPI shaper):   {} ({} us)", if s_ok { "PASS" } else { "FAIL" }, s_us);
+            println!("ORACLE  (Ed25519 signed cluster threat gossip):  {} ({} us)", if o_ok { "PASS" } else { "FAIL" }, o_us);
+            if !(b_ok && f_ok && k_ok && s_ok && o_ok) {
+                bail!("one or more Apex core benchmarks failed");
+            }
+        }
+        "tactical" => {
+            let mode = match stats::INTELLIGENCE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+                1 => khaymali::intelligence::NetworkMode::Watch,
+                2 => khaymali::intelligence::NetworkMode::Degraded,
+                3 => khaymali::intelligence::NetworkMode::Critical,
+                _ => khaymali::intelligence::NetworkMode::Normal,
+            };
+            let loss_pct = stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
+            let adv = khaymali::intelligence::TacticalAdvice::compute_full(mode, loss_pct, 0, false, false, false);
+            let top = transport_engine::TransportRegistry::global().select_top_n(5);
+            let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
+            println!(
+                "tactical: mode={} loss={:.1}% mtu={} fec_conf={:.3} open_loop={} low_entropy={} microflow={} hedge={} top={}",
+                mode.as_str(),
+                loss_pct,
+                adv.suggested_wire_mtu,
+                adv.fec_confidence,
+                adv.force_open_loop_rain,
+                adv.enable_low_entropy_cover,
+                adv.enable_microflow_rotation,
+                adv.enable_speculative_hedge,
+                top_s.join(","),
+            );
+        }
         "verify-config" => {
             let path = argv.get(1).context("usage: khaymali verify-config <FILE> <HEX_KEY> [MIN_REV]")?;
             let key_hex = argv.get(2).context("missing <HEX_KEY>")?;

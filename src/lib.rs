@@ -1,4 +1,4 @@
-//! Khaymali Tunnel v0.22.15 — library root.
+//! Khaymali Tunnel v0.36.0 — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
@@ -11,6 +11,7 @@ pub mod adapt;
 pub mod alerts;
 pub mod autopilot;
 pub mod backup;
+pub mod baran;
 pub mod bond;
 pub mod bootstrap;
 pub mod bridge;
@@ -29,12 +30,19 @@ pub mod entry;
 pub mod exit;
 pub mod fallback;
 pub mod fleet;
+pub mod fleet_oracle;
 pub mod forward;
+pub mod ge_model;
+pub mod fountain;
+#[cfg(feature = "fountain-carrier")]
+pub mod fountain_carrier;
 pub mod harsh_nlp;
 pub mod health;
 pub mod hjson;
 pub mod intelligence;
+pub mod interleave;
 pub mod kani_nlp;
+pub mod kavir;
 pub mod ktunnel;
 pub mod l3;
 pub mod ltm;
@@ -47,13 +55,20 @@ pub mod predict;
 pub mod transport_rank;
 pub mod node_cluster;
 pub mod ops_suite;
+pub mod pacer;
 pub mod pathtest;
+pub mod pmtu_probe;
+pub mod probe_guard;
 pub mod pool;
 pub mod porthop;
 pub mod recovery;
 pub mod rescue;
+pub mod rtt_est;
+pub mod sack;
+pub mod sarab;
 pub mod revpath;
 pub mod sbsx;
+pub mod simorgh;
 pub mod session_resume;
 pub mod setup_bundle;
 pub mod shaper;

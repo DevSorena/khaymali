@@ -396,6 +396,47 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
         });
     }
 
+    // FNT rateless fountain carrier: enabled with KHAYMALI_FNT_LISTEN=ADDR (feature `fountain-carrier`).
+    #[cfg(feature = "fountain-carrier")]
+    {
+        if let Ok(fnt_addr) = std::env::var("KHAYMALI_FNT_LISTEN") {
+            let fnt_key = cfg
+                .camo
+                .as_ref()
+                .map(|c| c.secret.clone())
+                .ok_or_else(|| anyhow::anyhow!("KHAYMALI_FNT_LISTEN requires --camo-secret"))?;
+            let mut fl = crate::fountain_carrier::FountainListener::bind(&fnt_addr, fnt_key).await?;
+            eprintln!("[exit] FNT fountain carrier listening on {fnt_addr}");
+            let (cfg_f, conn_sem_f, peer_quota_f, ctl_f, sreg_f) = (
+                cfg.clone(),
+                conn_sem.clone(),
+                peer_quota.clone(),
+                ctl.clone(),
+                session_reg.clone(),
+            );
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = ctl_f.drain_notify.notified() => break,
+                        res = fl.accept() => {
+                            let Some((stream, peer)) = res else { break };
+                            let Ok(permit) = conn_sem_f.clone().try_acquire_owned() else {
+                                continue;
+                            };
+                            let (cfg_c, pq_c, sr_c) = (cfg_f.clone(), peer_quota_f.clone(), sreg_f.clone());
+                            tokio::spawn(async move {
+                                let _permit = permit;
+                                if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                    stats::log_err_rl(&format!("[exit] fnt {peer}: {e}"));
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     loop {
         tokio::select! {
             _ = ctl.drain_notify.notified() => {

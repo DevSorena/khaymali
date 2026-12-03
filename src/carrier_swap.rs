@@ -495,7 +495,10 @@ impl ForeignSwapAgent {
                             let _ = write_http_response(&mut stream, 400, &[], b"{\"error\":\"invalid carrier\"}").await;
                             return;
                         };
-                        let choice = CarrierChoice::parse(&format!("{}:{}", req.engine, req.transport)).unwrap();
+                        let Ok(choice) = CarrierChoice::parse(&format!("{}:{}", req.engine, req.transport)) else {
+                            let _ = write_http_response(&mut stream, 400, &[], b"{\"error\":\"invalid carrier\"}").await;
+                            return;
+                        };
                         let seq_opt = {
                             let mut st = agent.state.lock().unwrap_or_else(|e| e.into_inner());
                             if st.state == "switching" {

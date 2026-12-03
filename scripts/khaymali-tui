@@ -66,7 +66,8 @@ SIDEBAR_ITEMS = [
     ("setup_iran",   "Setup Iran"),
     ("setup_kharej", "Setup Kharej"),
     ("manage",       "Manage"),
-    ("sbsx",         "SBS-X Radio"),
+    ("sbsx",         "SBS-X / BARAN"),
+    ("autopilot",    "Autopilot"),
     ("ltm",          "Linux Tunnels"),
     ("forensics",    "Forensics"),
     ("catalog",      "Catalog"),
@@ -76,16 +77,16 @@ SIDEBAR_ITEMS = [
     ("exit",         "Exit"),
 ]
 
-TABS = ["NODES", "CONN TEST", "TUNNELS", "FORWARDS", "FORENSICS", "CATALOG"]
+TABS = ["NODES", "CONN TEST", "TUNNELS", "FORWARDS", "FORENSICS", "CATALOG", "AUTOPILOT"]
 
 CATALOG_DIRECT = [
-    ("SBS-X & RADIO (GF(2^8) RS-FEC)", [
-        "sbsx://wisp", "sbsx://stealth", "sbsx://rf-kiss", "sbsx://blackout",
-        "sbsx://P1+P2", "udp+arq+fec", "kcp-fec", "quic-stream",
+    ("RATELESS & RADIO FEC (GF(2) / GF(2^8))", [
+        "baran://spray", "fnt://rateless", "kavir://conv-fec", "sbsx://wisp",
+        "sbsx://stealth", "sbsx://blackout", "udp+arq+fec", "kcp-fec",
     ]),
-    ("ENCRYPTED / ANTI-DPI", [
-        "auto://smart", "tcp+camo", "wss+camo", "ws-h2",
-        "ktunnel+mux", "spoof-wg", "ssh-bagher", "xray-reality",
+    ("ENCRYPTED / ANTI-DPI / ASYMMETRIC", [
+        "auto://smart", "simorgh://swarm", "sarab://split", "polyframe+quic", "tcp+camo",
+        "wss+camo", "ws-h2", "ktunnel+mux", "spoof-wg", "ssh-bagher", "xray-reality",
     ]),
     ("LINUX TUNNEL MANAGER (LTM L3 + L2)", [
         "kmlight:2096", "gre", "ipip", "sit (6in4)", "gretap (L2)",
@@ -98,9 +99,11 @@ CATALOG_REVERSE = [
         "reverse-entry", "bridge-relay", "egress-bridge", "frp:tcp/ws/kcp",
         "backhaul:tcpmux", "backhaul:wss", "gre-backhaul", "ssh-fwd",
     ]),
-    ("RESILIENCE & DISCOVERY", [
-        "session-resume", "ed25519-kb2", "dns-bootstrap", "autopilot-v2",
-        "predict-prewarm", "stealth-idle-mux", "censor-forensics", "tg-bot-proxy",
+    ("INTELLIGENCE, ORACLE & SURVIVAL", [
+        "autopilot-v4", "shadow-race", "hourly-affinity", "cusum-drift",
+        "teleport-0rtt", "fleet-oracle", "probe-mimic", "canary-probe",
+        "bbr-lite-pacer", "uep-priority-mux", "micro-survival", "session-resume",
+        "ed25519-kb2", "predict-prewarm", "flight-recorder", "tg-bot-proxy",
     ]),
 ]
 
@@ -596,6 +599,68 @@ def censor_pill(store: DataStore):
     return f"{label} {conf}%", sev
 
 
+def load_autopilot_summary(demo: bool = False):
+    """Reads autopilot.state (or demo fixture) for the AUTOPILOT tab."""
+    if demo:
+        return {
+            "path": "/var/lib/khaymali/autopilot.state (demo)",
+            "fail_streak": 0,
+            "carriers": [
+                ("simorgh", "swarm", 21, 0, 96, "1s"),
+                ("baran", "dgram", 18, 1, 91, "2s"),
+                ("sbsx", "dgram", 14, 2, 83, "3s"),
+                ("wss", "http-ws", 11, 2, 80, "4s"),
+                ("sarab", "asymmetric", 7, 0, 89, "3s"),
+                ("tcp", "tcp-stream", 2, 9, 23, "8s"),
+            ],
+            "hours": [(21, 7), (22, 6), (20, 4), (1, 2)],
+            "events": [
+                ("switched", "tunnel moved to carrier baran (baran://185.2.3.4:4443)"),
+                ("diagnosis", "selective block: some carriers still get through"),
+                ("canary", "baran passed canary (rtt=48ms loss=1.4%) -> PROMOTE"),
+            ],
+        }
+    path = os.environ.get("KHAYMALI_AUTOPILOT_STATE", "/var/lib/khaymali/autopilot.state")
+    info = {"path": path, "fail_streak": 0, "carriers": [], "hours": [], "events": []}
+    if not os.path.exists(path):
+        return info
+    wins, fails, ttrs, hours, events = {}, {}, {}, {}, []
+    fam_map = {
+        "udp": "dgram", "sbsx": "dgram", "fnt": "dgram", "baran": "dgram", "kavir": "dgram",
+        "ws": "http-ws", "wss": "http-ws", "ssh": "ssh", "spoof": "asymmetric", "sarab": "asymmetric", "simorgh": "swarm",
+    }
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.rstrip("\n").split("|")
+                if not parts:
+                    continue
+                tag = parts[0]
+                if tag == "C" and len(parts) >= 2:
+                    info["fail_streak"] = int(parts[1])
+                elif tag == "W" and len(parts) >= 3:
+                    wins[parts[1]] = int(parts[2])
+                elif tag == "X" and len(parts) >= 3:
+                    fails[parts[1]] = int(parts[2])
+                elif tag == "T" and len(parts) >= 3:
+                    ttrs[parts[1]] = int(parts[2])
+                elif tag == "H" and len(parts) >= 3:
+                    hours[int(parts[1])] = int(parts[2])
+                elif tag == "E" and len(parts) >= 4:
+                    events.append((parts[2], parts[3]))
+    except Exception:
+        return info
+    for c in sorted(set(list(wins.keys()) + list(fails.keys()))):
+        w, f = wins.get(c, 0), fails.get(c, 0)
+        rate = int(round(((w + 1.0) / (w + f + 2.0)) * 100.0))
+        ttr = f"{ttrs[c] // 1000}s" if c in ttrs else "-"
+        info["carriers"].append((c, fam_map.get(c, "tcp-stream"), w, f, rate, ttr))
+    info["carriers"].sort(key=lambda x: -x[4])
+    info["hours"] = sorted(hours.items(), key=lambda x: (-x[1], x[0]))[:6]
+    info["events"] = events[-8:]
+    return info
+
+
 def run_tui(stdscr, store: DataStore, start_tab: int = 2):
     curses.curs_set(0)
     stdscr.keypad(True)
@@ -657,7 +722,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.34.0"
+        ver = store.status.get("version") or "0.36.0"
         title = f"KHAYMALI PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 
@@ -991,7 +1056,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                         c_off = idx % cols_per_row
                         if cy + r_off >= h - 5:
                             break
-                        attr = c_bold if it.startswith("sbsx://") or it == "auto://smart" else c_norm
+                        attr = c_bold if it.startswith(("simorgh://", "baran://", "fnt://", "kavir://", "sarab://", "sbsx://")) or it == "auto://smart" else c_norm
                         safe_add(stdscr, cy + r_off, mx + c_off * col_w, f"{it:<17}", attr, col_w - 1)
                     cy += (len(items) + cols_per_row - 1) // cols_per_row + 1
                 return cy
@@ -1045,13 +1110,52 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                 attr = c_ok if ("OK" in line or "PASS" in line or "CLEAN" in line) else (c_red if "FAIL" in line or "RST" in line or "BLACKOUT" in line else c_norm)
                 safe_add(stdscr, 10 + idx, mx, line, attr, mw)
 
+        elif tab_idx == 6:
+            # ================= TAB: AUTOPILOT & ULTRA CORE =================
+            ap = load_autopilot_summary(demo=store.demo)
+            safe_add(stdscr, 6, mx, f"AUTOPILOT v4 & APEX CORE  ·  {ap['path']}", c_bold, mw)
+            draw_box_hline(stdscr, 7, mx, mw, c_dim)
+            streak = ap["fail_streak"]
+            b_attr = c_red if streak >= 2 else (c_warn if streak == 1 else c_ok)
+            safe_add(stdscr, 8, mx, f"Fail Streak: {streak}   |   Blackout Heartbeat: {'ARMED (6m)' if streak >= 2 else 'idle'}   |   Cross-Family Diversity: ON", b_attr, mw)
+
+            y = 10
+            safe_add(stdscr, y, mx, f"{'Carrier':<10} {'Family':<12} {'Wins':<6} {'Fails':<6} {'Smoothed':<10} {'Avg TTR'}", c_dim, mw)
+            y += 1
+            if ap["carriers"]:
+                for c, fam, w_cnt, f_cnt, rate, ttr in ap["carriers"][:6]:
+                    if y >= h - 9:
+                        break
+                    r_attr = c_ok if rate >= 70 else (c_warn if rate >= 45 else c_red)
+                    safe_add(stdscr, y, mx, f"{c:<10} {fam:<12} {w_cnt:<6} {f_cnt:<6} {rate:>3}%       {ttr}", r_attr, mw)
+                    y += 1
+            else:
+                safe_add(stdscr, y, mx, "No autopilot carrier history recorded yet.", c_dim, mw)
+                y += 1
+
+            y += 1
+            if y < h - 6 and ap["hours"]:
+                h_str = "  ".join(f"{hr:02d}:00({cnt}x)" for hr, cnt in ap["hours"][:5])
+                safe_add(stdscr, y, mx, f"Outage Hour Clusters: {h_str}", c_warn, mw)
+                y += 2
+
+            if y < h - 5:
+                safe_add(stdscr, y, mx, "Recent Autopilot Events:", c_bold, mw)
+                y += 1
+                for kind, detail in ap["events"][-max(1, h - y - 5):]:
+                    if y >= h - 4:
+                        break
+                    e_attr = c_ok if kind in ("switched", "canary") else (c_red if kind in ("failed", "flapped") else c_norm)
+                    safe_add(stdscr, y, mx, f"  [{kind:<9}] {detail}", e_attr, mw)
+                    y += 1
+
         # ---- Toast Notification ----
         if toast and now < toast_until:
             safe_add(stdscr, h - 4, mx, toast, c_warn, mw)
 
         # ---- Bottom Keybar ----
         keys = [
-            ("tab", "tabs"), ("1-6", "jump"), ("↑↓", "choose"),
+            ("tab", "tabs"), ("1-7", "jump"), ("↑↓", "choose"),
             ("space", "start/stop"), ("R", "restart"), ("t", "test"),
             ("m", "cli menu"), ("esc", "sidebar"), ("q", "quit"),
         ]
@@ -1082,7 +1186,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                 ch = {65: curses.KEY_UP, 66: curses.KEY_DOWN, 67: curses.KEY_RIGHT, 68: curses.KEY_LEFT}.get(seq[1], 27)
         if ch in (ord("q"), ord("Q")):
             break
-        elif ord("1") <= ch <= ord("6"):
+        elif ord("1") <= ch <= ord("7"):
             tab_idx = ch - ord("1")
             focus = "main"
         elif ch == 9 or ch == curses.KEY_RIGHT:
@@ -1169,6 +1273,9 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                         focus = "main"
                     else:
                         manager(stdscr, "ltm")
+                elif action == "autopilot":
+                    tab_idx = 6
+                    focus = "main"
                 elif action == "forensics":
                     tab_idx = 4
                     focus = "main"
@@ -1193,12 +1300,12 @@ def main():
     ap.add_argument("--ascii", action="store_true", help="ASCII-only drawing")
     ap.add_argument("--control", default="", help="Path to Khaymali Unix control socket")
     ap.add_argument("--metrics", default="", help="URL of Prometheus /metrics endpoint")
-    ap.add_argument("--tab", default="tunnels", choices=["nodes", "test", "tunnels", "forwards", "forensics", "catalog"], help="Initial tab")
+    ap.add_argument("--tab", default="tunnels", choices=["nodes", "test", "tunnels", "forwards", "forensics", "catalog", "autopilot"], help="Initial tab")
     args = ap.parse_args()
     global USE_ASCII
     if args.ascii:
         USE_ASCII = True
-    tab_map = {"nodes": 0, "test": 1, "tunnels": 2, "forwards": 3, "forensics": 4, "catalog": 5}
+    tab_map = {"nodes": 0, "test": 1, "tunnels": 2, "forwards": 3, "forensics": 4, "catalog": 5, "autopilot": 6}
     if not args.demo and os.geteuid() != 0:
         print("note: run as root for start/stop/setup actions", file=sys.stderr)
     store = DataStore(demo=args.demo, control_sock=args.control, metrics_url=args.metrics)

@@ -1,3 +1,48 @@
+Khaymali Tunnel v0.36.0 — Apex GitHub Release Candidate (2026-12-03)
+=====================================================================================
+Version synced across Cargo.toml, Cargo.lock, src/lib.rs, src/ltm/menu.rs, khaymali-tui.
+Zero external dependencies added (`--locked` CI & static musl release builds preserved).
+
+Highlights in v0.36.0 (cumulative over v0.34.0):
+  - SIMORGH swarm core: Anti-Flow-Guillotine rotation, p90 speculative hedging, 0-RTT
+    TeleportSyncFrame, Shannon EntropyBudgetShaper.
+  - BARAN rateless spray (64-bit XOR, zero-alloc push/pick, RTT+PMTU, replay guard),
+    KAVIR 0-RTT sliding-window RLNC, SARAB split-path + PolyFrame + ChaffPacer,
+    BBR-Lite pacer + UEP + Micro-Survival, Ed25519 FleetPathOracle + ActiveProbeMimic.
+  - Intelligence v4 (variance-aware discounted bandit, CUSUM drift, FlowGuillotineDetector,
+    TacticalAdvice, FlightRecorder) + Autopilot v4 (hourly carrier affinity, staggered
+    multi-family shadow racing, FleetOracle pre-emptive penalties, canary gate).
+  - Starvation-free 4:1 `PriorityTxQueue` in `mux.rs`, `khaymali fec-bench` + `khaymali tactical`,
+    v0.36 TUI Tab 7 (`AUTOPILOT`) & interactive `khaymali tunnels` menu.
+
+Pre-tag verification commands on Linux build host:
+  cargo test --locked --lib
+  cargo test --locked --test neg_security
+  cargo test --locked --test v27_forensics_e2e
+  cargo build --locked --release
+  ./target/release/khaymali fec-bench && ./target/release/khaymali tactical
+
+Khaymali Tunnel v0.35.0 — Ultra Core GitHub Release Candidate (2026-12-03)
+=====================================================================================
+Version synced across Cargo.toml, Cargo.lock, src/lib.rs, src/ltm/menu.rs, khaymali-tui.
+Zero external dependencies added (`--locked` CI & musl release builds preserved).
+
+New in v0.35.0:
+  - BARAN rateless spray core (64-bit XOR, zero-alloc push/pick, RTT+PMTU, replay guard)
+  - KAVIR 0-RTT sliding-window RLNC + diagonal interleaving for interactive burst fades
+  - SARAB asymmetric split-path epoch tokens + PolyFrame (QUIC/STUN cover) + ChaffPacer
+  - BBR-Lite pacer, UEP interactive priority classifier, Micro-Survival profile
+  - FleetPathOracle (Ed25519 signed cluster threat gossip) + ActiveProbeMimic
+  - Autopilot v3 (cross-family diversity, blackout heartbeat, canary gate), Intelligence
+    fast-decay bandit + TacticalAdvice + FlightRecorder, LB slow-start ramp, CLI `fec-bench`,
+    upgraded `khaymali tunnels` menu (v0.35) & `khaymali-tui` Tab 7 (`AUTOPILOT`).
+
+Pending on real build host / GitHub Actions:
+  cargo test --locked --lib
+  cargo test --locked --test neg_security
+  cargo test --locked --test v27_forensics_e2e
+  cargo build --locked --release && ./target/release/khaymali fec-bench
+
 Khaymali Tunnel v0.22.8 — Optimized Final Release (2026-11-28)
 =====================================================================================
 This package merges the v0.22.7 security hardening with professional packaging

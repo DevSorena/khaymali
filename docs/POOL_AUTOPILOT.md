@@ -19,3 +19,6 @@ khaymali entry ... --camo-secret S --camo-sni NAME \
 khaymali autopilot            # history
 ```
 Default state file: /var/lib/khaymali/autopilot.state (`--ap-state off` disables).
+
+### What the autopilot learns (state file lines)
+`E` events, `R` run times, `F` penalised carriers, `W`/`X` wins/failures per carrier, `T` smoothed seconds-to-up, `C` failed runs in a row (cooldown backoff), `H` outages per local hour. `khaymali autopilot` summarises them. Diagnosis events: `total blackout` (every carrier blocked; switching cannot help, the cooldown backs off), `selective block`, `all carriers reachable but tunnel down` (check the Exit process). A carrier that drops again within 10 minutes of a switch is logged as `flapped` and penalised.

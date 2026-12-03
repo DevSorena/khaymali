@@ -99,3 +99,12 @@ cargo build --release --locked
    * نمایش بج زنده `NET:<REGIME>` در نوار بالای TUI و میانبرهای جدید نوار کناری (`SBS-X & Radio`، `Forensics & TG`، `Intel & Stealth`).
 3. **منوی داخلی Rust (`khaymali tunnels` در `src/ltm/menu.rs`):**
    * افزودن گزینه‌های ۱۰ تا ۱۲ برای مشاهده لیست کامل ترنسپورت‌ها و SBS-X، وضعیت زنده `CensorMonitor` و تولید جفت‌کلید Ed25519 (`kb2`).
+
+
+---
+
+## FNT — حامل چشمه‌ای (Fountain) و ابزارهای جدید لایه پکت
+
+* **`fnt://HOST:PORT`** (`--features fountain-carrier`): کد چشمه‌ای بدون نرخ ثابت. برخلاف RS ثابت `(K,M)` در SBS-X، گیرنده با هر `K+۲` سمبل دلخواه نسل را بازسازی می‌کند؛ مناسب ۴۰–۷۰٪ پکت‌لاس، فیدینگ و مسیر برگشتی که بیشتر ackها را گم می‌کند. اجرا روی Exit: `KHAYMALI_FNT_LISTEN=0.0.0.0:PORT`.
+* `interleave.rs` (پخش رگبار روی چند رگبار)، `ge_model.rs` (مدل گیلبرت + برنامه‌ریز FEC دقیق)، `pmtu_probe.rs`، `sack.rs` (SACK بازه‌ای)، `rtt_est.rs` (RTO/TLP/hedge)، `probe_guard.rs` (سپر ضد اسکن/فلود، فعال در listener).
+* تست: `cargo test --locked --lib fountain interleave ge_model pmtu_probe probe_guard sack rtt_est`

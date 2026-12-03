@@ -10,7 +10,7 @@
 //!      and automatic dual-path retransmission failover when primary drops a burst.
 //!   4. Zero fixed bytes on wire: 4B random `wire_salt`, O(1) `session_id` unmask via
 //!      HMAC-SHA256(psk, salt), SHA256-CTR payload encryption, random length padding,
-//!      preflight junk bursts, 64-burst sliding anti-replay window, and Encrypt-then-MAC.
+//!      preflight junk bursts, 256-burst sliding anti-replay window, and Encrypt-then-MAC.
 //!   5. Noise-tolerant pacing (`RadioPaceController`) + online `(K, M, MTU)` EWMA learning +
 //!      real-time Intelligence Hints bridge from `recovery.rs` / `intelligence.rs` / `live_ops.rs`
 //!      + 4 MiB kernel UDP buffer tuning via `socket2`.
@@ -542,11 +542,45 @@ pub struct SbsxHeader {
     pub payload_len: u16,
 }
 
-/// 64-burst wraparound-safe sliding anti-replay window per session.
+/// Anti-replay window size in bursts. It was 64, only 16 above the sender's in-flight cap (48); a
+/// larger in-flight cap or a long reorder on a high-RTT radio link would have made a legitimate
+/// late burst look like a replay. 256 leaves a wide safety margin for 32 bytes of state.
+pub const REPLAY_WINDOW_BURSTS: u32 = 256;
+
+/// 256-burst wraparound-safe sliding anti-replay window per session.
+/// Bit `i` of the bitmap means "burst `highest_burst - i` was delivered".
 #[derive(Debug, Clone, Default)]
 pub struct ReplayWindow {
     highest_burst: u32,
-    bitmap: u64,
+    bitmap: [u64; 4],
+}
+
+fn bm_shl(bm: &mut [u64; 4], shift: u32) {
+    if shift >= REPLAY_WINDOW_BURSTS {
+        *bm = [0; 4];
+        return;
+    }
+    let (w, b) = ((shift / 64) as usize, shift % 64);
+    let old = *bm;
+    *bm = [0; 4];
+    for i in w..4 {
+        let src = i - w;
+        let mut v = old[src] << b;
+        if b > 0 && src > 0 {
+            v |= old[src - 1] >> (64 - b);
+        }
+        bm[i] = v;
+    }
+}
+
+#[inline]
+fn bm_get(bm: &[u64; 4], i: u32) -> bool {
+    (bm[(i / 64) as usize] >> (i % 64)) & 1 == 1
+}
+
+#[inline]
+fn bm_set(bm: &mut [u64; 4], i: u32) {
+    bm[(i / 64) as usize] |= 1u64 << (i % 64);
 }
 
 impl ReplayWindow {
@@ -557,29 +591,21 @@ impl ReplayWindow {
         }
         if self.highest_burst == 0 {
             self.highest_burst = burst_id;
-            self.bitmap = 1;
+            self.bitmap = [1, 0, 0, 0];
             return true;
         }
         let d = burst_diff(burst_id, self.highest_burst);
         if d > 0 {
-            let shift = d as u32;
-            if shift >= 64 {
-                self.bitmap = 1;
-            } else {
-                self.bitmap = (self.bitmap << shift) | 1;
-            }
+            bm_shl(&mut self.bitmap, d as u32);
+            bm_set(&mut self.bitmap, 0);
             self.highest_burst = burst_id;
             true
         } else {
             let back = (-d) as u32;
-            if back >= 64 {
+            if back >= REPLAY_WINDOW_BURSTS || bm_get(&self.bitmap, back) {
                 return false;
             }
-            let mask = 1u64 << back;
-            if (self.bitmap & mask) != 0 {
-                return false;
-            }
-            self.bitmap |= mask;
+            bm_set(&mut self.bitmap, back);
             true
         }
     }
@@ -593,10 +619,7 @@ impl ReplayWindow {
             return false;
         }
         let back = (-d) as u32;
-        if back >= 64 {
-            return true;
-        }
-        (self.bitmap & (1u64 << back)) != 0
+        back >= REPLAY_WINDOW_BURSTS || bm_get(&self.bitmap, back)
     }
 }
 
@@ -1911,10 +1934,19 @@ impl SbsxCarrierListener {
 
         tokio::spawn(async move {
             let mut buf = vec![0u8; 2048];
+            // drop scanners/flooders before any HMAC is computed (see probe_guard.rs)
+            let mut guard = crate::probe_guard::ProbeGuard::from_env();
+            let guard_t0 = Instant::now();
             while let Ok((n, src)) = sock.recv_from(&mut buf).await {
+                let now_ms = guard_t0.elapsed().as_millis() as u64;
+                if !guard.admit(src.ip(), now_ms) {
+                    continue;
+                }
                 let Some((hdr, payload)) = open_frame(&key, &buf[..n]) else {
+                    guard.bad(src.ip(), now_ms);
                     continue;
                 };
+                guard.good(src.ip(), now_ms);
 
                 let existing = sessions
                     .lock()
@@ -2001,6 +2033,24 @@ impl SbsxCarrierListener {
     }
 }
 
+/// Burst-aware dynamic parity planner `(M)` for SBS-X combining steady loss and Gilbert-Elliott
+/// mean burst length so bursts survive fades without fixed-M guesswork.
+pub fn adaptive_sbsx_parity(k: usize, loss: f64, mean_burst_len: f64, max_m: usize) -> usize {
+    let k = k.max(1);
+    let loss = if loss.is_finite() { loss.clamp(0.0, 0.75) } else { 0.30 };
+    let burst = if mean_burst_len.is_finite() { mean_burst_len.clamp(1.0, 12.0) } else { 1.0 };
+    let expected_lost = (k as f64) * loss / (1.0 - loss).max(0.25);
+    let sigma_margin = ((k as f64) * loss * (1.0 - loss)).sqrt() * 2.0;
+    let burst_margin = if loss > 0.02 { burst * 0.65 } else { 0.0 };
+    let m = (expected_lost + sigma_margin + burst_margin).ceil() as usize;
+    m.clamp(1, max_m.max(1))
+}
+
+/// Signals when SBS-X block FEC should escalate to a rateless carrier (`BARAN` / `FNT`).
+pub fn should_escalate_to_rateless(loss: f64, consecutive_burst_fails: u32) -> bool {
+    (loss.is_finite() && loss >= 0.38) || consecutive_burst_fails >= 3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2062,6 +2112,17 @@ mod tests {
         assert!(w.is_already_delivered(1));
         assert!(!w.mark_delivered(1));
 
+        // the window is 256 wide: a late hole 200 bursts back is still accepted exactly once
+        let mut w3 = ReplayWindow::default();
+        assert!(w3.mark_delivered(1));
+        assert!(w3.mark_delivered(300));
+        assert!(!w3.mark_delivered(10)); // 290 back: outside the window
+        assert!(w3.mark_delivered(150)); // 150 back: inside, never delivered
+        assert!(!w3.mark_delivered(150));
+        assert!(w3.mark_delivered(900));
+        assert!(w3.is_already_delivered(300)); // 600 back
+        assert!(!w3.is_already_delivered(901));
+
         // 24-bit wraparound safety
         let mut w2 = ReplayWindow::default();
         assert!(w2.mark_delivered(BURST_MASK - 1));
@@ -2121,5 +2182,16 @@ mod tests {
         cli.read_exact(&mut echoed).await.unwrap();
         assert_eq!(echoed, payload);
         srv.await.unwrap();
+    }
+
+    #[test]
+    fn adaptive_sbsx_parity_scales_with_loss_and_burst_and_escalates() {
+        let low = adaptive_sbsx_parity(8, 0.01, 1.0, 8);
+        let mid = adaptive_sbsx_parity(8, 0.20, 3.0, 8);
+        let high = adaptive_sbsx_parity(8, 0.45, 5.0, 8);
+        assert!(low <= mid && mid <= high && high <= 8);
+        assert!(!should_escalate_to_rateless(0.10, 0));
+        assert!(should_escalate_to_rateless(0.42, 0));
+        assert!(should_escalate_to_rateless(0.05, 3));
     }
 }

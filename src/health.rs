@@ -345,8 +345,7 @@ impl Exits {
             .iter()
             .min_by(|&&a, &&b| {
                 Self::score(&g.exits[a])
-                    .partial_cmp(&Self::score(&g.exits[b]))
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .total_cmp(&Self::score(&g.exits[b]))
             })
             .unwrap();
         let best_addr = g.exits[best_idx].addr.clone();
@@ -466,8 +465,7 @@ impl Exits {
                         .iter()
                         .min_by(|&&a, &&b| {
                             Self::score(&g.exits[a])
-                                .partial_cmp(&Self::score(&g.exits[b]))
-                                .unwrap_or(std::cmp::Ordering::Equal)
+                                .total_cmp(&Self::score(&g.exits[b]))
                         })
                         .unwrap()
                 })
