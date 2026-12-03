@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.34.0"
+VERSION_MGR="0.36.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
@@ -732,7 +732,7 @@ render_main_menu(){
       "$(printf " %straffic%s   dn %s MB  /  up %s MB" "${c_d}" "${c_0}" "$dn_mb" "$up_mb")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 4 'Protocol Catalog' 'LTM + 30 carriers grid')" \
+      "$(m_row 4 'Protocol Catalog' 'LTM + 35 Apex carriers')" \
       "$(printf " %squality%s   rtt %s ms  loss %s/1000  sbsx=%s" "${c_d}" "${c_0}" "$rtt" "$loss" "$sbsx_act")"
 
     # Section 2 (per-item vertical spacing)
@@ -743,15 +743,15 @@ render_main_menu(){
       "$(printf " %s%s%s %sCARRIER MATRIX (LTM + RADIO + DPI)%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 5 'SBS-X Radio / Stealth' 'RS-FEC, P1+P2, profiles')" \
-      "$(printf " %sRADIO%s     %ssbsx://wisp  stealth  rf-kiss  P1+P2%s" "${c_R}" "${c_0}" "${c_w}" "${c_0}")"
+      "$(m_row 5 'SBS-X / BARAN / KAVIR' 'RS-FEC, spray, fec-bench')" \
+      "$(printf " %sRADIO%s     %sbaran://  fnt://  kavir://  sbsx://%s" "${c_R}" "${c_0}" "${c_w}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 6 'Forensics & Telegram' 'filter radar, alerts')" \
-      "$(printf " %sDPI%s       auto://  camo  wss  ktunnel  spoof-wg" "${c_R}" "${c_0}")"
+      "$(printf " %sDPI%s       simorgh://  sarab://  auto://  wss" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 7 'Intelligence & Stealth' 'autopilot, predict, kb2')" \
+      "$(m_row 7 'Intel & Autopilot v4' 'tactical, oracle, kb2')" \
       "$(printf " %sLTM L3%s    kmlight  gre  ipip  sit  6to4  wg" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
@@ -775,7 +775,7 @@ render_main_menu(){
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 11 'Optimize & Backup' 'BBR, clock, backup, wipe')" \
-      "$(printf " %stui%s   khaymali-tui [--tab forensics|catalog]" "${c_d}" "${c_0}")"
+      "$(printf " %stui%s   khaymali-tui [--tab autopilot|forensics]" "${c_d}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 0 'Exit' '')" \
@@ -792,11 +792,11 @@ render_main_menu(){
     item 1 "Setup Wizard"           "exit (kharej) / entry (iran) / bridge"
     item 2 "Live Dashboard (TUI)"   "BackPack-style graphs, forensics, tabs"
     item 3 "Status & Doctor"        "health, traffic, clock, DNS, path test"
-    item 4 "Protocol Catalog"       "LTM + 30 direct & reverse carriers"
+    item 4 "Protocol Catalog"       "LTM + 35 Apex direct & reverse carriers"
     section "RADIO, KERNEL LTM & INTELLIGENCE"
-    item 5 "SBS-X Radio / Stealth"  "RS-FEC, Side-by-Side (P1+P2), profiles"
+    item 5 "SBS-X / BARAN / KAVIR"  "RS-FEC, spray, P1+P2, fec-bench"
     item 6 "Forensics & Telegram"   "live filter radar, instant alerts, bot"
-    item 7 "Intelligence & Stealth" "autopilot, predict, stealth-idle, kb2"
+    item 7 "Intel & Autopilot v4"   "tactical, oracle, predict, kb2"
     item 8 "Linux Tunnel Mgr (LTM)" "Light, GRE/TAP, VXLAN, SIT, L2TP, QoS"
     item 9 "Tunneling Suite"        "PathTest, Spoof+WG, FRP, Xray, Mesh"
     section "OPERATIONS"
@@ -818,12 +818,12 @@ show_catalog(){
     local lw=59 rw=54 full=114
     box_split_top "$lw" "$rw"
     box_split_row "$lw" "$rw" \
-      "$(printf " %sDIRECT%s   %s.  iran dials kharej  .  25 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")" \
+      "$(printf " %sDIRECT%s   %s.  iran dials kharej  .  30 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")" \
       "$(printf " %sREVERSE & RESILIENCE%s   %s.  kharej dials iran%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
     printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_X" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      " ${c_R}SBS-X & RADIO (GF(2^8) RS-FEC) . 8${c_0}" \
+      " ${c_R}RATELESS & RADIO FEC (GF2/GF2^8) . 11${c_0}" \
       " ${c_R}REVERSE & RELAY CARRIERS . 8${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
@@ -833,22 +833,22 @@ show_catalog(){
       "$(printf " %-14s %-13s %-11s %s" "sbsx://blkout" "udp+arq+fec" "kcp-fec" "quic-stream")" \
       "$(printf " %-15s %-15s %s" "frp:tcp/ws" "backhaul:mux" "backhaul:wss")"
     box_split_row "$lw" "$rw" \
-      "" \
+      "$(printf " %s%-13s %-15s %-11s %s%s" "${c_w}" "baran://spray" "fnt://rateless" "kavir://0r" "simorgh://" "${c_0}")" \
       "$(printf " %-15s %-15s %s" "gre-backhaul" "ssh-fwd" "xray-bridge")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      " ${c_R}ENCRYPTED & ANTI-DPI . 8${c_0}" \
-      " ${c_R}INTELLIGENCE & DISCOVERY . 8${c_0}"
+      " ${c_R}ENCRYPTED, SPLIT & ANTI-DPI . 9${c_0}" \
+      " ${c_R}INTELLIGENCE v4 & ORACLE . 9${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "auto://smart" "${c_0}" "tcp+camo" "wss+camo" "ws-h2")" \
       "$(printf " %-15s %-15s %s" "session-resume" "ed25519-kb2" "dns-bootstrap")"
     box_split_row "$lw" "$rw" \
       "$(printf " %-14s %-13s %-11s %s" "ktunnel+mux" "spoof-wg" "ssh-bagher" "xray-reality")" \
-      "$(printf " %-15s %-15s %s" "autopilot-v2" "predict-pre" "stealth-mux")"
+      "$(printf " %-15s %-15s %s" "autopilot-v4" "fleet-oracle" "shadow-race")"
     box_split_row "$lw" "$rw" \
-      "" \
-      "$(printf " %-15s %-15s %s" "censor-radar" "tg-bot-proxy" "ucb1-bandit")"
+      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "sarab://split" "${c_0}" "polyframe" "bbr-pacer" "uep-mux")" \
+      "$(printf " %-15s %-15s %s" "censor-radar" "cusum-drift" "ucb1-bandit")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       " ${c_R}LINUX TUNNEL MANAGER (LTM L3 + L2) . 11${c_0}" \
@@ -873,10 +873,11 @@ show_catalog(){
     box_row "$w" "$(printf " %sDIRECT%s   %s.  iran dials kharej  .  25 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
     box_thin "$w"
     box_row "$w" ""
-    box_row "$w" " ${c_R}SBS-X & RADIO (GF(2^8) RS-FEC) . 8${c_0}"
+    box_row "$w" " ${c_R}RATELESS & RADIO FEC (GF2/GF2^8) . 12${c_0}"
     box_row "$w" ""
     box_row "$w" "$(printf " %s%-17s %-17s %-16s %s%s" "${c_w}" "sbsx://wisp" "sbsx://stealth" "sbsx://rf-kiss" "sbsx://blackout" "${c_0}")"
-    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "sbsx://P1+P2" "udp+arq+fec" "kcp-fec" "quic-stream")"
+    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "sbsx://P1+P2" "baran://spray" "fnt://rateless" "kavir://0rtt")"
+    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "simorgh://swarm" "sarab://split" "udp+arq+fec" "kcp-fec")"
     box_row "$w" ""
     box_row "$w" " ${c_R}ENCRYPTED & ANTI-DPI . 8${c_0}"
     box_row "$w" ""
@@ -1082,9 +1083,12 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
   section "DAY-ZERO ED25519 BOOTSTRAP (KB2)"
   item 5 "Ed25519 Keygen"         "generate operator seed + client pubkey"
   item 6 "Sign kb2 Bundle"        "sign exit list with Ed25519 private seed"
+  section "APEX INTELLIGENCE v4 & AUTOPILOT"
+  item 7 "Tactical Advice"        "live MTU, FEC conf, microflow & hedge"
+  item 8 "Autopilot v4 Status"    "win-rates, TTR, outage hours & history"
   item 0 "Back"                   ""
   footer
-  case $(choice "[0-6]") in
+  case $(choice "[0-8]") in
     1) has_role entry || { warn "Entry role required"; pause; continue; }
        local cur; cur=$(conf_get entry AUTOPILOT)
        [ "$(lc "${cur:-off}")" = on ] && conf_set entry AUTOPILOT "off" || conf_set entry AUTOPILOT "on"
@@ -1103,6 +1107,8 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
     5) "$BIN" bootstrap-keygen ;;
     6) local sd exs; sd=$(ask "Ed25519 64-hex seed" ""); exs=$(ask "Exits CSV (e.g. sbsx://1.2.3.4:4443)" "")
        [ -n "$sd" ] && [ -n "$exs" ] && "$BIN" bootstrap-sign --ed25519 "$sd" "$exs" ;;
+    7) "$BIN" tactical || true ;;
+    8) "$BIN" autopilot || true ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
@@ -1117,9 +1123,10 @@ menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
   section "LIVE TELEMETRY"
   item 6 "Live SBS-X & Rank Stats"   "RS-FEC, cross-path, roam, rank scores"
   item 7 "Registered Transports"     "carrier capabilities & learned bias"
+  item 8 "Apex FEC Stress Bench"     "BARAN + FNT + KAVIR + SIMORGH + Oracle"
   item 0 "Back"                      ""
   footer
-  case $(choice "[0-7]") in
+  case $(choice "[0-8]") in
     1) has_role exit || { warn "Exit role not configured"; pause; continue; }
        local sp up wp kp
        sp=$(ask "SBS-X UDP listen port (blank=off)" "$(conf_get exit SBSX_LISTEN | cut -d: -f2)")
@@ -1163,6 +1170,7 @@ menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
          fi
        done ;;
     7) "$BIN" transports || true ;;
+    8) "$BIN" fec-bench || true ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
