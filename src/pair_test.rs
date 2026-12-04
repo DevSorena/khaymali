@@ -33,6 +33,8 @@ pub const DEFAULT_PAIR_PORT: u16 = 29440;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 const TCP_TIMEOUT: Duration = Duration::from_millis(3000);
 const BURST_PROBES: usize = 8;
+const TCP_BULK_BYTES: usize = 512 * 1024;
+const UDP_SPEED_PKTS: usize = 32;
 
 fn mac16(key: &[u8], label: &[u8], data: &[u8]) -> [u8; 16] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key");
@@ -220,8 +222,10 @@ impl PairMatrixReport {
             let loss_s = format!("{:.0}%", r.loss_pct);
             let rtt_s = if r.reachable { format!("{:.1}ms", r.rtt_ms) } else { "-".into() };
             let jit_s = if r.reachable { format!("{:.1}ms", r.jitter_ms) } else { "-".into() };
-            let spd_s = if r.throughput_mbps > 0.05 {
+            let spd_s = if r.throughput_mbps >= 0.1 {
                 format!("{:.1}Mb", r.throughput_mbps)
+            } else if r.throughput_mbps > 0.0 {
+                format!("{:.0}Kb", r.throughput_mbps * 1000.0)
             } else if r.reachable {
                 "ok".into()
             } else {
@@ -307,6 +311,44 @@ fn rtt_stats(samples_ms: &[f64]) -> (f64, f64) {
     (mean, jitter)
 }
 
+async fn maybe_serve_tcp_bulk(stream: &mut TcpStream) {
+    let mut cmd = [0u8; 4];
+    if timeout(Duration::from_millis(600), stream.read_exact(&mut cmd)).await.is_ok()
+        && &cmd == b"BULK"
+    {
+        let chunk = vec![0x5Au8; 64 * 1024];
+        let mut sent = 0usize;
+        while sent < TCP_BULK_BYTES {
+            if timeout(Duration::from_secs(6), stream.write_all(&chunk)).await.is_err() {
+                break;
+            }
+            sent += chunk.len();
+        }
+        let _ = stream.flush().await;
+    }
+}
+
+async fn measure_tcp_bulk_mbps(stream: &mut TcpStream) -> f64 {
+    if stream.write_all(b"BULK").await.is_err() {
+        return 0.0;
+    }
+    let bt0 = Instant::now();
+    let mut buf = vec![0u8; 32 * 1024];
+    let mut got = 0usize;
+    while got < TCP_BULK_BYTES {
+        let want = (TCP_BULK_BYTES - got).min(buf.len());
+        match timeout(Duration::from_secs(6), stream.read(&mut buf[..want])).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+            Ok(Ok(n)) => got += n,
+        }
+    }
+    if got < 32 * 1024 {
+        return 0.0;
+    }
+    let secs = bt0.elapsed().as_secs_f64().max(1e-4);
+    (got as f64 * 8.0) / (secs * 1_000_000.0)
+}
+
 async fn handle_tcp_client(
     mut stream: TcpStream,
     token: [u8; 16],
@@ -331,14 +373,7 @@ async fn handle_tcp_client(
             let ack = mac16(&token, b"tcp-ok", &body[..16]);
             let _ = stream.write_all(b"KTOK").await;
             let _ = stream.write_all(&ack).await;
-            let mut cmd = [0u8; 4];
-            if timeout(Duration::from_millis(800), stream.read_exact(&mut cmd)).await.is_ok()
-                && &cmd == b"BULK"
-            {
-                let chunk = vec![0x5Au8; 64 * 1024];
-                let _ = stream.write_all(&chunk).await;
-                let _ = stream.flush().await;
-            }
+            maybe_serve_tcp_bulk(&mut stream).await;
         }
         [0x16, 0x03, _, _] => {
             let mut len_b = [0u8; 2];
@@ -361,6 +396,7 @@ async fn handle_tcp_client(
             let mut reply = vec![0x16, 0x03, 0x03, 0x00, 0x10];
             reply.extend_from_slice(&mac16(&token, b"camo-ok", nonce));
             let _ = stream.write_all(&reply).await;
+            maybe_serve_tcp_bulk(&mut stream).await;
         }
         b"GET " => {
             let mut req = Vec::with_capacity(512);
@@ -393,6 +429,7 @@ async fn handle_tcp_client(
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Kh-Ack: {ack}\r\n\r\n"
             );
             let _ = stream.write_all(resp.as_bytes()).await;
+            maybe_serve_tcp_bulk(&mut stream).await;
         }
         b"KSMG" => {
             let mut lb = [0u8; 2];
@@ -420,6 +457,7 @@ async fn handle_tcp_client(
             let ack = mac16(&token, b"simorgh-ok", nonce);
             let _ = stream.write_all(b"KSOK").await;
             let _ = stream.write_all(&ack).await;
+            maybe_serve_tcp_bulk(&mut stream).await;
         }
         b"KREP" => {
             let mut hdr = [0u8; 20];
@@ -656,13 +694,8 @@ async fn probe_tcp_raw(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
                     {
                         rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
                         ok += 1;
-                        if i == 0 && s.write_all(b"BULK").await.is_ok() {
-                            let bt0 = Instant::now();
-                            let mut bulk = vec![0u8; 64 * 1024];
-                            if timeout(Duration::from_secs(4), s.read_exact(&mut bulk)).await.is_ok() {
-                                let secs = bt0.elapsed().as_secs_f64().max(1e-4);
-                                mbps = (64.0 * 1024.0 * 8.0) / (secs * 1_000_000.0);
-                            }
+                        if i == 0 {
+                            mbps = measure_tcp_bulk_mbps(&mut s).await;
                         }
                     } else {
                         err_note = "RST/timeout".into();
@@ -678,15 +711,16 @@ async fn probe_tcp_raw(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     ProtoProbeResult {
         name: "tcp".into(), family: transport_family("tcp"), reachable: ok > 0, sent: 3, received: ok,
         loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
-        note: if ok > 0 { "direct TCP + 64K burst".into() } else { err_note },
+        note: if ok > 0 { "direct TCP + 512K burst".into() } else { err_note },
     }
 }
 
 async fn probe_tcp_camo_sni(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     let mut rtts = Vec::new();
+    let mut mbps = 0.0;
     let mut ok = 0usize;
     let mut note = "TLS-Camo + SNI frag".to_string();
-    for _ in 0..3 {
+    for i in 0..3 {
         let t0 = Instant::now();
         if let Ok(Ok(mut s)) = timeout(TCP_TIMEOUT, TcpStream::connect(addr)).await {
             let nonce = rand_bytes::<16>();
@@ -707,6 +741,9 @@ async fn probe_tcp_camo_sni(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResu
                 {
                     rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
                     ok += 1;
+                    if i == 0 {
+                        mbps = measure_tcp_bulk_mbps(&mut s).await;
+                    }
                 } else {
                     note = "possible DPI/SNI RST".into();
                 }
@@ -715,17 +752,18 @@ async fn probe_tcp_camo_sni(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResu
     }
     let loss = 100.0 * (1.0 - ok as f64 / 3.0);
     let (rtt, jit) = rtt_stats(&rtts);
-    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, 3.0);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 3.0);
     ProtoProbeResult {
         name: "tcp+camo".into(), family: transport_family("tcp"), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: 0.0, score, verdict, note,
+        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict, note,
     }
 }
 
 async fn probe_ws_upgrade(addr: SocketAddr, token: [u8; 16], label: &str, host_hdr: &str) -> ProtoProbeResult {
     let mut rtts = Vec::new();
+    let mut mbps = 0.0;
     let mut ok = 0usize;
-    for _ in 0..3 {
+    for i in 0..3 {
         let t0 = Instant::now();
         if let Ok(Ok(mut s)) = timeout(TCP_TIMEOUT, TcpStream::connect(addr)).await {
             let _ = s.set_nodelay(true);
@@ -746,6 +784,9 @@ async fn probe_ws_upgrade(addr: SocketAddr, token: [u8; 16], label: &str, host_h
                     if resp.contains("101 Switching") && resp.contains(&want) {
                         rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
                         ok += 1;
+                        if i == 0 {
+                            mbps = measure_tcp_bulk_mbps(&mut s).await;
+                        }
                     }
                 }
             }
@@ -754,10 +795,10 @@ async fn probe_ws_upgrade(addr: SocketAddr, token: [u8; 16], label: &str, host_h
     let loss = 100.0 * (1.0 - ok as f64 / 3.0);
     let (rtt, jit) = rtt_stats(&rtts);
     let bonus = if label == "wss" { 4.0 } else { 2.5 };
-    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, bonus);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, bonus);
     ProtoProbeResult {
         name: label.into(), family: transport_family(label), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: 0.0, score, verdict,
+        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
         note: if ok > 0 { "HTTP 101 upgrade OK".into() } else { "HTTP/WS blocked".into() },
     }
 }
@@ -765,6 +806,7 @@ async fn probe_ws_upgrade(addr: SocketAddr, token: [u8; 16], label: &str, host_h
 async fn probe_simorgh(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     let shaper = EntropyBudgetShaper::new(5.5, 128);
     let mut rtts = Vec::new();
+    let mut mbps = 0.0;
     let mut ok = 0usize;
     for i in 0..3u32 {
         let t0 = Instant::now();
@@ -789,16 +831,19 @@ async fn probe_simorgh(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
                 {
                     rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
                     ok += 1;
+                    if i == 0 {
+                        mbps = measure_tcp_bulk_mbps(&mut s).await;
+                    }
                 }
             }
         }
     }
     let loss = 100.0 * (1.0 - ok as f64 / 3.0);
     let (rtt, jit) = rtt_stats(&rtts);
-    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, 5.5);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 5.5);
     ProtoProbeResult {
         name: "simorgh".into(), family: transport_family("simorgh"), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: 0.0, score, verdict,
+        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
         note: if ok > 0 { "entropy-cover + microflow".into() } else { "blocked".into() },
     }
 }
@@ -842,12 +887,44 @@ where
             }
         }
     }
+    let mut mbps = 0.0;
+    if ok > 0 {
+        // Pipelined UDP burst throughput measurement (reuses valid protocol frames)
+        let burst_pkts: Vec<Vec<u8>> = (0..count).map(|i| make_pkt(i)).collect();
+        let bt0 = Instant::now();
+        for j in 0..UDP_SPEED_PKTS {
+            let pkt = &burst_pkts[j % burst_pkts.len()];
+            let target = targets[j % targets.len()];
+            let _ = sock.send_to(pkt, target).await;
+        }
+        let mut rx_bytes = 0usize;
+        let mut rx_pkts = 0usize;
+        let deadline = Instant::now() + Duration::from_millis(650);
+        while rx_pkts < UDP_SPEED_PKTS {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                break;
+            }
+            match timeout(rem.min(Duration::from_millis(250)), sock.recv_from(&mut rbuf)).await {
+                Ok(Ok((n, _))) if n > 0 => {
+                    rx_bytes += n;
+                    rx_pkts += 1;
+                }
+                _ => break,
+            }
+        }
+        if rx_bytes > 0 {
+            let secs = bt0.elapsed().as_secs_f64().max(1e-4);
+            // Measure round-trip wire volume (tx + rx) in Mbps
+            mbps = (rx_bytes as f64 * 2.0 * 8.0) / (secs * 1_000_000.0);
+        }
+    }
     let loss = 100.0 * (1.0 - ok as f64 / count.max(1) as f64);
     let (rtt, jit) = rtt_stats(&rtts);
-    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, resilience_bonus);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, resilience_bonus);
     ProtoProbeResult {
         name: name.into(), family: transport_family(family_key), reachable: ok > 0, sent: count, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: 0.0, score, verdict,
+        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
         note: if ok > 0 { note_ok.into() } else { "UDP dropped/blocked".into() },
     }
 }
