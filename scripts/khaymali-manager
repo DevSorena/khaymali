@@ -36,7 +36,7 @@ strip_uri_port(){ local u="${1#*://}"; u="${u%%+*}"; u="${u%%,*}"; u="${u%%;*}";
 
 keypair(){ local o; o=$("$BIN" keygen) || return 1
   echo "$(awk '/^private:/{print $2}' <<<"$o") $(awk '/^public:/{print $2}' <<<"$o")"; }
-myip(){ curl -4 -s -m 6 ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}'; }
+myip(){ local ip; ip=$(curl -4 -fsS -m 4 ifconfig.me 2>/dev/null | tr -d '\r\n' || true); valid_ipv4 "$ip" && echo "$ip" || hostname -I | awk '{print $1}'; }
 conf(){ echo "$ETC/$1.conf"; }
 envf(){ echo "$ETC/$1.env"; }
 conf_get(){ grep -E "^$2=" "$ETC/$1.conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'; }
@@ -921,7 +921,8 @@ PAIR_ENV="/tmp/khaymali-pair-best.env"
 PAIR_TXT="/tmp/khaymali-pair-last.txt"
 
 conntest_start_server(){
-  header "2-Server Connection Test -- Start Responder (Server A)"
+  header "2-Server Connection Test -- Start Responder"
+  footer
   local pub_ip port role
   pub_ip=$(ask "This server PUBLIC IP (Kharej or Reverse Iran)" "$(myip)")
   [ -n "$pub_ip" ] || { warn "Public IP required"; return 1; }
@@ -1018,10 +1019,10 @@ cli_conntest(){
 
 menu_conntest(){ while true; do header "2-Server Paired Connection Test & Smart Auto-Setup"
   section "TWO-SERVER PROTOCOL MATRIX (15 PROTOCOLS)"
-  item 1 "Start Responder (Kharej/Other)" "enter IP -> get 1-line link for peer"
-  item 2 "Paste Link & Run 15-Proto Test" "rank strongest -> blocked on BOTH servers"
-  item 3 "1-Click Smart Auto-Setup"       "apply winning primary + failover + MORPH"
-  item 4 "View Last Ranked Matrix"        "show last 2-server scoreboard"
+  item 1 "Start Responder"        "on Kharej/Server A -> get 1-line link"
+  item 2 "Paste Link & Run Test"  "on Iran/Server B -> test 15 protocols"
+  item 3 "1-Click Auto-Setup"     "apply winning primary + failover + MORPH"
+  item 4 "View Last Matrix"       "show last 2-server scoreboard"
   section "LOCAL HEALTH & DIAGNOSTICS"
   item 5 "Status & Doctor"                "service links, clock, DNS, firewall"
   item 6 "Local Omega Core Bench"         "BARAN/FNT/KAVIR/SIMORGH/MORPH/RADIO"
