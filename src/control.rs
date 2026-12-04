@@ -128,6 +128,7 @@ pub fn spawn_signal_handler(ctl: Arc<ControlState>) {
             _ = int.recv() => {}
         }
         eprintln!("[signal] shutdown requested: draining active streams (send again to force exit)");
+        crate::intelligence::flush_learned_state();
         let deadline = Instant::now() + SIGNAL_DRAIN_DEADLINE;
         loop {
             ctl.trigger_drain();
@@ -144,6 +145,7 @@ pub fn spawn_signal_handler(ctl: Arc<ControlState>) {
             }
             if Instant::now() >= deadline {
                 eprintln!("[signal] drain deadline reached: exiting");
+                crate::intelligence::flush_learned_state();
                 std::process::exit(0);
             }
         }

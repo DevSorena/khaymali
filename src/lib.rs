@@ -1,4 +1,4 @@
-//! Khaymali Tunnel v0.36.0 — library root.
+//! Khaymali Tunnel v0.37.0 — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
@@ -49,6 +49,7 @@ pub mod ltm;
 pub mod l3_wraps;
 pub mod link;
 pub mod live_ops;
+pub mod morph;
 pub mod mux;
 pub mod netwatch;
 pub mod predict;
@@ -56,11 +57,13 @@ pub mod transport_rank;
 pub mod node_cluster;
 pub mod ops_suite;
 pub mod pacer;
+pub mod pair_test;
 pub mod pathtest;
 pub mod pmtu_probe;
 pub mod probe_guard;
 pub mod pool;
 pub mod porthop;
+pub mod radio_wave;
 pub mod recovery;
 pub mod rescue;
 pub mod rtt_est;

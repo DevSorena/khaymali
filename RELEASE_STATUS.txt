@@ -1,3 +1,18 @@
+Khaymali Tunnel v0.37.0 — Omega Wave Release Candidate (2026-12-04)
+=====================================================================================
+Merged v0.36.0 Apex Core + v5 MORPH/Persistent-Bandit/Autopilot + 5 Radio/Wave Blackout
+Protocols (`src/radio_wave.rs`) + 15-Protocol 2-Server Paired Connection Test & 1-Click
+Smart Auto-Setup (`src/pair_test.rs`, `khaymali-manager conntest`).
+Zero external crates added (`Cargo.toml` & `Cargo.lock` synced to `0.37.0`).
+
+Pre-tag verification on Linux build host:
+  cargo test --locked --lib
+  cargo test --locked --test neg_security
+  cargo test --locked --test v27_forensics_e2e
+  cargo build --locked --release
+  ./target/release/khaymali fec-bench && ./target/release/khaymali tactical
+  bash tests/manager.sh && bash tests/intelligence_cli.sh target/release/khaymali
+
 Khaymali Tunnel v0.36.0 — Apex GitHub Release Candidate (2026-12-03)
 =====================================================================================
 Version synced across Cargo.toml, Cargo.lock, src/lib.rs, src/ltm/menu.rs, khaymali-tui.

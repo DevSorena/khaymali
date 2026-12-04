@@ -34,6 +34,11 @@ pub enum CarrierKind {
     Kavir,
     Sarab,
     Simorgh,
+    Fhss,
+    Chirp,
+    Ark,
+    Beacon,
+    Wave,
 }
 
 impl CarrierKind {
@@ -57,6 +62,11 @@ impl CarrierKind {
             CarrierKind::Kavir => "kavir",
             CarrierKind::Sarab => "sarab",
             CarrierKind::Simorgh => "simorgh",
+            CarrierKind::Fhss => "fhss",
+            CarrierKind::Chirp => "chirp",
+            CarrierKind::Ark => "ark",
+            CarrierKind::Beacon => "beacon",
+            CarrierKind::Wave => "wave",
         }
     }
 
@@ -80,6 +90,11 @@ impl CarrierKind {
             "kavir" | "conv-fec" => Some(CarrierKind::Kavir),
             "sarab" | "split" => Some(CarrierKind::Sarab),
             "simorgh" | "swarm" => Some(CarrierKind::Simorgh),
+            "fhss" | "pulse-fhss" => Some(CarrierKind::Fhss),
+            "chirp" | "dsss" => Some(CarrierKind::Chirp),
+            "ark" | "dtn" => Some(CarrierKind::Ark),
+            "beacon" | "dns-beacon" => Some(CarrierKind::Beacon),
+            "wave" | "wave-mesh" => Some(CarrierKind::Wave),
             _ => None,
         }
     }
@@ -261,6 +276,11 @@ impl TransportRegistry {
             (CarrierKind::Kavir,      true,  true,  true,   1024, 91.0, 0.96, 0.15, 0.91),
             (CarrierKind::Sarab,      true,  true,  false,  1180, 90.5, 0.70, 0.25, 0.95),
             (CarrierKind::Simorgh,    true,  true,  true,   1120, 92.2, 0.97, 0.12, 0.96),
+            (CarrierKind::Fhss,       true,  true,  true,   1080, 91.2, 0.92, 0.20, 0.95),
+            (CarrierKind::Chirp,      false, true,  true,    960, 89.5, 0.99, 0.10, 0.94),
+            (CarrierKind::Ark,        false, true,  true,   1024, 86.0, 0.99, 0.05, 0.92),
+            (CarrierKind::Beacon,     false, true,  false,    96, 84.0, 0.90, 0.05, 0.95),
+            (CarrierKind::Wave,       true,  true,  true,   1080, 90.0, 0.94, 0.18, 0.93),
         ];
 
         for &(kind, mux, mig, fec, mtu, pref, loss_r, rtt_s, cens) in profiles {
@@ -791,6 +811,11 @@ mod tests {
         assert_eq!(CarrierKind::from_str("kavir"), Some(CarrierKind::Kavir));
         assert_eq!(CarrierKind::from_str("sarab"), Some(CarrierKind::Sarab));
         assert_eq!(CarrierKind::from_str("simorgh"), Some(CarrierKind::Simorgh));
+        assert_eq!(CarrierKind::from_str("fhss"), Some(CarrierKind::Fhss));
+        assert_eq!(CarrierKind::from_str("chirp"), Some(CarrierKind::Chirp));
+        assert_eq!(CarrierKind::from_str("ark"), Some(CarrierKind::Ark));
+        assert_eq!(CarrierKind::from_str("beacon"), Some(CarrierKind::Beacon));
+        assert_eq!(CarrierKind::from_str("wave"), Some(CarrierKind::Wave));
         reg.record_outcome(CarrierKind::Baran, true, f64::NAN, 10);
         assert!(reg.learned_bias_for(CarrierKind::Baran).is_finite());
         for _ in 0..5 {

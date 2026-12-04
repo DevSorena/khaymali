@@ -27,8 +27,8 @@ fn need_root() -> Result<()> {
 
 fn banner() {
     println!("\n==================================================");
-    println!(" Khaymali Tunnels v0.36 (Apex Core Release)");
-    println!(" SIMORGH + BARAN + KAVIR + SARAB + SBS-X + Oracle");
+    println!(" Khaymali Tunnels v0.37 (Omega Wave Release)");
+    println!(" SIMORGH + MORPH + RADIO-WAVE + BARAN + PairTest");
     println!("==================================================");
     println!(" 1) List kernel/light protocols");
     println!(" 2) Create kernel tunnel");
@@ -342,6 +342,7 @@ fn show_tactical_advice() {
     println!("  suggested wire MTU: {} B  |  KAVIR stride={}", advice.suggested_wire_mtu, advice.kavir_stride);
     println!("  canary gate:        {}  |  micro-survival={} (chaff={})", advice.require_canary_probe, surv.active, surv.allow_chaff);
     println!("  SIMORGH swarm:      microflow_rot={}  |  p90_hedge={}", advice.enable_microflow_rotation, advice.enable_speculative_hedge);
+    println!("  MORPH & RadioWave:  morph={}  |  chirp_sf={}  |  dtn_ark={}", advice.recommended_morph, advice.radio_spread_factor, advice.dtn_store_forward);
 }
 
 fn run_local_fec_matrix() {

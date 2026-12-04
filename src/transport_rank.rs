@@ -234,10 +234,23 @@ pub fn order(addr: &str, default: &[Kind]) -> Vec<Kind> {
     if !enabled() {
         return default.to_vec();
     }
+    // What the tunnel's bandit learned from real dials (and kept across restarts), as a bounded
+    // score nudge of -10..+10. Read before the ranker lock is taken so the two locks never nest.
+    let learned: Vec<(Kind, f64)> = default.iter().map(|&k| (k, learned_boost(k.as_str()))).collect();
     let g = global().lock().unwrap_or_else(|e| e.into_inner());
     g.order_at_with_boost(addr, default, Instant::now(), |k| {
-        predict::survivor_boost(k.as_str())
+        let l = learned.iter().find(|(lk, _)| *lk == k).map(|(_, b)| *b).unwrap_or(0.0);
+        predict::survivor_boost(k.as_str()) + l
     })
+}
+
+/// Score nudge from the learned bandit reward of a carrier: 0 until it has at least 3 recent
+/// samples, then `(reward - 0.5) * 20`, so at most +-10 points on the 0..100 scale.
+fn learned_boost(carrier: &str) -> f64 {
+    match crate::intelligence::global_carrier_reward(carrier) {
+        Some((r, n)) if n >= 3 && r.is_finite() => (r.clamp(0.0, 1.0) - 0.5) * 20.0,
+        _ => 0.0,
+    }
 }
 
 /// Returns a concise human-readable live carrier ranking summary for `addr`.

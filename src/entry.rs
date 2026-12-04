@@ -482,6 +482,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
     control::spawn_signal_handler(ctl.clone());
     crate::stealth::init();
     crate::predict::spawn();
+    crate::intelligence::spawn_bandit_persistence();
     crate::bootstrap::spawn_auto();
     crate::netwatch::spawn(
         cfg.exits

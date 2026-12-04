@@ -189,6 +189,8 @@ static INTEL_HINT_RTT_MS: AtomicU64 = AtomicU64::new(0);
 static INTEL_HINT_PRESSURE_MILLI: AtomicU64 = AtomicU64::new(0);
 /// 0..=3 => SbsxProfile code, 255 => unset
 static INTEL_HINT_PROFILE: AtomicU8 = AtomicU8::new(255);
+/// How many calmer profile recommendations in a row were seen (see `profile_hysteresis`).
+static INTEL_RELAX_STREAK: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SbsxIntelligenceHints {
@@ -215,8 +217,45 @@ pub fn update_intelligence_hints(loss_pm: u16, rtt_ms: f64, censor_pressure: f64
     } else {
         SbsxProfile::WispBrutal
     };
-    INTEL_HINT_PROFILE.store(prof.to_code(), Relaxed);
-    stats::SBSX_PROFILE_ACTIVE.store(prof.to_code() as i64, Relaxed);
+    // Anti-flap: getting more hostile is applied at once, relaxing needs several calm updates.
+    let (code, streak) = profile_hysteresis(INTEL_HINT_PROFILE.load(Relaxed), prof.to_code(), INTEL_RELAX_STREAK.load(Relaxed));
+    INTEL_RELAX_STREAK.store(streak, Relaxed);
+    INTEL_HINT_PROFILE.store(code, Relaxed);
+    stats::SBSX_PROFILE_ACTIVE.store(code as i64, Relaxed);
+}
+
+/// Consecutive calmer recommendations needed before the published profile relaxes.
+pub const RELAX_AFTER_UPDATES: u8 = 4;
+
+/// 0 = calm (wisp) < 1 = poor link (rf) < 2 = censor pressure (stealth) < 3 = blackout.
+fn profile_severity(code: u8) -> u8 {
+    match code {
+        2 => 1,
+        1 => 2,
+        3 => 3,
+        _ => 0,
+    }
+}
+
+/// Decides which profile code to publish. `current` is the published code (anything above 3 =
+/// nothing published yet), `candidate` the fresh recommendation, `relax_streak` how many calmer
+/// recommendations in a row were already seen. Returns `(code to publish, new streak)`.
+/// Escalating (or switching sideways) is immediate: during a censorship event every second
+/// counts. Relaxing waits for `RELAX_AFTER_UPDATES` in a row, so one lucky sample does not drop
+/// the stealth/blackout settings in the middle of an attack (the old code flapped on every update).
+pub fn profile_hysteresis(current: u8, candidate: u8, relax_streak: u8) -> (u8, u8) {
+    if current > 3 || candidate == current {
+        return (candidate, 0);
+    }
+    if profile_severity(candidate) >= profile_severity(current) {
+        return (candidate, 0);
+    }
+    let streak = relax_streak.saturating_add(1);
+    if streak >= RELAX_AFTER_UPDATES {
+        (candidate, 0)
+    } else {
+        (current, streak)
+    }
 }
 
 pub fn current_intelligence_hints() -> SbsxIntelligenceHints {
@@ -767,6 +806,45 @@ pub fn open_frame(key: &[u8], raw: &[u8]) -> Option<(SbsxHeader, Vec<u8>)> {
     ))
 }
 
+
+/// `seal_frame` followed by the MORPH size shaping (a no-op unless `KHAYMALI_MORPH` is set).
+pub fn seal_wire(key: &[u8], hdr: &SbsxHeader, plaintext: &[u8], pad_max: usize) -> Vec<u8> {
+    crate::morph::wrap_frame(key, seal_frame(key, hdr, plaintext, pad_max))
+}
+
+/// Which form the last successfully opened datagram had. A peer that morphs keeps morphing, so
+/// the common case needs one MAC check instead of a failed plain attempt followed by the real one.
+static LAST_OPEN_WAS_MORPH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `open_frame` that also understands MORPH datagrams. Both forms are always accepted, whatever
+/// this side's own `KHAYMALI_MORPH` is, so either side can be upgraded or switched on first; only
+/// the order of the two attempts follows what worked last (a heuristic, never a correctness issue).
+/// Per-session `open_wire` variant avoiding global hint contention on multi-client Exits
+/// where some peers enable MORPH and others send plain SBS-X frames.
+pub fn open_wire_with_hint(key: &[u8], raw: &[u8], morph_hint: &mut bool) -> Option<(SbsxHeader, Vec<u8>)> {
+    if *morph_hint {
+        if let Some(r) = crate::morph::unwrap(key, raw).and_then(|inner| open_frame(key, inner)) {
+            return Some(r);
+        }
+        let r = open_frame(key, raw)?;
+        *morph_hint = false;
+        return Some(r);
+    }
+    if let Some(r) = open_frame(key, raw) {
+        return Some(r);
+    }
+    let r = crate::morph::unwrap(key, raw).and_then(|inner| open_frame(key, inner))?;
+    *morph_hint = true;
+    Some(r)
+}
+
+pub fn open_wire(key: &[u8], raw: &[u8]) -> Option<(SbsxHeader, Vec<u8>)> {
+    let mut hint = LAST_OPEN_WAS_MORPH.load(Relaxed);
+    let r = open_wire_with_hint(key, raw, &mut hint)?;
+    LAST_OPEN_WAS_MORPH.store(hint, Relaxed);
+    Some(r)
+}
+
 // =============================================================================================
 // 3. Compact 8-byte RF Frame + KISS Serial Framer (SSB / LoRa RNode / SDR Modems)
 // =============================================================================================
@@ -1244,9 +1322,22 @@ fn decode_ack_bitmap(p: &[u8]) -> Option<(u32, u32)> {
     Some((base, bmp))
 }
 
+/// Chaff datagrams sent with each keepalive for a censor-pressure reading (0..=1000 permille):
+/// none below 0.5, then 1, 2 and 3 as pressure rises. The receiver drops them (they fail the
+/// MAC) and an authenticated client is trusted by the probe guard, so they cost it nothing.
+pub fn chaff_count(pressure_milli: u16) -> u8 {
+    match pressure_milli {
+        0..=499 => 0,
+        500..=699 => 1,
+        700..=849 => 2,
+        _ => 3,
+    }
+}
+
 async fn send_preflight_junk(sock: &UdpSocket, peer: SocketAddr, count: u8) {
     for _ in 0..count {
-        let len = 28 + (rand_bytes::<1>()[0] as usize % 96);
+        // With MORPH on, junk uses the same size grid as real traffic instead of its own distribution.
+        let len = crate::morph::random_grid_size().unwrap_or(28 + (rand_bytes::<1>()[0] as usize % 96));
         let mut junk = vec![0u8; len];
         let _ = getrandom::getrandom(&mut junk);
         let _ = sock.send_to(&junk, peer).await;
@@ -1278,7 +1369,7 @@ async fn dispatch_burst(
             flags: base_flags,
             payload_len: shard.len() as u16,
         };
-        let wire = seal_frame(key, &hdr, shard, pace.pad_max);
+        let wire = seal_wire(key, &hdr, shard, pace.pad_max);
         let _ = primary_sock.send_to(&wire, primary_peer).await;
         if dup_data {
             if let Some((s2, p2)) = secondary {
@@ -1299,7 +1390,7 @@ async fn dispatch_burst(
             flags: base_flags | flags::IS_PARITY,
             payload_len: shard.len() as u16,
         };
-        let wire = seal_frame(key, &hdr, shard, pace.pad_max);
+        let wire = seal_wire(key, &hdr, shard, pace.pad_max);
         match (pace.policy, secondary) {
             (_, Some((s2, p2))) if force_duplicate => {
                 let _ = primary_sock.send_to(&wire, primary_peer).await;
@@ -1357,6 +1448,7 @@ fn spawn_sbsx_session(
         let mut peer_fin = false;
         let mut last_activity = Instant::now();
         let mut last_keepalive = Instant::now();
+        let mut next_keepalive = KEEPALIVE_INTERVAL;
         let mut last_tx_burst_at = Instant::now();
         let mut tick = interval(RETX_TICK);
         let mut read_buf = vec![0u8; MAX_SBSX_PAYLOAD];
@@ -1383,8 +1475,9 @@ fn spawn_sbsx_session(
                     reasm.gc();
 
                     // NAT pinhole keepalive & continuous RTT probing during idle periods
-                    if last_keepalive.elapsed() >= KEEPALIVE_INTERVAL && inflight.is_empty() && !app_eof {
+                    if last_keepalive.elapsed() >= next_keepalive && inflight.is_empty() && !app_eof {
                         last_keepalive = Instant::now();
+                        next_keepalive = crate::morph::jitter_keepalive(KEEPALIVE_INTERVAL);
                         let ph = SbsxHeader {
                             wire_salt: rand_bytes::<4>(),
                             session_id,
@@ -1395,10 +1488,15 @@ fn spawn_sbsx_session(
                             flags: flags::IS_CTRL,
                             payload_len: 1,
                         };
-                        let wire = seal_frame(&key, &ph, &[CTRL_PING], 0);
+                        let wire = seal_wire(&key, &ph, &[CTRL_PING], 0);
                         let _ = primary_sock.send_to(&wire, primary_peer).await;
                         if let Some((s2, p2)) = secondary.as_ref() {
                             let _ = s2.send_to(&wire, *p2).await;
+                        }
+                        // Under censor pressure, blur the idle/active pattern with a little chaff.
+                        let chaff = chaff_count(current_intelligence_hints().censor_pressure_milli);
+                        if chaff > 0 {
+                            send_preflight_junk(&primary_sock, primary_peer, chaff).await;
                         }
                     }
 
@@ -1407,7 +1505,7 @@ fn spawn_sbsx_session(
                         && pending_since.map_or(false, |t| t.elapsed() >= BURST_FLUSH_MAX_WAIT)
                     {
                         if !pace.pacing_gap.is_zero() {
-                            let wait = pace.pacing_gap.saturating_sub(last_tx_burst_at.elapsed());
+                            let wait = crate::morph::jitter_gap(pace.pacing_gap).saturating_sub(last_tx_burst_at.elapsed());
                             if !wait.is_zero() {
                                 sleep(wait).await;
                             }
@@ -1503,6 +1601,15 @@ fn spawn_sbsx_session(
                                 pace.ewma_rtt_ms as f64,
                                 (drop_rate * 100.0) as f64,
                             );
+                            // The same measurement rewards (or punishes) the active MORPH family.
+                            if let Some(name) = crate::morph::active_carrier_name() {
+                                crate::intelligence::record_global_carrier_outcome(
+                                    name,
+                                    drop_rate < 0.25,
+                                    pace.ewma_rtt_ms as f64,
+                                    (drop_rate * 100.0) as f64,
+                                );
+                            }
                         }
                         bursts_ok = 0;
                         bursts_fec = 0;
@@ -1547,7 +1654,7 @@ fn spawn_sbsx_session(
                                 flags: flags::IS_CTRL | flags::FIN_OR_ACK,
                                 payload_len: 1,
                             };
-                            let wire = seal_frame(&key, &fin_hdr, &[CTRL_FIN], pace.pad_max);
+                            let wire = seal_wire(&key, &fin_hdr, &[CTRL_FIN], pace.pad_max);
                             let _ = primary_sock.send_to(&wire, primary_peer).await;
                             if let Some((s2, p2)) = secondary.as_ref() {
                                 let _ = s2.send_to(&wire, *p2).await;
@@ -1562,7 +1669,7 @@ fn spawn_sbsx_session(
                             pending_chunks.push(pack_data_shard(&read_buf[..n]));
                             if pending_chunks.len() >= pace.data_k as usize {
                                 if !pace.pacing_gap.is_zero() {
-                                    let wait = pace.pacing_gap.saturating_sub(last_tx_burst_at.elapsed());
+                                    let wait = crate::morph::jitter_gap(pace.pacing_gap).saturating_sub(last_tx_burst_at.elapsed());
                                     if !wait.is_zero() {
                                         sleep(wait).await;
                                     }
@@ -1652,7 +1759,7 @@ fn spawn_sbsx_session(
                                         flags: flags::IS_CTRL | flags::FIN_OR_ACK,
                                         payload_len: ack_p.len() as u16,
                                     };
-                                    let _ = primary_sock.send_to(&seal_frame(&key, &ah, &ack_p, 0), primary_peer).await;
+                                    let _ = primary_sock.send_to(&seal_wire(&key, &ah, &ack_p, 0), primary_peer).await;
                                 }
                                 _ => {}
                             }
@@ -1677,7 +1784,7 @@ fn spawn_sbsx_session(
                             flags: flags::IS_CTRL | flags::FIN_OR_ACK,
                             payload_len: ack_p.len() as u16,
                         };
-                        let _ = primary_sock.send_to(&seal_frame(&key, &ah, &ack_p, 0), primary_peer).await;
+                        let _ = primary_sock.send_to(&seal_wire(&key, &ah, &ack_p, 0), primary_peer).await;
                         continue;
                     }
 
@@ -1720,7 +1827,7 @@ fn spawn_sbsx_session(
                             flags: flags::IS_CTRL | flags::FIN_OR_ACK,
                             payload_len: ack_p.len() as u16,
                         };
-                        let wire = seal_frame(&key, &ah, &ack_p, 0);
+                        let wire = seal_wire(&key, &ah, &ack_p, 0);
                         let _ = primary_sock.send_to(&wire, primary_peer).await;
                         if let Some((s2, p2)) = secondary.as_ref() {
                             let _ = s2.send_to(&wire, *p2).await;
@@ -1802,7 +1909,7 @@ pub async fn connect(addr: &str, key: &[u8], connect_timeout: Duration) -> Resul
     let mut buf2 = vec![0u8; 2048];
     let (peer, answered_on_secondary) = timeout(connect_timeout, async {
         for _ in 0..8 {
-            let wire = seal_frame(&key_vec, &syn_hdr, &[CTRL_SYN], pace.pad_max);
+            let wire = seal_wire(&key_vec, &syn_hdr, &[CTRL_SYN], pace.pad_max);
             let _ = primary_sock.send_to(&wire, primary_target).await;
             if let Some((s2, p2)) = secondary.as_ref() {
                 let _ = s2.send_to(&wire, *p2).await;
@@ -1824,7 +1931,7 @@ pub async fn connect(addr: &str, key: &[u8], connect_timeout: Duration) -> Resul
 
             if let Ok(Ok((n, src, from_sec))) = wait_res {
                 let slice = if from_sec { &buf2[..n] } else { &buf1[..n] };
-                if let Some((h, p)) = open_frame(&key_vec, slice) {
+                if let Some((h, p)) = open_wire(&key_vec, slice) {
                     if h.session_id == session_id
                         && (h.flags & flags::IS_CTRL != 0)
                         && p.first() == Some(&CTRL_SYN_ACK)
@@ -1867,7 +1974,7 @@ pub async fn connect(addr: &str, key: &[u8], connect_timeout: Duration) -> Resul
                     } => break,
                     res = sock_rx.recv_from(&mut rbuf) => {
                         let Ok((n, src)) = res else { break };
-                        if let Some((h, p)) = open_frame(&key_rx, &rbuf[..n]) {
+                        if let Some((h, p)) = open_wire(&key_rx, &rbuf[..n]) {
                             if h.session_id == session_id && tx_c.send((h, p, src)).await.is_err() {
                                 break;
                             }
@@ -1893,7 +2000,7 @@ pub async fn connect(addr: &str, key: &[u8], connect_timeout: Duration) -> Resul
                     } => break,
                     res = sock_rx.recv_from(&mut rbuf) => {
                         let Ok((n, src)) = res else { break };
-                        if let Some((h, p)) = open_frame(&key_rx, &rbuf[..n]) {
+                        if let Some((h, p)) = open_wire(&key_rx, &rbuf[..n]) {
                             if h.session_id == session_id && tx_c.send((h, p, src)).await.is_err() {
                                 break;
                             }
@@ -1942,7 +2049,7 @@ impl SbsxCarrierListener {
                 if !guard.admit(src.ip(), now_ms) {
                     continue;
                 }
-                let Some((hdr, payload)) = open_frame(&key, &buf[..n]) else {
+                let Some((hdr, payload)) = open_wire(&key, &buf[..n]) else {
                     guard.bad(src.ip(), now_ms);
                     continue;
                 };
@@ -1966,7 +2073,7 @@ impl SbsxCarrierListener {
                             flags: flags::IS_CTRL | flags::SYN | flags::FIN_OR_ACK,
                             payload_len: 1,
                         };
-                        let _ = sock.send_to(&seal_frame(&key, &sa_hdr, &[CTRL_SYN_ACK], 16), src).await;
+                        let _ = sock.send_to(&seal_wire(&key, &sa_hdr, &[CTRL_SYN_ACK], 16), src).await;
                     } else {
                         let _ = s_tx.try_send((hdr, payload, src));
                     }
@@ -1998,7 +2105,7 @@ impl SbsxCarrierListener {
                     flags: flags::IS_CTRL | flags::SYN | flags::FIN_OR_ACK,
                     payload_len: 1,
                 };
-                let _ = sock.send_to(&seal_frame(&key, &sa_hdr, &[CTRL_SYN_ACK], 16), src).await;
+                let _ = sock.send_to(&seal_wire(&key, &sa_hdr, &[CTRL_SYN_ACK], 16), src).await;
 
                 let (s_tx, s_rx) = mpsc::channel::<(SbsxHeader, Vec<u8>, SocketAddr)>(256);
                 sessions
@@ -2183,9 +2290,105 @@ mod tests {
         assert_eq!(echoed, payload);
         srv.await.unwrap();
     }
+}
+
+#[cfg(test)]
+mod morph_wire_tests {
+    use super::*;
 
     #[test]
-    fn adaptive_sbsx_parity_scales_with_loss_and_burst_and_escalates() {
+    fn morphed_frames_open_and_plain_frames_still_open() {
+        let key = b"a-test-psk-for-morph-wire-0123456";
+        let hdr = SbsxHeader {
+            wire_salt: [1, 2, 3, 4],
+            session_id: 0x1234,
+            burst_id: 77,
+            shard_idx: 2,
+            data_k: 4,
+            parity_m: 2,
+            flags: flags::HAS_PAD,
+            payload_len: 0,
+        };
+        let plain_frame = seal_frame(key, &hdr, b"hello-morph", 32);
+        // a plain datagram opens through the new receive path
+        let (h, p) = open_wire(key, &plain_frame).expect("plain frame");
+        assert_eq!((h.session_id, h.burst_id, p.as_slice()), (0x1234, 77, &b"hello-morph"[..]));
+        // a morphed datagram (explicit grid, MORPH may be off in this process) opens too
+        for fam in crate::morph::Family::ALL {
+            let prof = crate::morph::derive_profile(key, 3, fam);
+            for r in 0..4u32 {
+                let wire = crate::morph::wrap(key, &plain_frame, &prof, r);
+                let (h, p) = open_wire(key, &wire).expect("morphed frame");
+                assert_eq!((h.session_id, h.burst_id, p.as_slice()), (0x1234, 77, &b"hello-morph"[..]));
+            }
+        }
+        // junk of any length is rejected
+        for len in [0usize, 1, 31, 32, 100, 1400] {
+            let mut junk = vec![0u8; len];
+            crate::util::fill_random(&mut junk);
+            assert!(open_wire(key, &junk).is_none());
+        }
+    }
+
+    #[test]
+    fn profile_flaps_are_damped_but_escalation_is_instant() {
+        // nothing published yet: take the candidate
+        assert_eq!(profile_hysteresis(255, 0, 0), (0, 0));
+        // calm -> blackout / stealth at once
+        assert_eq!(profile_hysteresis(0, 3, 0), (3, 0));
+        assert_eq!(profile_hysteresis(0, 1, 0), (1, 0));
+        // blackout -> calm needs RELAX_AFTER_UPDATES calm updates in a row
+        let (mut cur, mut streak) = (3u8, 0u8);
+        for i in 1..RELAX_AFTER_UPDATES {
+            let r = profile_hysteresis(cur, 0, streak);
+            assert_eq!(r, (3, i), "still blackout after {i} calm update(s)");
+            cur = r.0;
+            streak = r.1;
+        }
+        assert_eq!(profile_hysteresis(cur, 0, streak), (0, 0));
+        // an escalation in the middle resets the countdown
+        assert_eq!(profile_hysteresis(3, 3, 2), (3, 0));
+        // rf (poor link) -> stealth (censor pressure) is more severe, so it is immediate too
+        assert_eq!(profile_hysteresis(2, 1, 0), (1, 0));
+    }
+
+    #[test]
+    fn chaff_scales_with_pressure() {
+        assert_eq!(chaff_count(0), 0);
+        assert_eq!(chaff_count(499), 0);
+        assert_eq!(chaff_count(500), 1);
+        assert_eq!(chaff_count(699), 1);
+        assert_eq!(chaff_count(700), 2);
+        assert_eq!(chaff_count(849), 2);
+        assert_eq!(chaff_count(850), 3);
+        assert_eq!(chaff_count(1000), 3);
+        assert_eq!(chaff_count(u16::MAX), 3);
+    }
+
+    #[test]
+    fn open_wire_survives_alternating_plain_and_morphed_frames() {
+        let key = b"alternating-forms-psk-0123456789";
+        let hdr = SbsxHeader {
+            wire_salt: [9, 8, 7, 6],
+            session_id: 7,
+            burst_id: 1,
+            shard_idx: 0,
+            data_k: 1,
+            parity_m: 0,
+            flags: 0,
+            payload_len: 0,
+        };
+        let plain = seal_frame(key, &hdr, b"x-alternate", 0);
+        let prof = crate::morph::derive_profile(key, 11, crate::morph::Family::Web);
+        for i in 0..12u32 {
+            let wire = if i % 3 == 0 { plain.clone() } else { crate::morph::wrap(key, &plain, &prof, i) };
+            let (h, p) = open_wire(key, &wire).expect("either form must open, in any order");
+            assert_eq!((h.session_id, p.as_slice()), (7, &b"x-alternate"[..]));
+        }
+    }
+
+    #[test]
+    fn adaptive_sbsx_parity_and_per_session_hint_work() {
         let low = adaptive_sbsx_parity(8, 0.01, 1.0, 8);
         let mid = adaptive_sbsx_parity(8, 0.20, 3.0, 8);
         let high = adaptive_sbsx_parity(8, 0.45, 5.0, 8);
@@ -2193,5 +2396,15 @@ mod tests {
         assert!(!should_escalate_to_rateless(0.10, 0));
         assert!(should_escalate_to_rateless(0.42, 0));
         assert!(should_escalate_to_rateless(0.05, 3));
+
+        let key = b"session-hint-test-key-0123456789";
+        let hdr = SbsxHeader { wire_salt: [1, 2, 3, 4], session_id: 9, burst_id: 2, shard_idx: 0, data_k: 1, parity_m: 0, flags: 0, payload_len: 0 };
+        let plain = seal_frame(key, &hdr, b"dual-peer", 0);
+        let morphed = crate::morph::wrap(key, &plain, &crate::morph::derive_profile(key, 1, crate::morph::Family::Quic), 0);
+        let (mut h_plain, mut h_morph) = (false, false);
+        assert!(open_wire_with_hint(key, &plain, &mut h_plain).is_some());
+        assert!(!h_plain);
+        assert!(open_wire_with_hint(key, &morphed, &mut h_morph).is_some());
+        assert!(h_morph);
     }
 }

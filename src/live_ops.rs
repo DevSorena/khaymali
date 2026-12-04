@@ -155,6 +155,11 @@ pub fn render_brief(
         _ => out.push_str("(state اتوپایلت off یا بدون مسیر)\n"),
     }
 
+    if crate::morph::enabled() {
+        out.push_str("\n--- MORPH ---\n");
+        out.push_str(&crate::morph::status_line());
+    }
+
     out.push_str("\n--- سیاست ---\n");
     out.push_str("نرم: هر ۹۰ثانیه امتیاز؛ هر ۲ساعت گزارش تلگرام + preferred جدید بدون قطع استریم.\n");
     out.push_str("سخت: فقط وقتی تانل down است اتوپایلت سوییچ می‌کند.\n");

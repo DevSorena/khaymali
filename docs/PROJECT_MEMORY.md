@@ -65,3 +65,13 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
   `apply_oracle_penalties`), `mux.rs` (`PriorityTxQueue`), `transport_engine.rs`, `censor.rs`,
   `main.rs` (`fec-bench` + `tactical`), `ltm/menu.rs` & `scripts/khaymali-tui` (v0.36.0).
 - Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.36.0`. Zero new crates.
+
+## v0.37.0 Omega Wave pass (2026-12-04)
+- Merged v5 (`morph.rs`, `sbsx.rs` hysteresis/chaff, `intelligence.rs` persistent bandit + shared-fate + flood guard,
+  `autopilot.rs` canary/spares/heals/6h-blocks, `entry.rs`, `control.rs`, `live_ops.rs`, `transport_rank.rs`)
+  with v0.36.0 Apex Core, fixing MORPH hot-path allocations (`wrap_in_place`), multi-client `open_wire_with_hint`,
+  and flood-guard sudden-censorship flip detection.
+- Added `src/radio_wave.rs` (PULSE-FHSS, DSSS-CHIRP, DTN-ARK, BEACON-DNS, WAVE-MESH) and `src/pair_test.rs`
+  (2-server paired 15-protocol tester with mutual scoreboard delivery & 1-click Smart Auto-Setup).
+- Upgraded `scripts/khaymali-manager` (`conntest`, MORPH/Hot Spare toggles, 117-col dual-panel) and `scripts/khaymali-tui`.
+- Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.37.0`. Zero new crates.

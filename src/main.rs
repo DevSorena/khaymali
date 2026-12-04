@@ -1643,13 +1643,30 @@ action:     {}",
                 && oracle.is_carrier_under_attack("udp", 1, 80.0, now_ts);
             let o_us = t4.elapsed().as_micros();
 
+            let t5 = std::time::Instant::now();
+            let mp = khaymali::morph::derive_profile(s_key, 7, khaymali::morph::Family::Quic);
+            let m_ok = khaymali::morph::self_check(s_key, &mp);
+            let m_us = t5.elapsed().as_micros();
+
+            let t6 = std::time::Instant::now();
+            let chirp = khaymali::radio_wave::ChirpCodec::new(s_key);
+            let cs = chirp.spread(1, 4, b"blackout-radio-chirp-payload-v37")?;
+            let c_ok = chirp.despread_one(&cs[3]).is_some_and(|(_, _, p)| p == b"blackout-radio-chirp-payload-v37");
+            let bc = khaymali::radio_wave::BeaconDnsCodec::new(s_key, "kh.test")?;
+            let bq = bc.encode_qname(9, b"sos-dns-53")?;
+            let bc_ok = bc.decode_qname(&bq).is_some_and(|(sq, p)| sq == 9 && p == b"sos-dns-53");
+            let rw_ok = c_ok && bc_ok;
+            let rw_us = t6.elapsed().as_micros();
+
             println!("BARAN   (GF(2) rateless spray, 30% random loss): {} ({} us)", if b_ok { "PASS" } else { "FAIL" }, b_us);
             println!("FNT     (GF(2) fountain codec, 30% random loss): {} ({} us)", if f_ok { "PASS" } else { "FAIL" }, f_us);
             println!("KAVIR   (0-RTT sliding RLNC, 4-pkt burst fade):  {} ({} us)", if k_ok { "PASS" } else { "FAIL" }, k_us);
             println!("SIMORGH (0-RTT teleport + entropy DPI shaper):   {} ({} us)", if s_ok { "PASS" } else { "FAIL" }, s_us);
+            println!("MORPH   (unilateral QUIC/Video/Web size grid):   {} ({} us)", if m_ok { "PASS" } else { "FAIL" }, m_us);
+            println!("RADIO   (DSSS-CHIRP 75% erasure + BEACON-DNS):   {} ({} us)", if rw_ok { "PASS" } else { "FAIL" }, rw_us);
             println!("ORACLE  (Ed25519 signed cluster threat gossip):  {} ({} us)", if o_ok { "PASS" } else { "FAIL" }, o_us);
-            if !(b_ok && f_ok && k_ok && s_ok && o_ok) {
-                bail!("one or more Apex core benchmarks failed");
+            if !(b_ok && f_ok && k_ok && s_ok && m_ok && rw_ok && o_ok) {
+                bail!("one or more Omega Wave core benchmarks failed");
             }
         }
         "tactical" => {
@@ -1664,17 +1681,42 @@ action:     {}",
             let top = transport_engine::TransportRegistry::global().select_top_n(5);
             let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
             println!(
-                "tactical: mode={} loss={:.1}% mtu={} fec_conf={:.3} open_loop={} low_entropy={} microflow={} hedge={} top={}",
-                mode.as_str(),
-                loss_pct,
-                adv.suggested_wire_mtu,
-                adv.fec_confidence,
-                adv.force_open_loop_rain,
-                adv.enable_low_entropy_cover,
-                adv.enable_microflow_rotation,
-                adv.enable_speculative_hedge,
+                "tactical: mode={} loss={:.1}% mtu={} fec_conf={:.3} morph={} chirp_sf={} dtn_ark={} open_loop={} microflow={} hedge={} top={}",
+                mode.as_str(), loss_pct, adv.suggested_wire_mtu, adv.fec_confidence,
+                adv.recommended_morph, adv.radio_spread_factor, adv.dtn_store_forward,
+                adv.force_open_loop_rain, adv.enable_microflow_rotation, adv.enable_speculative_hedge,
                 top_s.join(","),
             );
+        }
+        "pair-test" => {
+            let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("help");
+            match sub {
+                "server" | "listen" => {
+                    let bind = a.get("bind").unwrap_or_else(|| "0.0.0.0".to_string());
+                    let ip = a.get("ip").unwrap_or_else(|| "127.0.0.1".to_string());
+                    let port: u16 = a.num("port", khaymali::pair_test::DEFAULT_PAIR_PORT as usize) as u16;
+                    let role = a.get("role").unwrap_or_else(|| "exit".to_string());
+                    let wait_secs: u64 = a.num("wait", 600) as u64;
+                    let _ = khaymali::pair_test::run_pair_server(
+                        &bind, &ip, port, &role, Duration::from_secs(wait_secs.clamp(15, 3600)), true,
+                    ).await?;
+                }
+                "client" | "join" => {
+                    let uri = argv.get(2).cloned().or_else(|| a.get("uri"))
+                        .context("usage: khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\"")?;
+                    let link = khaymali::pair_test::PairLink::parse(&uri)?;
+                    let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/khaymali-pair-best.env".to_string());
+                    let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/khaymali-pair-last.txt".to_string());
+                    println!("[pair-test] Testing 15 protocols against {}:{} (TCP + 4 UDP ports)...", link.host, link.base_port);
+                    let report = khaymali::pair_test::run_pair_client(&link, Some(&out_env), Some(&out_txt)).await?;
+                    println!("{}", report.format_table());
+                }
+                _ => {
+                    println!("Usage:");
+                    println!("  khaymali pair-test server --ip <PUBLIC_IP> [--port 29440] [--role exit|entry] [--wait 600]");
+                    println!("  khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\" [--out-env PATH]");
+                }
+            }
         }
         "verify-config" => {
             let path = argv.get(1).context("usage: khaymali verify-config <FILE> <HEX_KEY> [MIN_REV]")?;

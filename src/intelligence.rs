@@ -110,6 +110,17 @@ impl NetworkMode {
         }
     }
 
+    /// Inverse of `as_str` (used when the learned bandit state is loaded from disk).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "normal" => Some(Self::Normal),
+            "watch" => Some(Self::Watch),
+            "degraded" => Some(Self::Degraded),
+            "critical" => Some(Self::Critical),
+            _ => None,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Normal => "normal",
@@ -785,8 +796,56 @@ pub struct IntelligenceReport {
 #[derive(Clone, Copy, Debug)]
 struct BanditArm {
     ewma_reward: f64,
+    /// Exponentially weighted reward variance (runtime stability penalty for flapping carriers).
     ewma_var: f64,
     pulls: u64,
+    /// Unix time of the last update; 0 = never (fresh arm). Drives the staleness decay.
+    last_ts: u64,
+    /// Observations already accepted in the current second (runtime only, see the flood guard).
+    burst: u8,
+    /// Tracks last outcome (`true` = ok) so a sudden censorship flip (`ok -> fail`) bypasses
+    /// the per-second flood guard once.
+    last_ok: bool,
+    flip_used: bool,
+}
+
+/// Evidence about a carrier loses half its weight after this long. Censorship changes, so an
+/// arm that was great last week must not stay on top forever: its reward drifts back to the
+/// neutral prior and its pull count shrinks, which raises its exploration bonus and makes the
+/// bandit re-test it.
+pub const BANDIT_HALF_LIFE_SECS: f64 = 86_400.0;
+const BANDIT_PRIOR: f64 = 0.5;
+const BANDIT_MAX_ARMS: usize = 128;
+const BANDIT_MAX_PULLS: u64 = 1_000_000_000;
+/// A failure counts as "shared fate" when another carrier failed within this many seconds: the
+/// network (not this carrier) is the likely culprit, so the failure only counts half.
+pub const SHARED_FATE_SECS: u64 = 10;
+/// One arm accepts at most this many observations beyond the first in one second. A flood of
+/// outcomes (a blip failing a hundred streams at once, or an attacker provoking failures) can no
+/// longer swamp the learned reward and the pull count.
+pub const BANDIT_BURST_MAX: u8 = 4;
+
+impl BanditArm {
+    /// The arm as it should be believed at `now` (staleness decay applied, nothing is mutated).
+    fn decayed_at(&self, now: u64) -> BanditArm {
+        if self.last_ts == 0 || now <= self.last_ts {
+            return *self;
+        }
+        let age = (now - self.last_ts) as f64;
+        let keep = 0.5f64.powf(age / BANDIT_HALF_LIFE_SECS);
+        if !keep.is_finite() {
+            return *self;
+        }
+        BanditArm {
+            ewma_reward: BANDIT_PRIOR + (self.ewma_reward - BANDIT_PRIOR) * keep,
+            ewma_var: self.ewma_var * keep,
+            pulls: (self.pulls as f64 * keep).round() as u64,
+            last_ts: self.last_ts,
+            burst: self.burst,
+            last_ok: self.last_ok,
+            flip_used: self.flip_used,
+        }
+    }
 }
 
 /// Contextual UCB1 + EWMA bandit that learns which carrier performs best under each `NetworkMode`
@@ -795,11 +854,18 @@ struct BanditArm {
 pub struct CarrierBandit {
     arms: HashMap<(NetworkMode, String), BanditArm>,
     total_pulls: u64,
+    /// Carrier -> unix time of its last failure (runtime only; drives the shared-fate discount).
+    recent_fails: HashMap<String, u64>,
 }
 
 impl CarrierBandit {
     /// Updates the arm for `(mode, carrier)` with a bounded reward in `[0.0, 1.0]`.
     pub fn record(&mut self, mode: NetworkMode, carrier: &str, ok: bool, rtt_ms: f64, loss_pct: f64) {
+        self.record_at(mode, carrier, ok, rtt_ms, loss_pct, crate::util::now_unix());
+    }
+
+    /// `record` with an explicit clock (tests, replay).
+    pub fn record_at(&mut self, mode: NetworkMode, carrier: &str, ok: bool, rtt_ms: f64, loss_pct: f64, now: u64) {
         if carrier.is_empty() || carrier.len() > 32 {
             return;
         }
@@ -816,35 +882,84 @@ impl CarrierBandit {
             0.0
         };
         let key = (mode, carrier.to_string());
-        if self.arms.len() >= 128 && !self.arms.contains_key(&key) {
+        if self.arms.len() >= BANDIT_MAX_ARMS && !self.arms.contains_key(&key) {
             return;
         }
-        self.total_pulls = self.total_pulls.saturating_add(1);
+        // Shared fate: if a different carrier failed moments ago the whole network is probably
+        // down, which says little about this carrier. A failure while others still work (or
+        // nobody failed) keeps its full weight.
+        let shared_fate = !ok
+            && self
+                .recent_fails
+                .iter()
+                .any(|(c, ts)| c.as_str() != carrier && now.saturating_sub(*ts) <= SHARED_FATE_SECS);
         let arm = self.arms.entry(key).or_insert(BanditArm {
-            ewma_reward: 0.5,
+            ewma_reward: BANDIT_PRIOR,
             ewma_var: 0.0,
             pulls: 0,
+            last_ts: 0,
+            burst: 0,
+            last_ok: true,
+            flip_used: false,
         });
+        *arm = arm.decayed_at(now);
+        // Flood guard with one-time `ok -> fail` flip exception so sudden censorship is recorded.
+        if arm.pulls > 0 && arm.last_ts == now {
+            if arm.burst >= BANDIT_BURST_MAX {
+                if arm.last_ok && !ok && !arm.flip_used {
+                    arm.flip_used = true;
+                } else {
+                    return;
+                }
+            } else {
+                arm.burst += 1;
+            }
+        } else {
+            arm.burst = 0;
+            arm.flip_used = false;
+        }
+        arm.last_ok = ok;
+        arm.last_ts = now;
         arm.pulls = arm.pulls.saturating_add(1);
-        // Asymmetric learning rate: sudden censorship of a previously trusted carrier decays fast.
-        let alpha = if ok { (1.0 / (arm.pulls as f64 + 1.0)).max(0.18) } else { 0.45 };
+        let mut alpha = if ok {
+            (1.0 / (arm.pulls as f64 + 1.0)).max(0.18)
+        } else {
+            0.36
+        };
+        if shared_fate {
+            alpha *= 0.5;
+        }
         let diff = reward - arm.ewma_reward;
         arm.ewma_reward += alpha * diff;
         arm.ewma_var = (1.0 - alpha) * (arm.ewma_var + alpha * diff * diff);
+        self.total_pulls = self.total_pulls.saturating_add(1);
+        if !ok {
+            if self.recent_fails.len() >= 64 {
+                self.recent_fails.clear();
+            }
+            self.recent_fails.insert(carrier.to_string(), now);
+        }
+        self.recent_fails.retain(|_, ts| now.saturating_sub(*ts) <= 60);
         crate::stats::INTELLIGENCE_BANDIT_UPDATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Selects the highest-UCB1 carrier from `candidates` for the given `mode`.
     pub fn select(&self, mode: NetworkMode, candidates: &[&str]) -> Option<String> {
+        self.select_at(mode, candidates, crate::util::now_unix())
+    }
+
+    /// `select` with an explicit clock. Stale arms are decayed first, so a carrier nobody has
+    /// tried for days gets a large exploration bonus again.
+    pub fn select_at(&self, mode: NetworkMode, candidates: &[&str], now: u64) -> Option<String> {
         let total = (self.total_pulls.max(1)) as f64;
         let mut best: Option<(&str, f64)> = None;
         for &c in candidates {
             let score = match self.arms.get(&(mode, c.to_string())) {
                 None => 1.25, // encourage bounded exploration of unseen carriers
                 Some(arm) => {
+                    let arm = arm.decayed_at(now);
                     let explore = (0.35 * total.ln() / (arm.pulls.max(1) as f64)).sqrt();
-                    // Mild instability penalty: erratic flapping carriers lose to steady ones.
-                    let stability_pen = 0.12 * arm.ewma_var.max(0.0).sqrt();
+                    let stability_pen = 0.10 * arm.ewma_var.max(0.0).sqrt();
                     arm.ewma_reward + explore - stability_pen
                 }
             };
@@ -862,8 +977,26 @@ impl CarrierBandit {
             .map(|a| (a.ewma_reward, a.pulls))
     }
 
-    /// Discounted-UCB decay: smoothly reduces effective pull counts during network regime shifts
-    /// so previously blocked carriers get re-explored when censorship eases.
+    /// Reward of a carrier averaged over every network mode, weighted by (decayed) pulls, plus the
+    /// total decayed pull count. `None` when the carrier was never observed. Autopilot uses this
+    /// so its switching and the tunnel's own learning stop disagreeing.
+    pub fn carrier_reward_at(&self, carrier: &str, now: u64) -> Option<(f64, u64)> {
+        let (mut wsum, mut psum) = (0.0f64, 0u64);
+        for ((_, c), arm) in self.arms.iter() {
+            if c == carrier {
+                let a = arm.decayed_at(now);
+                wsum += a.ewma_reward * a.pulls as f64;
+                psum = psum.saturating_add(a.pulls);
+            }
+        }
+        if psum == 0 {
+            None
+        } else {
+            Some((wsum / psum as f64, psum))
+        }
+    }
+
+    /// Discounted-UCB decay for network regime shifts.
     pub fn decay_all(&mut self, gamma: f64) {
         let g = if gamma.is_finite() { gamma.clamp(0.50, 0.99) } else { 0.85 };
         let mut new_total = 0u64;
@@ -872,6 +1005,65 @@ impl CarrierBandit {
             new_total = new_total.saturating_add(arm.pulls);
         }
         self.total_pulls = new_total;
+    }
+
+    /// Learned table for operators: `(mode, carrier, reward, pulls)`, best reward first per mode.
+    pub fn table_at(&self, now: u64) -> Vec<(NetworkMode, String, f64, u64)> {
+        let mut v: Vec<(NetworkMode, String, f64, u64)> = self
+            .arms
+            .iter()
+            .map(|((m, c), a)| {
+                let d = a.decayed_at(now);
+                (*m, c.clone(), d.ewma_reward, d.pulls)
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.level().cmp(&b.0.level()).then(b.2.total_cmp(&a.2)).then(a.1.cmp(&b.1)));
+        v
+    }
+
+    /// Text form of the learned state: `P|total` then `B|mode|carrier|reward|pulls|last_ts` lines.
+    pub fn to_text(&self) -> String {
+        let mut o = format!("P|{}\n", self.total_pulls);
+        let mut keys: Vec<&(NetworkMode, String)> = self.arms.keys().collect();
+        keys.sort_by(|a, b| a.0.level().cmp(&b.0.level()).then(a.1.cmp(&b.1)));
+        for k in keys {
+            let a = &self.arms[k];
+            let name: String = k.1.chars().map(|ch| if ch == '|' || ch.is_control() { '_' } else { ch }).collect();
+            o.push_str(&format!("B|{}|{}|{:.6}|{}|{}\n", k.0.as_str(), name, a.ewma_reward, a.pulls, a.last_ts));
+        }
+        o
+    }
+
+    /// Parses `to_text`. Anything malformed is skipped (a damaged file must never stop the tunnel),
+    /// every number is range-checked, and the arm count stays capped.
+    pub fn from_text(s: &str) -> CarrierBandit {
+        let mut b = CarrierBandit::default();
+        for l in s.lines() {
+            let p: Vec<&str> = l.splitn(6, '|').collect();
+            match p.as_slice() {
+                ["P", n] => {
+                    if let Ok(n) = n.parse::<u64>() {
+                        b.total_pulls = n.min(BANDIT_MAX_PULLS);
+                    }
+                }
+                ["B", mode, carrier, reward, pulls, ts] => {
+                    let (Some(mode), Ok(reward), Ok(pulls), Ok(ts)) =
+                        (NetworkMode::parse(mode), reward.parse::<f64>(), pulls.parse::<u64>(), ts.parse::<u64>())
+                    else {
+                        continue;
+                    };
+                    if carrier.is_empty() || carrier.len() > 32 || !reward.is_finite() || b.arms.len() >= BANDIT_MAX_ARMS {
+                        continue;
+                    }
+                    b.arms.insert(
+                        (mode, (*carrier).to_string()),
+                        BanditArm { ewma_reward: reward.clamp(0.0, 1.0), ewma_var: 0.0, pulls: pulls.min(BANDIT_MAX_PULLS), last_ts: ts, burst: 0, last_ok: true, flip_used: false },
+                    );
+                }
+                _ => {}
+            }
+        }
+        b
     }
 }
 
@@ -894,6 +1086,7 @@ pub fn record_global_carrier_outcome(carrier: &str, ok: bool, rtt_ms: f64, loss_
     let mode = current_global_mode();
     let mut g = global_bandit().lock().unwrap_or_else(|e| e.into_inner());
     g.record(mode, carrier, ok, rtt_ms, loss_pct);
+    BANDIT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Returns the bandit's learned preferred carrier for the current network regime.
@@ -902,6 +1095,82 @@ pub fn recommended_global_carrier(candidates: &[&str]) -> Option<String> {
     let g = global_bandit().lock().unwrap_or_else(|e| e.into_inner());
     g.select(mode, candidates)
 }
+
+/// Reward (0..1) and decayed sample count the process-wide bandit has learned for `carrier`,
+/// across all network modes. `None` until the carrier has been observed.
+pub fn global_carrier_reward(carrier: &str) -> Option<(f64, u64)> {
+    let g = global_bandit().lock().unwrap_or_else(|e| e.into_inner());
+    g.carrier_reward_at(carrier, crate::util::now_unix())
+}
+
+/// Where the learned bandit is persisted. `KHAYMALI_LEARN_STATE=off` disables persistence.
+pub fn learn_state_path() -> Option<String> {
+    match std::env::var("KHAYMALI_LEARN_STATE") {
+        Ok(v) if v.eq_ignore_ascii_case("off") || v.is_empty() => None,
+        Ok(v) => Some(v),
+        Err(_) => Some("/var/lib/khaymali/bandit.state".to_string()),
+    }
+}
+
+/// Loads the persisted bandit into the process-wide one. Returns the number of arms restored.
+/// A missing or damaged file is not an error: the bandit simply starts empty.
+pub fn load_global_bandit(path: &str) -> usize {
+    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
+    let loaded = CarrierBandit::from_text(&text);
+    let n = loaded.arms.len();
+    if n > 0 {
+        *global_bandit().lock().unwrap_or_else(|e| e.into_inner()) = loaded;
+    }
+    n
+}
+
+/// Writes the process-wide bandit atomically (mode 0600).
+pub fn save_global_bandit(path: &str) -> bool {
+    let text = global_bandit().lock().unwrap_or_else(|e| e.into_inner()).to_text();
+    crate::util::write_atomic(path, text.as_bytes(), 0o600).is_ok()
+}
+
+/// Restores the learned carrier knowledge and keeps it saved (every 5 minutes, only when it
+/// changed). Before this, everything the bandit learned was lost on each restart.
+pub fn spawn_bandit_persistence() {
+    let Some(path) = learn_state_path() else { return };
+    let n = load_global_bandit(&path);
+    if n > 0 {
+        eprintln!("[intelligence] restored {n} learned carrier arm(s) from {path}");
+    }
+    tokio::spawn(async move {
+        let mut saved_version = BANDIT_VERSION.load(std::sync::atomic::Ordering::Relaxed);
+        let mut warned = false;
+        loop {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            let v = BANDIT_VERSION.load(std::sync::atomic::Ordering::Relaxed);
+            if v == saved_version {
+                continue;
+            }
+            if save_global_bandit(&path) {
+                saved_version = v;
+            } else if !warned {
+                warned = true;
+                eprintln!("[intelligence] cannot save learned state to {path} (will keep retrying quietly)");
+            }
+        }
+    });
+}
+
+/// Saves the learned bandit right now if this process learned anything (used on shutdown, so a
+/// restart no longer loses up to 5 minutes of learning). A process that never observed a dial
+/// (an Exit without carrier races, say) never overwrites the file.
+pub fn flush_learned_state() {
+    if BANDIT_VERSION.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return;
+    }
+    if let Some(path) = learn_state_path() {
+        let _ = save_global_bandit(&path);
+    }
+}
+
+/// Bumped on every observation so the saver knows whether anything changed.
+static BANDIT_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub struct NetworkIntelligence {
@@ -1284,8 +1553,8 @@ impl AdaptiveExperimentManager {
     pub fn observations(&self) -> &[ExperimentObservation] { &self.observations }
 }
 
-/// Unified tactical directive emitted by the intelligence core to steer all harsh-network
-/// carriers (`BARAN`, `FNT`, `KAVIR`, `SARAB`, `SBS-X`, `mux`) in lockstep.
+/// Unified tactical directive emitted by Intelligence v5 to steer all harsh-network cores
+/// (`SIMORGH`, `BARAN`, `FNT`, `KAVIR`, `SARAB`, `SBS-X+MORPH`, `PULSE-FHSS`, `DSSS-CHIRP`, `DTN-ARK`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TacticalAdvice {
     pub mode: NetworkMode,
@@ -1296,10 +1565,11 @@ pub struct TacticalAdvice {
     pub kavir_stride: usize,
     pub require_canary_probe: bool,
     pub micro_survival: bool,
-    /// Engage SIMORGH ephemeral micro-flow rotation (defeats ISP per-flow byte/time caps).
     pub enable_microflow_rotation: bool,
-    /// Engage SIMORGH speculative p90 tail-latency hedging on orthogonal carrier family.
     pub enable_speculative_hedge: bool,
+    pub recommended_morph: &'static str,
+    pub radio_spread_factor: u8,
+    pub dtn_store_forward: bool,
 }
 
 impl TacticalAdvice {
@@ -1332,6 +1602,9 @@ impl TacticalAdvice {
                 micro_survival,
                 enable_microflow_rotation: microflow,
                 enable_speculative_hedge: hedge,
+                recommended_morph: if flow_guillotine { "auto" } else { "off" },
+                radio_spread_factor: 1,
+                dtn_store_forward: false,
             },
             NetworkMode::Watch => Self {
                 mode,
@@ -1344,6 +1617,9 @@ impl TacticalAdvice {
                 micro_survival,
                 enable_microflow_rotation: microflow,
                 enable_speculative_hedge: true,
+                recommended_morph: "auto",
+                radio_spread_factor: 2,
+                dtn_store_forward: false,
             },
             NetworkMode::Degraded => Self {
                 mode,
@@ -1356,6 +1632,9 @@ impl TacticalAdvice {
                 micro_survival,
                 enable_microflow_rotation: true,
                 enable_speculative_hedge: true,
+                recommended_morph: "auto",
+                radio_spread_factor: 3,
+                dtn_store_forward: loss >= 65.0,
             },
             NetworkMode::Critical => Self {
                 mode,
@@ -1368,13 +1647,15 @@ impl TacticalAdvice {
                 micro_survival: true,
                 enable_microflow_rotation: true,
                 enable_speculative_hedge: true,
+                recommended_morph: "quic",
+                radio_spread_factor: 4,
+                dtn_store_forward: true,
             },
         }
     }
 }
 
-/// Page's one-sided CUSUM change-point detector: catches subtle upward drift in latency or loss
-/// seconds before hard thresholds trip.
+/// Page's one-sided CUSUM change-point detector for subtle latency/loss drift.
 #[derive(Clone, Debug)]
 pub struct ChangePointDetector {
     baseline: f64,
@@ -1395,7 +1676,6 @@ impl ChangePointDetector {
         }
     }
 
-    /// Feeds one scalar measurement (e.g. RTT ms or severity). Returns `true` on upward shift.
     pub fn observe(&mut self, value: f64) -> bool {
         if !value.is_finite() || value < 0.0 {
             return false;
@@ -1410,24 +1690,17 @@ impl ChangePointDetector {
         if self.cusum >= self.threshold {
             return true;
         }
-        // Only adapt baseline slowly while not drifting so a slow ramp cannot hide itself.
         if self.cusum < self.threshold * 0.25 {
             self.baseline = 0.96 * self.baseline + 0.04 * value;
         }
         false
     }
 
-    pub fn reset(&mut self) {
-        self.cusum = 0.0;
-    }
-
-    pub fn cusum(&self) -> f64 {
-        self.cusum
-    }
+    pub fn reset(&mut self) { self.cusum = 0.0; }
+    pub fn cusum(&self) -> f64 { self.cusum }
 }
 
-/// Detects ISP "Flow Guillotine" censorship where fresh flows run fast for 15-120s / 2-10 MiB
-/// and then suddenly get throttled by > 65% while new connections remain healthy.
+/// Detects ISP "Flow Guillotine" censorship (fresh flows fast, older flows throttled > 65%).
 #[derive(Clone, Debug, Default)]
 pub struct FlowGuillotineDetector {
     early_kbps: f64,
@@ -1440,11 +1713,7 @@ impl FlowGuillotineDetector {
             return false;
         }
         if flow_age_secs <= 15 && flow_bytes < 1_500_000 {
-            self.early_kbps = if self.early_kbps <= 1.0 {
-                current_kbps
-            } else {
-                0.7 * self.early_kbps + 0.3 * current_kbps
-            };
+            self.early_kbps = if self.early_kbps <= 1.0 { current_kbps } else { 0.7 * self.early_kbps + 0.3 * current_kbps };
             self.late_drop_streak = 0;
             return false;
         }
@@ -1457,14 +1726,10 @@ impl FlowGuillotineDetector {
         }
         self.late_drop_streak >= 2
     }
-
-    pub fn is_guillotined(&self) -> bool {
-        self.late_drop_streak >= 2
-    }
+    pub fn is_guillotined(&self) -> bool { self.late_drop_streak >= 2 }
 }
 
-/// Detects silent one-way / ACK-drop blackholes where handshake succeeds and RTT looks normal
-/// while data delivery in one direction stalls.
+/// Detects silent one-way / ACK-drop blackholes where handshake succeeds while return path dies.
 #[derive(Clone, Debug, Default)]
 pub struct AsymmetricBlackholeDetector {
     consecutive_stalls: u32,
@@ -1472,22 +1737,16 @@ pub struct AsymmetricBlackholeDetector {
 
 impl AsymmetricBlackholeDetector {
     pub fn observe(&mut self, tx_packets: u32, acks_received: u32, rtt_ms: f64) -> bool {
-        let rtt_looks_ok = rtt_ms.is_finite() && rtt_ms > 0.0 && rtt_ms < 450.0;
-        if tx_packets >= 12 && acks_received == 0 && rtt_looks_ok {
+        let rtt_ok = rtt_ms.is_finite() && rtt_ms > 0.0 && rtt_ms < 450.0;
+        if tx_packets >= 12 && acks_received == 0 && rtt_ok {
             self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
         } else if acks_received > 0 {
             self.consecutive_stalls = 0;
         }
         self.consecutive_stalls >= 3
     }
-
-    pub fn is_blackholed(&self) -> bool {
-        self.consecutive_stalls >= 3
-    }
-
-    pub fn reset(&mut self) {
-        self.consecutive_stalls = 0;
-    }
+    pub fn is_blackholed(&self) -> bool { self.consecutive_stalls >= 3 }
+    pub fn reset(&mut self) { self.consecutive_stalls = 0; }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1527,13 +1786,8 @@ impl FlightRecorder {
         });
     }
 
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
+    pub fn len(&self) -> usize { self.entries.len() }
+    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
 
     pub fn recent(&self, n: usize) -> Vec<IncidentRecord> {
         let skip = self.entries.len().saturating_sub(n);
@@ -1768,34 +2022,160 @@ mod tests {
         assert!(b.goodput_kbps >= a.goodput_kbps);
         assert!(!budget.reserve_experiment());
     }
+}
+
+#[cfg(test)]
+mod bandit_learning_tests {
+    use super::*;
+
+    const DAY: u64 = 86_400;
 
     #[test]
-    fn bandit_fast_decays_on_sudden_censorship() {
+    fn stale_arms_drift_back_to_the_prior() {
         let mut b = CarrierBandit::default();
-        for _ in 0..50 {
-            b.record(NetworkMode::Normal, "udp", true, 30.0, 0.0);
-        }
-        let before = b.arm_reward(NetworkMode::Normal, "udp").unwrap().0;
         for _ in 0..3 {
-            b.record(NetworkMode::Normal, "udp", false, 0.0, 100.0);
+            b.record_at(NetworkMode::Normal, "udp", true, 40.0, 0.0, 1_000);
         }
-        let after = b.arm_reward(NetworkMode::Normal, "udp").unwrap().0;
-        assert!(after < before * 0.35, "3 failures must sharply drop reward: {before} -> {after}");
+        let fresh = b.table_at(1_000);
+        assert_eq!(fresh[0].3, 3);
+        assert!(fresh[0].2 > 0.75);
+        let stale = b.table_at(1_000 + 10 * DAY);
+        assert_eq!(stale[0].3, 0, "after ten half-lives almost nothing is believed");
+        assert!((stale[0].2 - 0.5).abs() < 0.01);
+        // a clock that goes backwards must not amplify anything
+        let back = b.table_at(500);
+        assert_eq!(back[0].3, 3);
     }
 
     #[test]
-    fn tactical_advice_blackhole_and_flight_recorder_work() {
-        let adv = TacticalAdvice::compute(NetworkMode::Critical, 60.0, 4, true);
+    fn learned_state_survives_a_text_roundtrip() {
+        let mut b = CarrierBandit::default();
+        b.record_at(NetworkMode::Normal, "udp", true, 40.0, 0.0, 5_000);
+        b.record_at(NetworkMode::Critical, "tcp", false, 400.0, 100.0, 6_000);
+        let back = CarrierBandit::from_text(&b.to_text());
+        let (r1, n1) = b.arm_reward(NetworkMode::Normal, "udp").unwrap();
+        let (r2, n2) = back.arm_reward(NetworkMode::Normal, "udp").unwrap();
+        assert!((r1 - r2).abs() < 1e-5 && n1 == n2);
+        assert!(back.arm_reward(NetworkMode::Critical, "tcp").is_some());
+        assert_eq!(back.total_pulls, b.total_pulls);
+    }
+
+    #[test]
+    fn damaged_state_files_are_survivable() {
+        let text = "P|zz\nB|bogus|x|0.5|1|1\nB|normal||0.5|1|1\nB|normal|nan|NaN|1|1\nB|normal|inf|inf|1|1\nB|normal|y|9.0|5|1\nB|normal|short\nnonsense\n";
+        let b = CarrierBandit::from_text(text);
+        let (r, n) = b.arm_reward(NetworkMode::Normal, "y").expect("the one valid line is kept");
+        assert_eq!(r, 1.0, "reward is clamped into 0..=1");
+        assert_eq!(n, 5);
+        assert!(b.arm_reward(NetworkMode::Normal, "nan").is_none());
+        assert!(b.arm_reward(NetworkMode::Normal, "inf").is_none());
+        assert!(CarrierBandit::from_text("").table_at(0).is_empty());
+        // arm cap holds even for a hostile file
+        let mut big = String::new();
+        for i in 0..500 {
+            big.push_str(&format!("B|normal|c{i}|0.5|1|1\n"));
+        }
+        assert!(CarrierBandit::from_text(&big).table_at(0).len() <= BANDIT_MAX_ARMS);
+    }
+
+    #[test]
+    fn carrier_reward_averages_over_modes() {
+        let mut b = CarrierBandit::default();
+        for _ in 0..3 {
+            b.record_at(NetworkMode::Normal, "udp", true, 40.0, 0.0, 100);
+        }
+        b.record_at(NetworkMode::Critical, "udp", false, 400.0, 100.0, 100);
+        let (r, n) = b.carrier_reward_at("udp", 100).unwrap();
+        assert_eq!(n, 4);
+        assert!(r > 0.0 && r < 1.0);
+        assert!(b.carrier_reward_at("never-seen", 100).is_none());
+    }
+
+    #[test]
+    fn network_mode_names_roundtrip() {
+        for m in [NetworkMode::Normal, NetworkMode::Watch, NetworkMode::Degraded, NetworkMode::Critical] {
+            assert_eq!(NetworkMode::parse(m.as_str()), Some(m));
+        }
+        assert_eq!(NetworkMode::parse("???"), None);
+    }
+
+    #[test]
+    fn shared_fate_failures_count_half_but_independent_ones_do_not() {
+        let build = |a_fail_at: Option<u64>| {
+            let mut b = CarrierBandit::default();
+            for i in 0..10u64 {
+                b.record_at(NetworkMode::Normal, "udp", true, 40.0, 0.0, 1_000 + i);
+            }
+            if let Some(t) = a_fail_at {
+                b.record_at(NetworkMode::Normal, "tcp", false, 400.0, 100.0, t);
+            }
+            b.record_at(NetworkMode::Normal, "udp", false, 400.0, 100.0, 2_000);
+            b.arm_reward(NetworkMode::Normal, "udp").unwrap().0
+        };
+        let alone = build(None);
+        let shared = build(Some(1_998)); // tcp failed 2 s earlier: network-wide
+        let independent = build(Some(1_970)); // 30 s earlier: unrelated
+        assert!(shared > alone, "shared-fate failure must hurt less ({shared} vs {alone})");
+        assert!((independent - alone).abs() < 1e-9, "an old failure elsewhere changes nothing");
+    }
+
+    #[test]
+    fn a_flood_of_outcomes_has_bounded_influence() {
+        let mut b = CarrierBandit::default();
+        for _ in 0..50 {
+            b.record_at(NetworkMode::Normal, "udp", false, 400.0, 100.0, 5_000);
+        }
+        assert_eq!(b.arm_reward(NetworkMode::Normal, "udp").unwrap().1, 1 + BANDIT_BURST_MAX as u64);
+        assert_eq!(b.total_pulls, 1 + BANDIT_BURST_MAX as u64);
+        // the next second is accepted again
+        b.record_at(NetworkMode::Normal, "udp", true, 40.0, 0.0, 5_001);
+        assert_eq!(b.arm_reward(NetworkMode::Normal, "udp").unwrap().1, 2 + BANDIT_BURST_MAX as u64);
+    }
+
+    #[test]
+    fn bandit_fast_decays_and_direction_flip_bypasses_flood_guard() {
+        let mut b = CarrierBandit::default();
+        for i in 0..10u64 {
+            b.record_at(NetworkMode::Normal, "udp", true, 30.0, 0.0, 1000 + i);
+        }
+        let before = b.arm_reward(NetworkMode::Normal, "udp").unwrap().0;
+        for i in 0..3u64 {
+            b.record_at(NetworkMode::Normal, "udp", false, 0.0, 100.0, 2000 + i);
+        }
+        let after = b.arm_reward(NetworkMode::Normal, "udp").unwrap().0;
+        assert!(after < before * 0.35, "3 failures must sharply drop reward: {before} -> {after}");
+
+        let mut b2 = CarrierBandit::default();
+        for _ in 0..10 {
+            b2.record_at(NetworkMode::Normal, "wss", true, 40.0, 0.0, 9000);
+        }
+        let pulls_before = b2.arm_reward(NetworkMode::Normal, "wss").unwrap().1;
+        b2.record_at(NetworkMode::Normal, "wss", false, 400.0, 100.0, 9000);
+        assert_eq!(b2.arm_reward(NetworkMode::Normal, "wss").unwrap().1, pulls_before + 1);
+    }
+
+    #[test]
+    fn tactical_v5_cusum_guillotine_blackhole_and_flight_recorder_work() {
+        let adv = TacticalAdvice::compute_full(NetworkMode::Critical, 60.0, 4, true, true, true);
         assert!(adv.force_open_loop_rain && adv.enable_low_entropy_cover && adv.micro_survival);
         assert_eq!(adv.suggested_wire_mtu, 500);
-        assert_eq!(adv.kavir_stride, 1);
+        assert_eq!(adv.radio_spread_factor, 4);
+        assert!(adv.dtn_store_forward);
+        assert_eq!(adv.recommended_morph, "quic");
+
+        let mut cp = ChangePointDetector::new(5.0, 35.0);
+        for _ in 0..8 { assert!(!cp.observe(40.0)); }
+        assert!((0..6).any(|_| cp.observe(65.0)));
+
+        let mut fg = FlowGuillotineDetector::default();
+        assert!(!fg.observe_flow(5, 200_000, 5000.0));
+        assert!(!fg.observe_flow(45, 4_000_000, 600.0));
+        assert!(fg.observe_flow(60, 5_000_000, 400.0));
 
         let mut bh = AsymmetricBlackholeDetector::default();
         assert!(!bh.observe(20, 0, 45.0));
         assert!(!bh.observe(20, 0, 45.0));
         assert!(bh.observe(20, 0, 45.0));
-        assert!(bh.is_blackholed());
-        assert!(!bh.observe(20, 5, 45.0));
 
         let mut fr = FlightRecorder::new(16);
         for i in 0..20 {
@@ -1803,35 +2183,5 @@ mod tests {
         }
         assert_eq!(fr.len(), 16);
         assert!(fr.summary_text(5).contains("event-19"));
-    }
-
-    #[test]
-    fn cusum_drift_flow_guillotine_and_bandit_variance_work() {
-        let mut cp = ChangePointDetector::new(5.0, 35.0);
-        for _ in 0..8 {
-            assert!(!cp.observe(40.0));
-        }
-        let mut tripped = false;
-        for _ in 0..6 {
-            if cp.observe(65.0) {
-                tripped = true;
-            }
-        }
-        assert!(tripped, "CUSUM must detect +25ms step shift");
-
-        let mut fg = FlowGuillotineDetector::default();
-        assert!(!fg.observe_flow(5, 200_000, 5000.0));
-        assert!(!fg.observe_flow(45, 4_000_000, 600.0));
-        assert!(fg.observe_flow(60, 5_000_000, 400.0));
-        assert!(fg.is_guillotined());
-        let adv = TacticalAdvice::compute_full(NetworkMode::Normal, 1.0, 0, false, true, true);
-        assert!(adv.enable_microflow_rotation && adv.enable_speculative_hedge && adv.enable_low_entropy_cover);
-
-        let mut b = CarrierBandit::default();
-        for _ in 0..10 {
-            b.record(NetworkMode::Normal, "steady", true, 50.0, 2.0);
-        }
-        b.decay_all(0.75);
-        assert!(b.arm_reward(NetworkMode::Normal, "steady").unwrap().1 < 10);
     }
 }

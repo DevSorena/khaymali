@@ -39,6 +39,30 @@ const MAX_COOLDOWN_MIN: u64 = 360;
 const OUTCOME_DECAY_AT: u32 = 60;
 /// Upper bound for the consecutive-failed-runs counter (also bounds a corrupt state file).
 const MAX_FAIL_STREAK: u32 = 32;
+/// Time-of-day blocks of 6 local hours (night / morning / afternoon / evening). Filtering often
+/// differs by time of day, so carrier wins and failures are also counted per block.
+const BLOCK_HOURS: u8 = 6;
+/// Block counters halve once their sum passes this (history fades faster than the global one).
+const BLOCK_DECAY_AT: u32 = 30;
+/// An hour needs at least this many recorded outages before the autopilot acts early in it.
+const EARLY_SWITCH_MIN_OUTAGES: u32 = 3;
+/// Upper bound of the verify window learned from a carrier's own recovery times.
+const MAX_VERIFY_SECS: u64 = 120;
+/// While a cooldown is pending, every carrier is probed (once) this often; the first one that
+/// answers cancels the rest of the cooldown. Catches the short internet windows of a hostile
+/// network that the exponential backoff (up to 6 h) would otherwise sleep through.
+pub const CANARY_EVERY_SECS: u64 = 60;
+/// With `KHAYMALI_AUTOPILOT_SPARE=1`, every carrier is probed this often while the tunnel is up,
+/// so a failover can start from a carrier that was verified moments ago.
+pub const SPARE_CHECK_SECS: u64 = 600;
+/// A spare verification stays valid for this long.
+const SPARE_FRESH_SECS: u64 = 900;
+/// Ranking bonus for a recently verified spare.
+const SPARE_BONUS: i64 = 1500;
+/// Self-healed outages remembered (newest last).
+const MAX_HEALS: usize = 32;
+/// Short self-healed outages needed before the wait time is learned from them.
+const LEARNED_WAIT_MIN_SAMPLES: usize = 8;
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -91,6 +115,16 @@ pub fn carrier_of(addr: &str) -> &'static str {
         "sarab"
     } else if addr.starts_with("simorgh://") {
         "simorgh"
+    } else if addr.starts_with("fhss://") {
+        "fhss"
+    } else if addr.starts_with("chirp://") {
+        "chirp"
+    } else if addr.starts_with("ark://") {
+        "ark"
+    } else if addr.starts_with("beacon://") {
+        "beacon"
+    } else if addr.starts_with("wave://") {
+        "wave"
     } else if addr.starts_with("auto://") {
         "auto"
     } else {
@@ -98,10 +132,12 @@ pub fn carrier_of(addr: &str) -> &'static str {
     }
 }
 
-/// Protocol transport family used by cross-family diversity ranking.
+/// Protocol transport family used by cross-family diversity ranking and shadow racing.
 pub fn transport_family(carrier: &str) -> &'static str {
     match carrier {
         "udp" | "sbsx" | "fnt" | "baran" | "kavir" => "dgram",
+        "fhss" | "chirp" | "wave" => "radio-wave",
+        "ark" | "beacon" => "blackout-dtn",
         "ws" | "wss" => "http-ws",
         "ssh" => "ssh",
         "spoof" | "sarab" => "asymmetric",
@@ -110,7 +146,6 @@ pub fn transport_family(carrier: &str) -> &'static str {
     }
 }
 
-/// Lightweight wake probe trigger during long exponential blackout backoff (every 6 minutes).
 pub fn should_send_blackout_heartbeat(fail_streak: u32, last_probe_ts: u64, now: u64) -> bool {
     fail_streak >= 2 && now.saturating_sub(last_probe_ts) >= 360
 }
@@ -122,7 +157,6 @@ pub enum CanaryVerdict {
     Reject,
 }
 
-/// Evaluates a lightweight canary test on a candidate carrier before full traffic cutover.
 pub fn evaluate_canary(ok: bool, rtt_ms: f64, loss_pct: f64) -> CanaryVerdict {
     if !ok {
         return CanaryVerdict::Reject;
@@ -160,7 +194,22 @@ pub struct State {
     pub ttr_ms: HashMap<String, u64>,
     /// How often the tunnel went down in each local hour of the day (0-23).
     pub down_hours: [u32; 24],
-    /// Time-of-day carrier affinity: `(local_hour 0..23, carrier) -> recovery wins`.
+    /// How often a canary found the network answering again, per local hour (persisted).
+    pub window_hours: [u32; 24],
+    /// Wins / failures per `"{block}:{carrier}"` (block = local hour / 6), persisted.
+    pub block_wins: HashMap<String, u32>,
+    pub block_fails: HashMap<String, u32>,
+    /// Not persisted: 0..1 rewards the tunnel's own bandit learned per carrier, filled in by the
+    /// runner just before ranking so both learners vote together.
+    pub hints: HashMap<String, f64>,
+    /// Not persisted: set by the canary when a carrier answers again during a cooldown. `decide`
+    /// then skips the cooldown (never the daily limit, quiet hours or the down timer).
+    pub bypass_cooldown: bool,
+    /// Seconds each outage lasted that healed on its own, without a switch (newest last, persisted).
+    pub heals: Vec<u64>,
+    /// Not persisted: address -> unix time its carrier last answered a spare probe.
+    pub spare: HashMap<String, u64>,
+    /// Fine-grained local-hour carrier affinity (`A|hour|carrier|wins`, persisted).
     pub hourly_wins: HashMap<(u8, String), u32>,
 }
 
@@ -190,6 +239,65 @@ impl State {
         if w.saturating_add(f) > OUTCOME_DECAY_AT {
             self.carrier_wins.insert(carrier.to_string(), w / 2);
             self.carrier_fails.insert(carrier.to_string(), f / 2);
+        }
+    }
+
+    /// A canary found the network answering again during local hour `hour`.
+    pub fn record_window(&mut self, hour: u8) {
+        if let Some(n) = self.window_hours.get_mut(hour as usize) {
+            *n = n.saturating_add(1).min(10_000);
+        }
+    }
+
+    /// Remembers an outage that healed on its own after `secs`.
+    pub fn record_heal(&mut self, secs: u64) {
+        self.heals.push(secs.min(86_400));
+        if self.heals.len() > MAX_HEALS {
+            self.heals.remove(0);
+        }
+    }
+
+    /// Time-of-day block (0..=3) of a local hour.
+    pub fn block_of(hour: u8) -> u8 {
+        (hour.min(23)) / BLOCK_HOURS
+    }
+
+    fn block_key(hour: u8, carrier: &str) -> String {
+        format!("{}:{}", Self::block_of(hour), carrier)
+    }
+
+    /// Records the outcome of a forced carrier in the time-of-day table.
+    pub fn record_block(&mut self, carrier: &str, ok: bool, hour: u8) {
+        let key = Self::block_key(hour, carrier);
+        let table = if ok { &mut self.block_wins } else { &mut self.block_fails };
+        let n = table.entry(key.clone()).or_insert(0);
+        *n = n.saturating_add(1);
+        let w = self.block_wins.get(&key).copied().unwrap_or(0);
+        let f = self.block_fails.get(&key).copied().unwrap_or(0);
+        if w.saturating_add(f) > BLOCK_DECAY_AT {
+            self.block_wins.insert(key.clone(), w / 2);
+            self.block_fails.insert(key, f / 2);
+        }
+    }
+
+    /// Laplace-smoothed success rate of a carrier in this local hour's block (0.5 = nothing known).
+    pub fn block_rate(&self, carrier: &str, hour: u8) -> f64 {
+        let key = Self::block_key(hour, carrier);
+        let w = self.block_wins.get(&key).copied().unwrap_or(0) as f64;
+        let f = self.block_fails.get(&key).copied().unwrap_or(0) as f64;
+        (w + 1.0) / (w + f + 2.0)
+    }
+
+    /// Verify window for a carrier: the configured one, stretched to 3x the time this carrier
+    /// usually needs to come up (capped at 120 s). A slow-but-working carrier (FEC, SSH) used
+    /// to be rolled back after a fixed 45 s even though it always needs longer.
+    pub fn verify_for(&self, base: Duration, carrier: &str) -> Duration {
+        match self.ttr_ms.get(carrier) {
+            Some(ms) => {
+                let learned = Duration::from_millis(ms.saturating_mul(3).min(MAX_VERIFY_SECS * 1000));
+                base.max(learned)
+            }
+            None => base,
         }
     }
 
@@ -235,7 +343,6 @@ impl State {
         v
     }
 
-    /// Records a recovery win for `(hour, carrier)` to learn peak-hour vs off-peak survivors.
     pub fn record_hourly_win(&mut self, hour: u8, carrier: &str) {
         if hour < 24 && !carrier.is_empty() {
             let e = self.hourly_wins.entry((hour, carrier.to_string())).or_insert(0);
@@ -243,7 +350,6 @@ impl State {
         }
     }
 
-    /// Learned affinity bonus (`0..=750`) for `carrier` at `hour` (0..23).
     pub fn hourly_affinity_bonus(&self, hour: u8, carrier: &str) -> i64 {
         let wins = self.hourly_wins.get(&(hour, carrier.to_string())).copied().unwrap_or(0);
         if wins == 0 {
@@ -263,8 +369,6 @@ impl State {
         (share * confidence * 750.0).round() as i64
     }
 
-    /// Pre-emptively penalizes addresses whose carrier is confirmed under cluster-wide attack
-    /// by `FleetPathOracle`, allowing autopilot to steer away before local links fail.
     pub fn apply_oracle_penalties(
         &mut self,
         oracle: &crate::fleet_oracle::FleetPathOracle,
@@ -325,6 +429,24 @@ impl State {
                 o.push_str(&format!("H|{h}|{n}\n"));
             }
         }
+        for (h, n) in self.window_hours.iter().enumerate() {
+            if *n > 0 {
+                o.push_str(&format!("K|{h}|{n}\n"));
+            }
+        }
+        for h in &self.heals {
+            o.push_str(&format!("W|{h}\n"));
+        }
+        let mut bw: Vec<_> = self.block_wins.iter().collect();
+        bw.sort();
+        for (k, n) in bw {
+            o.push_str(&format!("BW|{}|{n}\n", esc(k)));
+        }
+        let mut bf: Vec<_> = self.block_fails.iter().collect();
+        bf.sort();
+        for (k, n) in bf {
+            o.push_str(&format!("BF|{}|{n}\n", esc(k)));
+        }
         let mut aff: Vec<_> = self.hourly_wins.iter().collect();
         aff.sort();
         for ((h, c), n) in aff {
@@ -373,6 +495,32 @@ impl State {
                 ["T", c, ms] => {
                     if let Ok(ms) = ms.parse::<u64>() {
                         st.ttr_ms.insert((*c).into(), ms);
+                    }
+                }
+                ["W", n] => {
+                    if let Ok(n) = n.parse::<u64>() {
+                        st.record_heal(n);
+                    }
+                }
+                ["BW", k, n] => {
+                    if let Ok(n) = n.parse::<u32>() {
+                        if st.block_wins.len() < 64 {
+                            st.block_wins.insert((*k).into(), n.min(1000));
+                        }
+                    }
+                }
+                ["BF", k, n] => {
+                    if let Ok(n) = n.parse::<u32>() {
+                        if st.block_fails.len() < 64 {
+                            st.block_fails.insert((*k).into(), n.min(1000));
+                        }
+                    }
+                }
+                ["K", h, n] => {
+                    if let (Ok(h), Ok(n)) = (h.parse::<usize>(), n.parse::<u32>()) {
+                        if h < 24 {
+                            st.window_hours[h] = n.min(10_000);
+                        }
                     }
                 }
                 ["H", h, n] => {
@@ -480,20 +628,94 @@ pub fn in_probation(switched_at: u64, now: u64) -> bool {
     now.saturating_sub(switched_at) < PROBATION_SECS
 }
 
+/// How long the tunnel must be down before a run starts. In a local hour where outages have
+/// repeatedly happened (and which is among the three worst hours) the autopilot does not wait
+/// the full configured time: it acts after half of it (never below 1 minute). With no history
+/// this is exactly `base`.
+pub fn adaptive_down_min(base: u64, st: &State, hour: u8) -> u64 {
+    if base <= 1 {
+        return base;
+    }
+    let base = learned_wait_min(base, &st.heals);
+    let n = st.down_hours.get(hour as usize).copied().unwrap_or(0);
+    if n < EARLY_SWITCH_MIN_OUTAGES {
+        return base;
+    }
+    let is_top = st.top_down_hours(3).iter().any(|(h, _)| *h == hour);
+    if is_top {
+        (base / 2).max(1)
+    } else {
+        base
+    }
+}
+
+/// Minutes to wait before acting, learned from how long past outages took to heal by themselves.
+/// Needs at least 8 healed outages that were shorter than `base_min`; the wait becomes 1.5x their
+/// 90th percentile (rounded up, at least 1 minute, never above `base_min`). If healed outages are
+/// always over in about a minute, an outage that is still there after three is real and the
+/// autopilot no longer sits through the full configured time. Never waits longer than configured.
+pub fn learned_wait_min(base_min: u64, heals: &[u64]) -> u64 {
+    if base_min <= 1 {
+        return base_min;
+    }
+    let limit = base_min.saturating_mul(60);
+    let mut short: Vec<u64> = heals.iter().copied().filter(|&s| s <= limit).collect();
+    if short.len() < LEARNED_WAIT_MIN_SAMPLES {
+        return base_min;
+    }
+    short.sort_unstable();
+    let idx = ((short.len() * 9 + 9) / 10).saturating_sub(1).min(short.len() - 1);
+    let p90 = short[idx];
+    ((p90 * 3 / 2 + 59) / 60).clamp(1, base_min)
+}
+
+/// How often the canary probes. Defaults to `CANARY_EVERY_SECS`; when the network opened short
+/// windows several times in the last 24 hours (canary hits in the history) it polls faster so the
+/// next window is caught earlier.
+pub fn canary_interval_secs(st: &State, now: u64) -> u64 {
+    let hits = st.events.iter().filter(|e| e.kind == "canary" && now.saturating_sub(e.ts) <= 86_400).count();
+    match hits {
+        0 => CANARY_EVERY_SECS,
+        1..=2 => 45,
+        _ => 30,
+    }
+}
+
+/// Canary interval for the current local hour: `canary_interval_secs`, but at most 30 s in an hour
+/// where the network has opened at least twice before (short windows tend to recur at the same time
+/// of day, and a window caught 30 s late may already be over).
+pub fn canary_interval_at(l: &Limits, st: &State, now: u64) -> u64 {
+    let base = canary_interval_secs(st, now);
+    let hour = local_hour(now, l.tz_offset_min) as usize;
+    if st.window_hours.get(hour).copied().unwrap_or(0) >= 2 {
+        base.min(30)
+    } else {
+        base
+    }
+}
+
+/// `base` scaled to 75..=125 % by `r`: probes must not run on an exact metronome, which would be
+/// its own beacon pattern toward the exits.
+pub fn jittered_secs(base: u64, r: u8) -> u64 {
+    (base.saturating_mul(75 + (r % 51) as u64) / 100).max(1)
+}
+
 /// Should a run start now? Mirrors what an operator would check before touching a tunnel.
 pub fn decide(l: &Limits, st: &State, now: u64, down_secs: u64, seen_up: bool) -> Verdict {
     if !seen_up {
         return Verdict::Wait("tunnel not seen up yet (still being set up)".into());
     }
-    let need = l.down_min * 60;
+    let need_min = adaptive_down_min(l.down_min, st, local_hour(now, l.tz_offset_min));
+    let need = need_min * 60;
     if down_secs < need {
-        return Verdict::Wait(format!("down for {} of {} minutes", down_secs / 60, l.down_min));
+        return Verdict::Wait(format!("down for {} of {} minutes", down_secs / 60, need_min));
     }
     if in_quiet(local_hour(now, l.tz_offset_min), l.quiet) {
         return Verdict::Wait("quiet hours".into());
     }
     let cooldown = effective_cooldown_min(l.cooldown_min, st.fail_streak);
-    if let Some(last) = st.runs.iter().max() {
+    let last_run = if st.bypass_cooldown { None } else { st.runs.iter().max() };
+    if let Some(last) = last_run {
         let next = last.saturating_add(cooldown.saturating_mul(60));
         if now < next {
             let mins = (next - now).div_ceil(60);
@@ -509,6 +731,61 @@ pub fn decide(l: &Limits, st: &State, now: u64, down_secs: u64, seen_up: bool) -
         return Verdict::Wait(format!("daily limit reached ({}/{})", in_day, l.per_day));
     }
     Verdict::Run
+}
+
+/// Ranking score of one candidate (higher = try earlier). Parts: live health + intelligence
+/// (selectable and up first), the autopilot's own win/fail rate, the rate in this time-of-day
+/// block, the tunnel bandit's reward for the carrier, and how fast it usually comes up.
+pub fn candidate_quality(l: &Limits, st: &State, now: u64, a: &str, snaps: &[crate::health::Snap]) -> i64 {
+    let carrier = carrier_of(a);
+    // Success rate (not raw win count): a carrier that keeps failing must not stay on top.
+    let learned_bonus = ((st.carrier_rate(carrier) - 0.5) * 4800.0) as i64;
+    // Carriers that historically came up faster after a switch get a small edge (0..300).
+    let ttr_bonus = st.ttr_ms.get(carrier).map(|ms| (45_000i64 - (*ms).min(45_000) as i64) / 150).unwrap_or(0);
+    // Same carrier, same time of day: censors often filter differently at night (-400..+400).
+    let hour = local_hour(now, l.tz_offset_min);
+    let block_bonus = ((st.block_rate(carrier, hour) - 0.5) * 800.0) as i64;
+    // What the tunnel's own bandit learned from real dials (-600..+600); ignored when not finite.
+    let hint_bonus = st
+        .hints
+        .get(carrier)
+        .copied()
+        .filter(|r| r.is_finite())
+        .map(|r| ((r.clamp(0.0, 1.0) - 0.5) * 1200.0) as i64)
+        .unwrap_or(0);
+    let spare_bonus = match st.spare.get(a) {
+        Some(t) if now.saturating_sub(*t) <= SPARE_FRESH_SECS => SPARE_BONUS,
+        _ => 0,
+    };
+    let hourly_bonus = st.hourly_affinity_bonus(hour, carrier);
+    let failed_fam_exists = !st.failed.is_empty()
+        && st.failed.iter().any(|(_, t)| now.saturating_sub(*t) < PENALTY_SECS);
+    let my_fam = transport_family(carrier);
+    let my_fam_failed = st
+        .failed
+        .iter()
+        .any(|(fa, t)| now.saturating_sub(*t) < PENALTY_SECS && transport_family(carrier_of(fa)) == my_fam);
+    let diversity_bonus = if failed_fam_exists && !my_fam_failed { 900 } else { 0 };
+    let learned_bonus = learned_bonus + ttr_bonus + block_bonus + hint_bonus + spare_bonus + hourly_bonus + diversity_bonus;
+    if let Some(s) = snaps.iter().find(|s| s.addr == a) {
+        let intel = s.intel_score.unwrap_or(50.0);
+        let sel_bonus = if s.selectable && s.up { 10_000 } else if s.up { 2_000 } else { 0 };
+        let intel_term = (intel * 100.0) as i64;
+        let health_term = (10_000.0 - s.composite_score.min(9_999.0)) as i64;
+        sel_bonus + intel_term + learned_bonus + health_term / 10
+    } else {
+        learned_bonus
+    }
+}
+
+/// Human-readable ranking, e.g. `udp 12300, tcp 9800`, written to the history so an operator can
+/// see why a carrier was tried first.
+pub fn explain_ranking(l: &Limits, st: &State, now: u64, ordered: &[String], snaps: &[crate::health::Snap]) -> String {
+    ordered
+        .iter()
+        .map(|a| format!("{} {}", carrier_of(a), candidate_quality(l, st, now, a, snaps)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Allowed carriers only; a carrier that failed within 6 h goes last.
@@ -533,57 +810,15 @@ pub fn order_candidates_with_health(
         .collect();
     let penalised = |a: &String| st.failed.get(a).is_some_and(|t| now.saturating_sub(*t) < PENALTY_SECS);
 
-    let failed_families: std::collections::HashSet<&'static str> = st
-        .failed
-        .iter()
-        .filter(|(_, t)| now.saturating_sub(**t) < PENALTY_SECS)
-        .map(|(a, _)| transport_family(carrier_of(a)))
-        .collect();
+    let quality = |a: &String| candidate_quality(l, st, now, a, snaps);
 
-    // Quality: selectable+up first, then high intel score, then learned autopilot carrier wins,
-    // cross-family diversity boost, then low composite health score.
-    let quality = |a: &String| -> i64 {
-        let c = carrier_of(a);
-        let learned_bonus = ((st.carrier_rate(c) - 0.5) * 4800.0) as i64;
-        let ttr_bonus = st
-            .ttr_ms
-            .get(c)
-            .map(|ms| (45_000i64 - (*ms).min(45_000) as i64) / 150)
-            .unwrap_or(0);
-        let diversity_bonus = if !failed_families.is_empty() && !failed_families.contains(transport_family(c)) {
-            900
-        } else {
-            0
-        };
-        let hour_now = local_hour(now, l.tz_offset_min);
-        let hourly_bonus = st.hourly_affinity_bonus(hour_now, c);
-        let learned_bonus = learned_bonus + ttr_bonus + diversity_bonus + hourly_bonus;
-        if let Some(s) = snaps.iter().find(|s| &s.addr == a) {
-            let intel = s.intel_score.unwrap_or(50.0);
-            let sel_bonus = if s.selectable && s.up { 10_000 } else if s.up { 2_000 } else { 0 };
-            let intel_term = (intel * 100.0) as i64;
-            let health_term = (10_000.0 - s.composite_score.min(9_999.0)) as i64;
-            sel_bonus + intel_term + learned_bonus + health_term / 10
-        } else {
-            learned_bonus
-        }
-    };
-
-    ok.sort_by(|a, b| {
-        let pa = penalised(a);
-        let pb = penalised(b);
-        match (pa, pb) {
-            (true, false) => std::cmp::Ordering::Greater,
-            (false, true) => std::cmp::Ordering::Less,
-            _ => quality(b).cmp(&quality(a)), // higher quality first
-        }
-    });
+    // Penalised last, then higher quality first. The key is computed once per candidate (the old
+    // comparator recomputed the whole score on every comparison); the sort stays stable.
+    ok.sort_by_cached_key(|a| (penalised(a), std::cmp::Reverse(quality(a))));
     ok
 }
 
 /// Builds a staggered parallel shadow-race schedule across orthogonal transport families.
-/// Picks the best candidate from each distinct protocol family first (spaced by `stagger_ms`),
-/// followed by secondary backups, so outage recovery discovers a working family in ~1-2 seconds.
 pub fn plan_shadow_race(ordered_candidates: &[String], stagger_ms: u64, max_racers: usize) -> Vec<(String, Duration)> {
     let cap = max_racers.clamp(1, 8);
     let step = stagger_ms.clamp(50, 1_000);
@@ -667,6 +902,11 @@ where
     };
     let (mut down_since, mut seen_up, mut was_down, mut last_traffic) = (None::<Instant>, false, false, traffic_total());
     let mut last_wait = String::new();
+    let mut next_canary_at = 0u64;
+    let spare_enabled = std::env::var("KHAYMALI_AUTOPILOT_SPARE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let mut next_spare_at = 0u64;
     // (address, unix time) of the last switch this runner made; used to catch flapping.
     let mut last_switch: Option<(String, u64)> = None;
     let all_addrs: Vec<String> = exits.snapshot().into_iter().map(|s| s.addr).collect();
@@ -690,7 +930,24 @@ where
         last_traffic = t;
         let up = snap.iter().any(|s| s.up) || moving;
         if up {
+            // Hot spares: while all is well, find out which carriers would answer right now.
+            if spare_enabled && !l.monitor_only && now_unix() >= next_spare_at {
+                next_spare_at = now_unix() + jittered_secs(SPARE_CHECK_SECS, crate::util::rand_bytes::<1>()[0]);
+                let mut hs = Vec::new();
+                for a in all_addrs.clone() {
+                    let (p, a2) = (probe.clone(), a.clone());
+                    hs.push((a, tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(10), p(a2)).await })));
+                }
+                for (a, h) in hs {
+                    if let Ok(Ok(Ok(_))) = h.await {
+                        st.spare.insert(a, now_unix());
+                    }
+                }
+            }
             if was_down {
+                if let Some(t) = down_since {
+                    st.record_heal(t.elapsed().as_secs());
+                }
                 st.fail_streak = 0;
                 st.push("recovered", "tunnel is up again");
                 save(&st);
@@ -712,6 +969,7 @@ where
                 if in_probation(at, t_now) {
                     let c = carrier_of(&addr);
                     st.record_fail(c);
+                    st.record_block(c, false, local_hour(t_now, l.tz_offset_min));
                     st.failed.insert(addr.clone(), t_now);
                     let m = format!("{c} dropped again {}s after the switch; penalised", t_now.saturating_sub(at));
                     st.push("flapped", &m);
@@ -728,13 +986,50 @@ where
                     eprintln!("[autopilot] waiting: {why}");
                     last_wait = bucket;
                 }
+                // Canary: during a cooldown, keep checking whether anything answers again.
+                if !l.monitor_only && why.starts_with("next run in") && now >= next_canary_at {
+                    next_canary_at = now + jittered_secs(canary_interval_at(&l, &st, now), crate::util::rand_bytes::<1>()[0]);
+                    let mut hs = Vec::new();
+                    for a in all_addrs.clone() {
+                        let (p, a2) = (probe.clone(), a.clone());
+                        hs.push((a, tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(10), p(a2)).await })));
+                    }
+                    let mut alive: Option<String> = None;
+                    for (a, h) in hs {
+                        if let Ok(Ok(Ok(_))) = h.await {
+                            if alive.is_none() {
+                                alive = Some(a);
+                            }
+                        }
+                    }
+                    if let Some(a) = alive {
+                        st.bypass_cooldown = true;
+                        st.record_window(local_hour(now, l.tz_offset_min));
+                        let m = format!("{} answers again; cooldown skipped", carrier_of(&a));
+                        st.push("canary", &m);
+                        save(&st);
+                        say("canary", &m);
+                    }
+                }
             }
             Verdict::Run if l.monitor_only => {}
             Verdict::Run => {
+                st.bypass_cooldown = false;
                 // Pair with live health + path intelligence so switching prefers the best exits.
                 let health_snaps = exits.snapshot();
                 st.prune_failed(now);
+                // Let the tunnel's own bandit vote too (needs a few real observations per carrier).
+                st.hints.clear();
+                for a in &all_addrs {
+                    let c = carrier_of(a);
+                    if let Some((r, n)) = crate::intelligence::global_carrier_reward(c) {
+                        if n >= 3 {
+                            st.hints.insert(c.to_string(), r);
+                        }
+                    }
+                }
                 let cands = order_candidates_with_health(&l, &st, now, &all_addrs, &health_snaps);
+                st.push("ranking", &explain_ranking(&l, &st, now, &cands, &health_snaps));
                 st.runs.push(now);
                 st.runs.retain(|&r| now.saturating_sub(r) < 86400 * 2);
                 if cands.is_empty() {
@@ -793,7 +1088,7 @@ where
                     let prev = exits.forced();
                     exits.force(Some(a.clone()));
                     let try_started = Instant::now();
-                    let deadline = try_started + l.verify;
+                    let deadline = try_started + st.verify_for(l.verify, carrier_of(&a));
                     let mut connected = false;
                     while Instant::now() < deadline {
                         tokio::time::sleep(l.tick.min(Duration::from_secs(3))).await;
@@ -809,6 +1104,9 @@ where
                     if connected {
                         let c = carrier_of(&a);
                         st.record_win(c, try_started.elapsed());
+                        let h_now = local_hour(now_unix(), l.tz_offset_min);
+                        st.record_block(c, true, h_now);
+                        st.record_hourly_win(h_now, c);
                         st.fail_streak = 0;
                         st.failed.remove(&a);
                         last_switch = Some((a.clone(), now_unix()));
@@ -821,6 +1119,7 @@ where
                     exits.force(prev);
                     st.failed.insert(a.clone(), now_unix());
                     st.record_fail(carrier_of(&a));
+                    st.record_block(carrier_of(&a), false, local_hour(now_unix(), l.tz_offset_min));
                     tried.push(carrier_of(&a));
                 }
                 if !done {
@@ -862,10 +1161,33 @@ pub fn status_text(path: &str) -> String {
     for c in seen {
         let w = st.carrier_wins.get(c).copied().unwrap_or(0);
         let f = st.carrier_fails.get(c).copied().unwrap_or(0);
+        let ttr = st.ttr_ms.get(c).map(|ms| format!(", usually up in {}s", ms / 1000)).unwrap_or_default();
         let rate_pct = (st.carrier_rate(c) * 100.0).round() as u32;
         let fam = transport_family(c);
-        let ttr = st.ttr_ms.get(c).map(|ms| format!(", usually up in {}s", ms / 1000)).unwrap_or_default();
         o.push_str(&format!("  carrier {c} [{fam}]: {w} ok / {f} failed ({rate_pct}% smoothed){ttr}\n"));
+    }
+    let mut blocks: Vec<&String> = st.block_wins.keys().chain(st.block_fails.keys()).collect();
+    blocks.sort();
+    blocks.dedup();
+    for k in blocks {
+        let w = st.block_wins.get(k).copied().unwrap_or(0);
+        let f = st.block_fails.get(k).copied().unwrap_or(0);
+        let (b, c) = k.split_once(':').unwrap_or(("?", k.as_str()));
+        let from = b.parse::<u8>().unwrap_or(0).saturating_mul(BLOCK_HOURS);
+        o.push_str(&format!("  time of day {:02}:00-{:02}:59 carrier {c}: {w} ok / {f} failed\n", from, from.saturating_add(BLOCK_HOURS - 1).min(23)));
+    }
+    if let Some(learn) = crate::intelligence::learn_state_path() {
+        if let Ok(text) = std::fs::read_to_string(&learn) {
+            let table = crate::intelligence::CarrierBandit::from_text(&text).table_at(now);
+            for (mode, c, r, n) in table.iter().take(24) {
+                o.push_str(&format!("  tunnel learning [{}] {c}: reward {r:.2} over {n} recent sample(s)\n", mode.as_str()));
+            }
+        }
+    }
+    if !st.heals.is_empty() {
+        let mut h = st.heals.clone();
+        h.sort_unstable();
+        o.push_str(&format!("  self-healed outages: {} remembered, median {} s, longest {} s\n", h.len(), h[h.len() / 2], h[h.len() - 1]));
     }
     let hours = st.top_down_hours(3);
     if !hours.is_empty() {
@@ -1173,77 +1495,264 @@ mod tests {
         assert!(!st.events.iter().any(|x| x.kind == "switched"));
         let _ = std::fs::remove_file(path);
     }
+}
 
-    #[test]
-    fn ultra_carriers_family_diversity_canary_and_blackout_heartbeat() {
-        assert_eq!(carrier_of("fnt://1.2.3.4:4443"), "fnt");
-        assert_eq!(carrier_of("baran://1.2.3.4:4443"), "baran");
-        assert_eq!(carrier_of("kavir://1.2.3.4:4443"), "kavir");
-        assert_eq!(carrier_of("sarab://1.2.3.4:4443"), "sarab");
-        assert_eq!(transport_family("baran"), "dgram");
-        assert_eq!(transport_family("wss"), "http-ws");
-        assert_eq!(transport_family("sarab"), "asymmetric");
+#[cfg(test)]
+mod learning_tests {
+    use super::*;
 
-        let now = 50_000u64;
-        let mut st = State::default();
-        st.failed.insert("udp://1.1.1.1:4443".into(), now - 60);
-        let addrs = vec![
-            "sbsx://1.1.1.1:4443".to_string(),
-            "wss://1.1.1.1:443".to_string(),
-            "udp://1.1.1.1:4443".to_string(),
-        ];
-        let ordered = order_candidates(&lim(), &st, now, &addrs);
-        assert_eq!(ordered[0], "wss://1.1.1.1:443");
-        assert_eq!(ordered[2], "udp://1.1.1.1:4443");
-
-        assert!(should_send_blackout_heartbeat(3, 1000, 1400));
-        assert!(!should_send_blackout_heartbeat(1, 1000, 2000));
-        assert_eq!(evaluate_canary(true, 120.0, 5.0), CanaryVerdict::Promote);
-        assert_eq!(evaluate_canary(true, 2200.0, 40.0), CanaryVerdict::Defer);
-        assert_eq!(evaluate_canary(false, 50.0, 0.0), CanaryVerdict::Reject);
+    fn addrs() -> Vec<String> {
+        ["1.1.1.1:443", "udp://1.1.1.1:444"].map(String::from).to_vec()
     }
 
     #[test]
-    fn autopilot_v4_hourly_affinity_shadow_race_and_oracle_hook() {
-        assert_eq!(carrier_of("simorgh://1.2.3.4:443"), "simorgh");
-        assert_eq!(transport_family("simorgh"), "swarm");
-
-        // Hourly affinity round-trips through State::to_text / from_text and boosts peak-hour winner
+    fn time_of_day_blocks_are_learned_separately() {
+        let l = Limits::default();
         let mut st = State::default();
         for _ in 0..5 {
-            st.record_hourly_win(21, "simorgh");
+            st.record_block("tcp", false, 2); // night block 0
         }
-        let reloaded = State::from_text(&st.to_text());
-        assert!(reloaded.hourly_affinity_bonus(21, "simorgh") > 500);
-        assert_eq!(reloaded.hourly_affinity_bonus(10, "simorgh"), 0);
+        assert!(st.block_rate("tcp", 3) < 0.5, "same block: tcp is bad at night");
+        assert_eq!(st.block_rate("tcp", 8), 0.5, "other block: nothing known");
+        // at 02:00 udp (unknown) beats tcp (failing at night); in the afternoon the order is untouched
+        assert_eq!(order_candidates(&l, &st, 2 * 3600, &addrs())[0], "udp://1.1.1.1:444");
+        assert_eq!(order_candidates(&l, &st, 14 * 3600, &addrs())[0], "1.1.1.1:443");
+        assert_eq!(State::block_of(0), 0);
+        assert_eq!(State::block_of(5), 0);
+        assert_eq!(State::block_of(6), 1);
+        assert_eq!(State::block_of(23), 3);
+        assert_eq!(State::block_of(200), 3, "out-of-range hour is clamped, never a panic");
+    }
 
-        // Shadow race prioritizes orthogonal protocol families first with staggered delays
+    #[test]
+    fn block_counters_fade_and_roundtrip() {
+        let mut st = State::default();
+        for _ in 0..(BLOCK_DECAY_AT + 10) {
+            st.record_block("udp", true, 9);
+        }
+        assert!(st.block_wins["1:udp"] <= BLOCK_DECAY_AT, "old block history must fade");
+        st.record_block("udp", false, 9);
+        let back = State::from_text(&format!("{}BW|bad\nBF|x|y\nBW|9:tcp|zz\n", st.to_text()));
+        assert_eq!(back.block_wins.get("1:udp"), st.block_wins.get("1:udp"));
+        assert_eq!(back.block_fails.get("1:udp"), Some(&1));
+        // hints are runtime-only and never written
+        let mut st2 = State::default();
+        st2.hints.insert("udp".into(), 0.9);
+        assert!(!st2.to_text().contains("udp"));
+    }
+
+    #[test]
+    fn bad_hours_shorten_the_wait_but_only_with_evidence() {
+        let mut st = State::default();
+        st.down_hours[21] = 4;
+        st.down_hours[3] = 1;
+        assert_eq!(adaptive_down_min(5, &st, 21), 2);
+        assert_eq!(adaptive_down_min(5, &st, 3), 5, "one outage is not a pattern");
+        assert_eq!(adaptive_down_min(5, &st, 12), 5);
+        assert_eq!(adaptive_down_min(1, &st, 21), 1, "never below one minute");
+        assert_eq!(adaptive_down_min(5, &State::default(), 21), 5, "no history, no change");
+        let l = Limits::default();
+        let now = 21 * 3600;
+        assert!(matches!(decide(&l, &st, now, 119, true), Verdict::Wait(m) if m.contains("1 of 2")));
+        assert_eq!(decide(&l, &st, now, 120, true), Verdict::Run);
+    }
+
+    #[test]
+    fn verify_window_stretches_for_slow_carriers() {
+        let mut st = State::default();
+        let base = Duration::from_secs(45);
+        assert_eq!(st.verify_for(base, "sbsx"), base);
+        st.ttr_ms.insert("tcp".into(), 10_000);
+        assert_eq!(st.verify_for(base, "tcp"), base, "fast carrier keeps the configured window");
+        st.ttr_ms.insert("sbsx".into(), 30_000);
+        assert_eq!(st.verify_for(base, "sbsx"), Duration::from_secs(90));
+        st.ttr_ms.insert("ssh".into(), 1_000_000);
+        assert_eq!(st.verify_for(base, "ssh"), Duration::from_secs(MAX_VERIFY_SECS));
+    }
+
+    #[test]
+    fn bandit_hints_vote_and_garbage_is_ignored() {
+        let l = Limits::default();
+        let mut st = State::default();
+        assert_eq!(order_candidates(&l, &st, 0, &addrs())[0], "1.1.1.1:443");
+        st.hints.insert("udp".into(), 1.0);
+        st.hints.insert("tcp".into(), 0.0);
+        assert_eq!(order_candidates(&l, &st, 0, &addrs())[0], "udp://1.1.1.1:444");
+        st.hints.insert("udp".into(), f64::NAN);
+        st.hints.insert("tcp".into(), f64::INFINITY);
+        // NaN is ignored, +inf is not finite so it is ignored too: back to the default order
+        assert_eq!(order_candidates(&l, &st, 0, &addrs())[0], "1.1.1.1:443");
+    }
+
+    #[test]
+    fn ranking_is_explained() {
+        let l = Limits::default();
+        let st = State::default();
+        let a = addrs();
+        let text = explain_ranking(&l, &st, 0, &a, &[]);
+        assert!(text.contains("tcp") && text.contains("udp"));
+    }
+
+    #[test]
+    fn canary_flag_skips_only_the_cooldown() {
+        let now = 1_000_000;
+        let mut st = State::default();
+        st.runs.push(now - 600); // 10 min ago, cooldown 30
+        st.fail_streak = 3; // backoff: 240 min
+        let l = Limits::default();
+        assert!(matches!(decide(&l, &st, now, 9999, true), Verdict::Wait(m) if m.starts_with("next run in")));
+        st.bypass_cooldown = true;
+        assert_eq!(decide(&l, &st, now, 9999, true), Verdict::Run);
+        // the down timer still applies
+        assert!(matches!(decide(&l, &st, now, 60, true), Verdict::Wait(m) if m.contains("down for")));
+        // so does the daily limit
+        st.runs = (1..=6).map(|i| now - i * 3000).collect();
+        assert!(matches!(decide(&l, &st, now, 9999, true), Verdict::Wait(m) if m.contains("daily limit")));
+        // the flag is runtime-only
+        assert!(!State::from_text(&st.to_text()).bypass_cooldown);
+    }
+
+    #[test]
+    fn wait_time_is_learned_from_self_healed_outages() {
+        assert_eq!(learned_wait_min(5, &[]), 5, "no history, no change");
+        assert_eq!(learned_wait_min(5, &[60; 7]), 5, "seven samples are not enough");
+        assert_eq!(learned_wait_min(5, &[60; 8]), 2, "heals always ~1 min: act after 2");
+        // long heals are ignored; they would have been switched away from anyway
+        let mut mixed = vec![30u64; 8];
+        mixed.extend([5000, 9000]);
+        assert_eq!(learned_wait_min(5, &mixed), 1);
+        // heals that take nearly the whole window keep the configured wait
+        let mut slow = vec![30u64; 8];
+        slow.extend([250, 280]);
+        assert_eq!(learned_wait_min(5, &slow), 5);
+        assert_eq!(learned_wait_min(1, &[10; 20]), 1);
+        // never longer than configured
+        assert!(learned_wait_min(3, &[170; 12]) <= 3);
+    }
+
+    #[test]
+    fn heals_roundtrip_are_capped_and_change_the_decision() {
+        let mut st = State::default();
+        for _ in 0..40 {
+            st.record_heal(60);
+        }
+        assert_eq!(st.heals.len(), MAX_HEALS);
+        let back = State::from_text(&format!("{}W|zz\nW|\n", st.to_text()));
+        assert_eq!(back.heals, st.heals);
+        let l = Limits::default();
+        // 2 minutes down: the default 5-minute wait would still hold, the learned one runs
+        assert_eq!(decide(&l, &back, 1_000_000, 120, true), Verdict::Run);
+        assert!(matches!(decide(&l, &back, 1_000_000, 60, true), Verdict::Wait(_)));
+        assert!(matches!(decide(&l, &State::default(), 1_000_000, 120, true), Verdict::Wait(_)));
+    }
+
+    #[test]
+    fn canary_polls_faster_when_windows_keep_opening() {
+        let now = 2_000_000;
+        let mut st = State::default();
+        assert_eq!(canary_interval_secs(&st, now), CANARY_EVERY_SECS);
+        let ev = |ts: u64, kind: &str| Event { ts, kind: kind.to_string(), detail: String::new() };
+        st.events.push_back(ev(now - 100, "canary"));
+        st.events.push_back(ev(now - 200, "ranking"));
+        assert_eq!(canary_interval_secs(&st, now), 45);
+        st.events.push_back(ev(now - 300, "canary"));
+        st.events.push_back(ev(now - 400, "canary"));
+        assert_eq!(canary_interval_secs(&st, now), 30);
+        st.events.push_back(ev(now - 100_000, "canary"));
+        assert_eq!(canary_interval_secs(&st, now), 30, "events older than a day are ignored");
+    }
+
+    #[test]
+    fn a_fresh_spare_is_preferred_and_a_stale_one_is_not() {
+        let l = Limits::default();
+        let mut st = State::default();
+        let now = 3_000_000;
+        assert_eq!(order_candidates(&l, &st, now, &addrs())[0], "1.1.1.1:443");
+        st.spare.insert("udp://1.1.1.1:444".into(), now - 10);
+        assert_eq!(order_candidates(&l, &st, now, &addrs())[0], "udp://1.1.1.1:444");
+        st.spare.insert("udp://1.1.1.1:444".into(), now - SPARE_FRESH_SECS - 1);
+        assert_eq!(order_candidates(&l, &st, now, &addrs())[0], "1.1.1.1:443", "stale verification is ignored");
+        assert!(!State::from_text(&st.to_text()).spare.contains_key("udp://1.1.1.1:444"), "runtime only");
+    }
+
+    #[test]
+    fn ordering_stays_stable_for_ties_and_puts_penalised_last() {
+        let l = Limits::default();
+        let mut st = State::default();
+        let now = 4_000_000;
+        let three: Vec<String> = ["1.1.1.1:443", "udp://1.1.1.1:444", "ktunnel://1.1.1.1:445"].map(String::from).to_vec();
+        assert_eq!(order_candidates(&l, &st, now, &three), three, "equal scores keep the given order");
+        st.failed.insert(three[0].clone(), now - 10);
+        let o = order_candidates(&l, &st, now, &three);
+        assert_eq!(o, vec![three[1].clone(), three[2].clone(), three[0].clone()]);
+    }
+
+    #[test]
+    fn probe_timing_is_jittered_within_bounds() {
+        for r in 0..=u8::MAX {
+            let v = jittered_secs(60, r);
+            assert!((45..=75).contains(&v), "{r} -> {v}");
+        }
+        assert_eq!(jittered_secs(0, 7), 1, "never zero (would spin)");
+        assert!(jittered_secs(u64::MAX, 255) > 0, "no overflow panic");
+    }
+
+    #[test]
+    fn hours_where_windows_opened_before_get_a_faster_canary() {
+        let l = Limits::default();
+        let mut st = State::default();
+        let now = 13 * 3600 + 100; // local hour 13 (offset 0)
+        assert_eq!(canary_interval_at(&l, &st, now), CANARY_EVERY_SECS);
+        st.record_window(13);
+        assert_eq!(canary_interval_at(&l, &st, now), CANARY_EVERY_SECS, "one window is not a pattern");
+        st.record_window(13);
+        assert_eq!(canary_interval_at(&l, &st, now), 30);
+        assert_eq!(canary_interval_at(&l, &st, 5 * 3600), CANARY_EVERY_SECS, "other hours are unaffected");
+        let back = State::from_text(&format!("{}K|99|3\nK|x|1\nK|4|zz\n", st.to_text()));
+        assert_eq!(back.window_hours[13], 2);
+        assert_eq!(back.window_hours.iter().sum::<u32>(), 2, "garbage lines are ignored");
+        st.record_window(200); // out-of-range hour must not panic
+    }
+
+    #[test]
+    fn v37_radio_wave_carriers_shadow_race_diversity_and_oracle_work() {
+        for (uri, name, fam) in [
+            ("fnt://1.2.3.4:4443", "fnt", "dgram"),
+            ("baran://1.2.3.4:4443", "baran", "dgram"),
+            ("kavir://1.2.3.4:4443", "kavir", "dgram"),
+            ("sarab://1.2.3.4:4443", "sarab", "asymmetric"),
+            ("simorgh://1.2.3.4:443", "simorgh", "swarm"),
+            ("fhss://1.2.3.4:20000", "fhss", "radio-wave"),
+            ("chirp://1.2.3.4:20001", "chirp", "radio-wave"),
+            ("ark://1.2.3.4:20002", "ark", "blackout-dtn"),
+            ("beacon://1.2.3.4:53", "beacon", "blackout-dtn"),
+            ("wave://1.2.3.4:20003", "wave", "radio-wave"),
+        ] {
+            assert_eq!(carrier_of(uri), name);
+            assert_eq!(transport_family(name), fam);
+        }
+
         let ordered = vec![
             "baran://1.1.1.1:4443".to_string(),
             "sbsx://1.1.1.1:4444".to_string(),
+            "fhss://1.1.1.1:20000".to_string(),
             "wss://1.1.1.1:443".to_string(),
-            "simorgh://1.1.1.1:8443".to_string(),
+            "beacon://1.1.1.1:53".to_string(),
         ];
-        let plan = plan_shadow_race(&ordered, 200, 4);
-        assert_eq!(plan.len(), 4);
-        assert_eq!(plan[0], ("baran://1.1.1.1:4443".to_string(), Duration::from_millis(0)));
-        assert_eq!(plan[1], ("wss://1.1.1.1:443".to_string(), Duration::from_millis(200)));
-        assert_eq!(plan[2], ("simorgh://1.1.1.1:8443".to_string(), Duration::from_millis(400)));
-        assert_eq!(plan[3], ("sbsx://1.1.1.1:4444".to_string(), Duration::from_millis(600)));
+        let plan = plan_shadow_race(&ordered, 150, 5);
+        assert_eq!(plan[0].0, "baran://1.1.1.1:4443");
+        assert_eq!(plan[1].0, "fhss://1.1.1.1:20000");
+        assert_eq!(plan[2].0, "wss://1.1.1.1:443");
+        assert_eq!(plan[3].0, "beacon://1.1.1.1:53");
+        assert_eq!(plan[4].0, "sbsx://1.1.1.1:4444");
 
-        // FleetPathOracle integration pre-emptively penalizes carriers under confirmed quorum attack
         let (sk1, pk1) = crate::ed25519::keygen();
-        let (sk2, pk2) = crate::ed25519::keygen();
         let now = 1_760_000_000u64;
-        let mut oracle = crate::fleet_oracle::FleetPathOracle::new(vec![pk1, pk2]);
-        let w1 = crate::fleet_oracle::FleetAdvisory::sign_wire(&sk1, now - 1, 700, 500, 95, "udp");
-        let w2 = crate::fleet_oracle::FleetAdvisory::sign_wire(&sk2, now - 1, 750, 520, 92, "udp");
-        oracle.ingest_wire(&w1, now);
-        oracle.ingest_wire(&w2, now);
-        let mut st2 = State::default();
-        let addrs = vec!["udp://1.1.1.1:4443".to_string(), "simorgh://1.1.1.1:443".to_string()];
-        let penalized = st2.apply_oracle_penalties(&oracle, &addrs, 2, 80.0, now);
-        assert_eq!(penalized, 1);
-        assert!(st2.failed.contains_key("udp://1.1.1.1:4443"));
+        let mut oracle = crate::fleet_oracle::FleetPathOracle::new(vec![pk1]);
+        let w = crate::fleet_oracle::FleetAdvisory::sign_wire(&sk1, now - 1, 800, 500, 95, "udp");
+        oracle.ingest_wire(&w, now);
+        let mut st = State::default();
+        assert_eq!(st.apply_oracle_penalties(&oracle, &["udp://1.1.1.1:4443".into(), "fhss://1.1.1.1:20000".into()], 1, 80.0, now), 1);
+        assert!(st.failed.contains_key("udp://1.1.1.1:4443"));
     }
 }

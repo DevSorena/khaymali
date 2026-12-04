@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.36.0"
+VERSION_MGR="0.37.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
@@ -113,7 +113,7 @@ ensure_clock(){ # called by every setup
 write_unit(){ (
   local role=$1 args="" mp
   conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; return 1; }
-  unset LISTEN SBSX_LISTEN UDP_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB
+  unset LISTEN SBSX_LISTEN UDP_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB
   # shellcheck disable=SC1090
   set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
@@ -157,6 +157,8 @@ StartLimitIntervalSec=0
 EnvironmentFile=$ETC/$role.env
 ${SBSX_PROFILE:+Environment=KHAYMALI_SBSX_PROFILE=${SBSX_PROFILE}}
 ${SBSX_POLICY:+Environment=KHAYMALI_SBSX_POLICY=${SBSX_POLICY}}
+${MORPH_MODE:+Environment=KHAYMALI_MORPH=${MORPH_MODE}}
+${AUTOPILOT_SPARE:+Environment=KHAYMALI_AUTOPILOT_SPARE=${AUTOPILOT_SPARE}}
 ${PADDING:+Environment=KHAYMALI_PADDING=${PADDING}}
 ${STEALTH_IDLE:+Environment=KHAYMALI_STEALTH_IDLE=${STEALTH_IDLE}}
 ${PREDICT:+Environment=KHAYMALI_PREDICTIVE_RECONNECT=${PREDICT}}
@@ -728,11 +730,11 @@ render_main_menu(){
       "$(printf " %slinks%s     %-4s %sstreams%s %-4s  %stg-alerts%s %s" "${c_d}" "${c_0}" "$links" "${c_d}" "${c_0}" "$strms" "${c_d}" "${c_0}" "$tg_tot")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 3 'Status & Doctor' 'health, clock, DNS')" \
+      "$(m_row 3 '2-Server Conn Test' 'pair link, 15-proto rank')" \
       "$(printf " %straffic%s   dn %s MB  /  up %s MB" "${c_d}" "${c_0}" "$dn_mb" "$up_mb")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 4 'Protocol Catalog' 'LTM + 35 Apex carriers')" \
+      "$(m_row 4 'Protocol Catalog' 'LTM + 40 Omega carriers')" \
       "$(printf " %squality%s   rtt %s ms  loss %s/1000  sbsx=%s" "${c_d}" "${c_0}" "$rtt" "$loss" "$sbsx_act")"
 
     # Section 2 (per-item vertical spacing)
@@ -743,15 +745,15 @@ render_main_menu(){
       "$(printf " %s%s%s %sCARRIER MATRIX (LTM + RADIO + DPI)%s" "${c_R}" "$S_SQ" "${c_0}" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 5 'SBS-X / BARAN / KAVIR' 'RS-FEC, spray, fec-bench')" \
-      "$(printf " %sRADIO%s     %sbaran://  fnt://  kavir://  sbsx://%s" "${c_R}" "${c_0}" "${c_w}" "${c_0}")"
+      "$(m_row 5 'Radio, Wave & MORPH' 'SBS-X, FHSS, CHIRP, BARAN')" \
+      "$(printf " %sRADIO%s     %sfhss://  chirp://  baran://  sbsx+morph%s" "${c_R}" "${c_0}" "${c_w}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 6 'Forensics & Telegram' 'filter radar, alerts')" \
-      "$(printf " %sDPI%s       simorgh://  sarab://  auto://  wss" "${c_R}" "${c_0}")"
+      "$(printf " %sDPI%s       simorgh://  sarab://  beacon://  ark://" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 7 'Intel & Autopilot v4' 'tactical, oracle, kb2')" \
+      "$(m_row 7 'Intel & Autopilot v5' 'MORPH, spare, tactical')" \
       "$(printf " %sLTM L3%s    kmlight  gre  ipip  sit  6to4  wg" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
@@ -771,11 +773,11 @@ render_main_menu(){
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 10 'Service, Keys & Ports' 'systemd, keys, forwards')" \
-      "$(printf " %scli%s   khaymali-manager ltm | catalog | sbsx" "${c_d}" "${c_0}")"
+      "$(printf " %scli%s   khaymali-manager conntest | ltm | sbsx" "${c_d}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 11 'Optimize & Backup' 'BBR, clock, backup, wipe')" \
-      "$(printf " %stui%s   khaymali-tui [--tab autopilot|forensics]" "${c_d}" "${c_0}")"
+      "$(printf " %stui%s   khaymali-tui [--tab autopilot|test]" "${c_d}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 0 'Exit' '')" \
@@ -791,12 +793,12 @@ render_main_menu(){
     section "QUICK START & LIVE VIEW"
     item 1 "Setup Wizard"           "exit (kharej) / entry (iran) / bridge"
     item 2 "Live Dashboard (TUI)"   "BackPack-style graphs, forensics, tabs"
-    item 3 "Status & Doctor"        "health, traffic, clock, DNS, path test"
-    item 4 "Protocol Catalog"       "LTM + 35 Apex direct & reverse carriers"
+    item 3 "2-Server Conn Test"     "pair link, 15-proto matrix, auto-setup"
+    item 4 "Protocol Catalog"       "LTM + 40 Omega direct & wave carriers"
     section "RADIO, KERNEL LTM & INTELLIGENCE"
-    item 5 "SBS-X / BARAN / KAVIR"  "RS-FEC, spray, P1+P2, fec-bench"
+    item 5 "Radio, Wave & MORPH"    "SBS-X, MORPH, FHSS, CHIRP, BARAN, KAVIR"
     item 6 "Forensics & Telegram"   "live filter radar, instant alerts, bot"
-    item 7 "Intel & Autopilot v4"   "tactical, oracle, predict, kb2"
+    item 7 "Intel & Autopilot v5"   "bandit, MORPH, spare, tactical, kb2"
     item 8 "Linux Tunnel Mgr (LTM)" "Light, GRE/TAP, VXLAN, SIT, L2TP, QoS"
     item 9 "Tunneling Suite"        "PathTest, Spoof+WG, FRP, Xray, Mesh"
     section "OPERATIONS"
@@ -818,12 +820,12 @@ show_catalog(){
     local lw=59 rw=54 full=114
     box_split_top "$lw" "$rw"
     box_split_row "$lw" "$rw" \
-      "$(printf " %sDIRECT%s   %s.  iran dials kharej  .  30 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")" \
+      "$(printf " %sDIRECT%s   %s.  iran dials kharej  .  35 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")" \
       "$(printf " %sREVERSE & RESILIENCE%s   %s.  kharej dials iran%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
     printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_X" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      " ${c_R}RATELESS & RADIO FEC (GF2/GF2^8) . 11${c_0}" \
+      " ${c_R}WAVE, RADIO & RATELESS FEC . 14${c_0}" \
       " ${c_R}REVERSE & RELAY CARRIERS . 8${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
@@ -833,22 +835,25 @@ show_catalog(){
       "$(printf " %-14s %-13s %-11s %s" "sbsx://blkout" "udp+arq+fec" "kcp-fec" "quic-stream")" \
       "$(printf " %-15s %-15s %s" "frp:tcp/ws" "backhaul:mux" "backhaul:wss")"
     box_split_row "$lw" "$rw" \
-      "$(printf " %s%-13s %-15s %-11s %s%s" "${c_w}" "baran://spray" "fnt://rateless" "kavir://0r" "simorgh://" "${c_0}")" \
+      "$(printf " %s%-13s %-15s %-11s %s%s" "${c_w}" "baran://spray" "fnt://rateless" "kavir://0r" "sbsx+morph" "${c_0}")" \
       "$(printf " %-15s %-15s %s" "gre-backhaul" "ssh-fwd" "xray-bridge")"
+    box_split_row "$lw" "$rw" \
+      "$(printf " %s%-13s %-15s %-11s %s%s" "${c_w}" "fhss://hop" "chirp://sf4" "ark://dtn" "beacon://53" "${c_0}")" \
+      "$(printf " %-15s %-15s %s" "wave://mesh" "pair-test15" "smart-setup")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      " ${c_R}ENCRYPTED, SPLIT & ANTI-DPI . 9${c_0}" \
-      " ${c_R}INTELLIGENCE v4 & ORACLE . 9${c_0}"
+      " ${c_R}ENCRYPTED, SPLIT & ANTI-DPI . 10${c_0}" \
+      " ${c_R}INTELLIGENCE v5 & ORACLE . 9${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "auto://smart" "${c_0}" "tcp+camo" "wss+camo" "ws-h2")" \
       "$(printf " %-15s %-15s %s" "session-resume" "ed25519-kb2" "dns-bootstrap")"
     box_split_row "$lw" "$rw" \
       "$(printf " %-14s %-13s %-11s %s" "ktunnel+mux" "spoof-wg" "ssh-bagher" "xray-reality")" \
-      "$(printf " %-15s %-15s %s" "autopilot-v4" "fleet-oracle" "shadow-race")"
+      "$(printf " %-15s %-15s %s" "autopilot-v5" "fleet-oracle" "hot-spares")"
     box_split_row "$lw" "$rw" \
-      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "sarab://split" "${c_0}" "polyframe" "bbr-pacer" "uep-mux")" \
-      "$(printf " %-15s %-15s %s" "censor-radar" "cusum-drift" "ucb1-bandit")"
+      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "simorgh://swm" "${c_0}" "sarab://sp" "polyframe" "uep-mux")" \
+      "$(printf " %-15s %-15s %s" "censor-radar" "bandit-disk" "cusum-drift")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       " ${c_R}LINUX TUNNEL MANAGER (LTM L3 + L2) . 11${c_0}" \
@@ -873,11 +878,12 @@ show_catalog(){
     box_row "$w" "$(printf " %sDIRECT%s   %s.  iran dials kharej  .  25 carriers%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
     box_thin "$w"
     box_row "$w" ""
-    box_row "$w" " ${c_R}RATELESS & RADIO FEC (GF2/GF2^8) . 12${c_0}"
+    box_row "$w" " ${c_R}WAVE, RADIO & RATELESS FEC . 14${c_0}"
     box_row "$w" ""
     box_row "$w" "$(printf " %s%-17s %-17s %-16s %s%s" "${c_w}" "sbsx://wisp" "sbsx://stealth" "sbsx://rf-kiss" "sbsx://blackout" "${c_0}")"
-    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "sbsx://P1+P2" "baran://spray" "fnt://rateless" "kavir://0rtt")"
-    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "simorgh://swarm" "sarab://split" "udp+arq+fec" "kcp-fec")"
+    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "sbsx://P1+P2" "sbsx+morph" "baran://spray" "fnt://rateless")"
+    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "kavir://0rtt" "fhss://hop" "chirp://sf4" "ark://dtn")"
+    box_row "$w" "$(printf " %-17s %-17s %-16s %s" "beacon://53" "wave://mesh" "simorgh://swarm" "sarab://split")"
     box_row "$w" ""
     box_row "$w" " ${c_R}ENCRYPTED & ANTI-DPI . 8${c_0}"
     box_row "$w" ""
@@ -909,6 +915,127 @@ show_catalog(){
     box_bot "$w"
   fi
 }
+
+# ---------- 2-Server Paired Multi-Protocol Connection Test & Smart Auto-Setup ----------
+PAIR_ENV="/tmp/khaymali-pair-best.env"
+PAIR_TXT="/tmp/khaymali-pair-last.txt"
+
+conntest_start_server(){
+  header "2-Server Connection Test -- Start Responder (Server A)"
+  local pub_ip port role
+  pub_ip=$(ask "This server PUBLIC IP (Kharej or Reverse Iran)" "$(myip)")
+  [ -n "$pub_ip" ] || { warn "Public IP required"; return 1; }
+  port=$(ask "Base test port (uses TCP PORT + UDP PORT+1..+4)" "29440")
+  [[ "$port" =~ ^[0-9]+$ ]] || port=29440
+  role=$(lc "$(ask "Role of this server [exit|entry]" "exit")")
+  case "$role" in exit|entry) ;; *) role="exit" ;; esac
+  open_port "$port/tcp" >/dev/null 2>&1 || true
+  for off in 1 2 3 4; do open_port "$((port + off))/udp" >/dev/null 2>&1 || true; done
+  ok "Opened TCP $port and UDP $((port+1))..$((port+4)). Starting responder..."
+  "$BIN" pair-test server --ip "$pub_ip" --port "$port" --role "$role" --wait 600
+}
+
+conntest_apply_best(){
+  [ -f "$PAIR_ENV" ] || { warn "No paired test result found at $PAIR_ENV. Run Connection Test first."; return 1; }
+  local PAIR_HOST="" PAIR_BASE_PORT="" BEST_PRIMARY_CARRIER="" BEST_FAILOVER_CARRIER="" RECOMMENDED_MORPH="off" RECOMMENDED_SBSX_PROFILE="wisp"
+  # shellcheck disable=SC1090
+  . "$PAIR_ENV"
+  echo
+  ok "Best primary protocol:  $BEST_PRIMARY_CARRIER"
+  ok "Best failover protocol: $BEST_FAILOVER_CARRIER"
+  ok "Recommended MORPH:      $RECOMMENDED_MORPH  |  SBS-X profile: $RECOMMENDED_SBSX_PROFILE"
+  if ! has_role entry; then
+    warn "Entry role is not configured yet on this server."
+    echo "  Run Setup Wizard -> Setup Entry (Iran), then apply these winning settings:"
+    echo "    Primary: $BEST_PRIMARY_CARRIER  |  Failover: $BEST_FAILOVER_CARRIER  |  MORPH=$RECOMMENDED_MORPH"
+    return 0
+  fi
+  local cur_exit host_ip p_port uri1 uri2
+  cur_exit=$(conf_get entry EXIT)
+  host_ip="${PAIR_HOST:-$(strip_uri_host "${cur_exit%%,*}")}"
+  p_port=$(ask "Target Exit service port on $host_ip (443 or 4443)" "443")
+  [[ "$p_port" =~ ^[0-9]+$ ]] || p_port=443
+
+  pair_uri_for(){
+    local proto="$1" h="$2" pt="$3"
+    case "$proto" in
+      sbsx|sbsx+morph) echo "sbsx://$h:4443" ;;
+      fnt)             echo "fnt://$h:4444" ;;
+      udp)             echo "udp://$h:$pt" ;;
+      wss)             echo "wss://$h:$pt" ;;
+      ws)              echo "ws://$h:$pt" ;;
+      tcp|tcp+camo)    echo "auto://$h:$pt" ;;
+      *)               echo "auto://$h:$pt" ;;
+    esac
+  }
+  uri1=$(pair_uri_for "$BEST_PRIMARY_CARRIER" "$host_ip" "$p_port")
+  uri2=$(pair_uri_for "$BEST_FAILOVER_CARRIER" "$host_ip" "$p_port")
+  local merged="$uri1"
+  [ "$uri2" != "$uri1" ] && merged="$uri1,$uri2"
+  echo "  Proposed Entry EXIT pool: $merged"
+  echo "  Proposed settings:        AUTOPILOT=on, PREDICT=on, MORPH=$RECOMMENDED_MORPH, SBSX_PROFILE=$RECOMMENDED_SBSX_PROFILE"
+  local yn; yn=$(lc "$(ask "Apply Smart Auto-Setup to Entry now? [y/n]" "y")")
+  if [ "$yn" = y ] || [ "$yn" = yes ]; then
+    conf_set entry EXIT "$merged"
+    conf_set entry AUTOPILOT "on"
+    conf_set entry PREDICT "on"
+    conf_set entry MORPH_MODE "$RECOMMENDED_MORPH"
+    conf_set entry SBSX_PROFILE "$RECOMMENDED_SBSX_PROFILE"
+    apply_role entry
+  else
+    warn "Skipped applying changes."
+  fi
+}
+
+conntest_join_peer(){
+  local raw="${1:-}"
+  if [ -z "$raw" ]; then
+    echo "  Paste the khpair:// link (or the full command) printed on the OTHER server:"
+    raw=$(ask "Pairing link" "")
+  fi
+  [ -n "$raw" ] || { warn "No pairing link provided"; return 1; }
+  # Extract khpair://... even if user pasted the entire command line
+  local uri
+  uri=$(printf '%s\n' "$raw" | grep -oE 'khpair://[^"'\''[:space:]]+' | head -n1 || true)
+  [ -n "$uri" ] || uri="$raw"
+  "$BIN" pair-test client "$uri" --out-env "$PAIR_ENV" --out-txt "$PAIR_TXT" || return 1
+  echo
+  local yn; yn=$(lc "$(ask "Run 1-Click Smart Auto-Setup with the winning protocols? [y/n]" "y")")
+  if [ "$yn" = y ] || [ "$yn" = yes ]; then
+    conntest_apply_best
+  fi
+}
+
+cli_conntest(){
+  case "$(lc "${1:-menu}")" in
+    server|listen|host) conntest_start_server ;;
+    join|client)        conntest_join_peer "${2:-}" ;;
+    apply|auto)         conntest_apply_best ;;
+    show|last)          [ -f "$PAIR_TXT" ] && cat "$PAIR_TXT" || warn "No saved report yet" ;;
+    *)                  menu_conntest ;;
+  esac
+}
+
+menu_conntest(){ while true; do header "2-Server Paired Connection Test & Smart Auto-Setup"
+  section "TWO-SERVER PROTOCOL MATRIX (15 PROTOCOLS)"
+  item 1 "Start Responder (Kharej/Other)" "enter IP -> get 1-line link for peer"
+  item 2 "Paste Link & Run 15-Proto Test" "rank strongest -> blocked on BOTH servers"
+  item 3 "1-Click Smart Auto-Setup"       "apply winning primary + failover + MORPH"
+  item 4 "View Last Ranked Matrix"        "show last 2-server scoreboard"
+  section "LOCAL HEALTH & DIAGNOSTICS"
+  item 5 "Status & Doctor"                "service links, clock, DNS, firewall"
+  item 6 "Local Omega Core Bench"         "BARAN/FNT/KAVIR/SIMORGH/MORPH/RADIO"
+  item 0 "Back"                           ""
+  footer
+  case $(choice "[0-6]") in
+    1) conntest_start_server ;;
+    2) conntest_join_peer "" ;;
+    3) conntest_apply_best ;;
+    4) [ -f "$PAIR_TXT" ] && cat "$PAIR_TXT" || warn "No paired test run yet ($PAIR_TXT)" ;;
+    5) status; echo; doctor ;;
+    6) "$BIN" fec-bench || true ;;
+    0|b|"") return;; *) warn "unknown choice";;
+  esac; pause; done; }
 
 menu_setup(){ while true; do header "Setup Wizard"
   section "INSTALL A ROLE ON THIS SERVER"
@@ -1083,12 +1210,14 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
   section "DAY-ZERO ED25519 BOOTSTRAP (KB2)"
   item 5 "Ed25519 Keygen"         "generate operator seed + client pubkey"
   item 6 "Sign kb2 Bundle"        "sign exit list with Ed25519 private seed"
-  section "APEX INTELLIGENCE v4 & AUTOPILOT"
-  item 7 "Tactical Advice"        "live MTU, FEC conf, microflow & hedge"
-  item 8 "Autopilot v4 Status"    "win-rates, TTR, outage hours & history"
+  section "OMEGA INTELLIGENCE v5, MORPH & AUTOPILOT"
+  item 7 "MORPH Size/Time Shaper" "off | auto | quic | video | web"
+  item 8 "Toggle Hot Spares"      "probe standby carriers while tunnel is up"
+  item 9 "Tactical Advice"        "live MTU, MORPH, CHIRP SF, DTN & top 5"
+  item 10 "Autopilot v5 Status"   "win-rates, 6h blocks, heals & bandit"
   item 0 "Back"                   ""
   footer
-  case $(choice "[0-8]") in
+  case $(choice "[0-10]") in
     1) has_role entry || { warn "Entry role required"; pause; continue; }
        local cur; cur=$(conf_get entry AUTOPILOT)
        [ "$(lc "${cur:-off}")" = on ] && conf_set entry AUTOPILOT "off" || conf_set entry AUTOPILOT "on"
@@ -1107,8 +1236,15 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
     5) "$BIN" bootstrap-keygen ;;
     6) local sd exs; sd=$(ask "Ed25519 64-hex seed" ""); exs=$(ask "Exits CSV (e.g. sbsx://1.2.3.4:4443)" "")
        [ -n "$sd" ] && [ -n "$exs" ] && "$BIN" bootstrap-sign --ed25519 "$sd" "$exs" ;;
-    7) "$BIN" tactical || true ;;
-    8) "$BIN" autopilot || true ;;
+    7) local r mm; r=$(role_pick) || { pause; continue; }
+       mm=$(lc "$(ask "MORPH mode [off|auto|quic|video|web]" "$(conf_get "$r" MORPH_MODE)")")
+       case "$mm" in off|auto|quic|video|web) conf_set "$r" MORPH_MODE "$mm"; apply_role "$r";; *) warn "invalid MORPH mode";; esac ;;
+    8) has_role entry || { warn "Entry role required"; pause; continue; }
+       local cur; cur=$(conf_get entry AUTOPILOT_SPARE)
+       [ "${cur:-0}" = 1 ] && conf_set entry AUTOPILOT_SPARE "0" || conf_set entry AUTOPILOT_SPARE "1"
+       apply_role entry ;;
+    9) "$BIN" tactical || true ;;
+    10) "$BIN" autopilot || true ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
@@ -1123,7 +1259,7 @@ menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
   section "LIVE TELEMETRY"
   item 6 "Live SBS-X & Rank Stats"   "RS-FEC, cross-path, roam, rank scores"
   item 7 "Registered Transports"     "carrier capabilities & learned bias"
-  item 8 "Apex FEC Stress Bench"     "BARAN + FNT + KAVIR + SIMORGH + Oracle"
+  item 8 "Omega FEC & Radio Bench"   "BARAN + FNT + KAVIR + SIMORGH + MORPH + RADIO"
   item 0 "Back"                      ""
   footer
   case $(choice "[0-8]") in
@@ -1513,7 +1649,8 @@ cli_help(){ cat <<EOF
   ${c_w}Command line (no menu):${c_0}
     khaymali-manager setup-exit | join CODE [direct|bridge] | join-bridge CODE
     khaymali-manager join-code | push USER@IP | allow KEY
-    khaymali-manager status | doctor [IP PORT] | catalog | censor | sbsx | ltm
+    khaymali-manager conntest [server|join LINK|apply] | status | doctor [IP PORT]
+    khaymali-manager catalog | censor | sbsx | intel | ltm
     khaymali-manager suite | logs | fix-clock | tune | backup | restore FILE
     khaymali-manager update | update-manager | cleanup | version
 EOF
@@ -1525,7 +1662,7 @@ menu(){
     case $(choice "[0-11]") in
       1) menu_setup; continue;;
       2|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; continue; else warn "khaymali-tui not installed"; fi;;
-      3) status; echo; doctor;;
+      3|ct) menu_conntest; continue;;
       4|c) show_catalog;;
       5|s) menu_sbsx; continue;;
       6|f) menu_forensics; continue;;
@@ -1553,6 +1690,7 @@ case "$(lc "${1:-menu}")" in
   join-code) show_join;;
   push) push_to "${2:-}";;
   allow) allow_key "${2:-}";;
+  conntest|pair-test) shift; cli_conntest "$@";;
   status) status;; doctor) shift; doctor "$@";; logs) logs;;
   catalog) show_catalog;;
   censor|forensics) show_censor_live;;

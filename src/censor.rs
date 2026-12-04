@@ -441,11 +441,14 @@ pub fn apply_countermeasures(a: &CensorAssessment) {
             reg.record_outcome(CarrierKind::Fountain, true, a.evidence.rtt_ms.min(120.0), 18);
             reg.record_outcome(CarrierKind::Sarab, true, a.evidence.rtt_ms.min(130.0), 15);
             reg.record_outcome(CarrierKind::Simorgh, true, a.evidence.rtt_ms.min(125.0), 12);
+            reg.record_outcome(CarrierKind::Fhss, true, a.evidence.rtt_ms.min(130.0), 15);
         }
         CensorRegime::RadioBurstFading => {
             reg.record_outcome(CarrierKind::Sbsx, true, a.evidence.rtt_ms.min(120.0), 30);
             reg.record_outcome(CarrierKind::Kavir, true, a.evidence.rtt_ms.min(115.0), 25);
             reg.record_outcome(CarrierKind::Baran, true, a.evidence.rtt_ms.min(120.0), 25);
+            reg.record_outcome(CarrierKind::Fhss, true, a.evidence.rtt_ms.min(125.0), 20);
+            reg.record_outcome(CarrierKind::Chirp, true, a.evidence.rtt_ms.min(130.0), 15);
             reg.record_outcome(CarrierKind::KcpFec, true, a.evidence.rtt_ms.min(140.0), 40);
         }
         CensorRegime::BandwidthThrottle => {

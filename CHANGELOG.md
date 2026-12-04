@@ -1,3 +1,24 @@
+## v0.37.0 — Omega Wave Release (Radio/Wave Blackout Suite + MORPH + 2-Server Paired Matrix + Intel/Autopilot v5)
+
+Verification note: built and statically audited offline (zero external crate dependencies added; `Cargo.toml` and `Cargo.lock` synced to `0.37.0`; Rust lexer/delimiter + 65+ cross-module pub-symbol audit + `tests/manager.sh` 66/66 PASS + pure-ASCII + 117-col layout + `py_compile` + Grafana JSON PASS). Before tagging `v0.37.0` on GitHub, run `cargo test --locked --lib && cargo test --locked --test neg_security && cargo test --locked --test v27_forensics_e2e && cargo build --locked --release && ./target/release/khaymali fec-bench`.
+
+### 1. Radio, Wave & Extreme-Blackout Transport Suite (`src/radio_wave.rs`)
+- **PULSE-FHSS (`fhss://`):** Cryptographic HMAC-SHA256 port-hopping spread spectrum with 3-slot overlap and jamming-adaptive dwell (`adapt_dwell`).
+- **DSSS-CHIRP (`chirp://`):** LoRa-inspired spreading codec (`SF1..=SF4`) with independent per-repetition whitening chips and bit-level majority-vote recovery (`despread_majority`) surviving 75% erasure or heavy bit corruption.
+- **DTN-ARK (`ark://`):** Store-Carry-Forward priority bundle queue (`ArkBundleStore`) with 128-bit deduplication and TTL expiry for intermittent blackout windows.
+- **BEACON-DNS (`beacon://`):** RFC 1035 compliant Base32 QNAME covert micro-tunnel framing (`<=63` chars/label, `<=253` total) with HMAC tags for UDP/53 leaks.
+- **WAVE-MESH (`wave://`):** Loop-free cooperative multi-hop wave relay router (`WaveMeshRouter`).
+
+### 2. Two-Server Paired Connection Test & 1-Click Smart Auto-Setup (`src/pair_test.rs`, `khaymali-manager conntest`)
+- Server A (`khaymali-manager conntest server` or `khaymali pair-test server --ip <IP>`) spawns authenticated TCP + 4-port UDP responders and prints a one-line `khpair://` pairing link.
+- Server B pastes the link: probes **15 real wire protocols** (`tcp`, `tcp+camo` w/ SNI frag, `ws`, `wss`, `simorgh`, `udp`, `sbsx`, `sbsx+morph`, `baran`, `fnt`, `kavir`, `sarab`, `fhss`, `chirp`, `beacon`), measures RTT, jitter, packet loss, and 64 KiB burst speed, ranks them strongest-to-blocked, delivers the ranked scoreboard back so **BOTH servers display identical results**, and offers **1-click Smart Auto-Setup** configuring primary + orthogonal failover + MORPH + SBS-X profile + Autopilot v5.
+
+### 3. Merged v5 Hardening & Zero-Copy Optimizations (`src/morph.rs`, `src/sbsx.rs`, `src/intelligence.rs`, `src/autopilot.rs`)
+- **MORPH (`src/morph.rs`, `KHAYMALI_MORPH=off|auto|quic|video|web`):** Full unilateral size/timing/keepalive morphing for SBS-X with per-process salted grids, `RwLock` hot path, startup `self_check`, plus new zero-copy `wrap_in_place` eliminating 2 heap allocations per datagram.
+- **SBS-X (`src/sbsx.rs`):** Per-session `open_wire_with_hint` (no global hint thrashing across mixed clients), asymmetric `profile_hysteresis`, pressure-adaptive chaff, and burst-aware `adaptive_sbsx_parity`.
+- **Intelligence v5 (`src/intelligence.rs`, `src/entry.rs`, `src/control.rs`, `src/transport_rank.rs`):** Persistent atomic `bandit.state` (0600, flushed on SIGTERM/SIGINT), 24h staleness half-life, `shared_fate` discount, flood guard with one-time `ok -> fail` sudden-censorship flip exception, variance stability penalty, CUSUM drift, `FlowGuillotineDetector`, `FlightRecorder`, and unified `TacticalAdvice` steering MORPH/CHIRP/DTN.
+- **Autopilot v5 (`src/autopilot.rs`):** 6-hour time-of-day blocks (`BW`/`BF`), fine-grained hourly affinity (`A`), learned wait from self-healed outages (`W|secs`), learned verify window (`3x TTR` up to 120s), adaptive canary with window-hour learning (`K|hour|n`) & probe jitter, opt-in Hot Spares (`KHAYMALI_AUTOPILOT_SPARE=1`), cross-family diversity boost (+900), staggered `plan_shadow_race`, and `FleetPathOracle` penalties.
+
 ## v0.36.0 — Apex Release (SIMORGH Swarm + Intelligence v4 + Autopilot v4 + Priority Mux)
 
 Verification note: built and statically audited offline (zero external crates added; `Cargo.toml` and `Cargo.lock` synced to `0.36.0`; Rust delimiter + public symbol/import + enum match audit + all shell/Python/JSON checks PASS). Before tagging `v0.36.0` on GitHub, run `cargo test --locked --lib && cargo test --locked --test neg_security && cargo test --locked --test v27_forensics_e2e && cargo build --locked --release && ./target/release/khaymali fec-bench && ./target/release/khaymali tactical`.
