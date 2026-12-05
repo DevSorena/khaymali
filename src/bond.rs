@@ -102,26 +102,6 @@ impl Scheduler {
         }
     }
 
-    /// Latency- and loss-aware measurement so a slow or lossy bonded path does not stall `Reorder`.
-    pub fn observe_quality(&mut self, path: usize, bytes: u64, dt: Duration, rtt_ms: f64, loss_frac: f64) {
-        let secs = dt.as_secs_f64();
-        if !secs.is_finite() || secs <= 0.0 {
-            return;
-        }
-        let loss = if loss_frac.is_finite() { loss_frac.clamp(0.0, 0.98) } else { 0.98 };
-        let rtt = if rtt_ms.is_finite() && rtt_ms > 0.0 { rtt_ms.clamp(1.0, 10_000.0) } else { 500.0 };
-        let quality_scale = (1.0 - loss).powi(2) * (80.0 / (rtt + 80.0));
-        if let Some(t) = self.throughput.get_mut(path) {
-            let sample = (bytes as f64 / secs) * quality_scale;
-            if sample.is_finite() {
-                *t += EWMA_ALPHA * (sample - *t);
-                if !t.is_finite() || *t < 1.0 {
-                    *t = 1.0;
-                }
-            }
-        }
-    }
-
     fn weights(&self) -> Vec<f64> {
         let raw: Vec<f64> = match self.mode {
             BondMode::Auto => self.throughput.clone(),
@@ -349,19 +329,5 @@ mod tests {
         assert_eq!(parse_mode("DUAL"), BondMode::Dual);
         assert_eq!(parse_mode("auto"), BondMode::Auto);
         assert_eq!(parse_mode("whatever"), BondMode::Off);
-    }
-
-    #[test]
-    fn observe_quality_penalizes_high_rtt_and_lossy_path() {
-        let mut sch = Scheduler::new(BondMode::Auto, 2, None);
-        for _ in 0..10 {
-            sch.observe_quality(0, 100_000, Duration::from_secs(1), 40.0, 0.01);
-            sch.observe_quality(1, 100_000, Duration::from_secs(1), 600.0, 0.45);
-        }
-        let mut counts = [0u32; 2];
-        for _ in 0..100 {
-            counts[sch.pick().unwrap()] += 1;
-        }
-        assert!(counts[0] > counts[1] * 3, "clean low-RTT path must dominate: {counts:?}");
     }
 }

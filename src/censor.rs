@@ -432,30 +432,18 @@ pub fn apply_countermeasures(a: &CensorAssessment) {
             reg.record_outcome(CarrierKind::UdpArq, false, a.evidence.rtt_ms, 800);
             reg.record_outcome(CarrierKind::WssCamo, true, a.evidence.rtt_ms.min(140.0), 10);
             reg.record_outcome(CarrierKind::Ktunnel, true, a.evidence.rtt_ms.min(140.0), 15);
-            reg.record_outcome(CarrierKind::Sarab, true, a.evidence.rtt_ms.min(140.0), 12);
         }
         CensorRegime::TcpRstInjection | CensorRegime::SniTlsBlocking => {
             reg.record_outcome(CarrierKind::Tcp, false, a.evidence.rtt_ms, 700);
             reg.record_outcome(CarrierKind::Sbsx, true, a.evidence.rtt_ms.min(120.0), 20);
-            reg.record_outcome(CarrierKind::Baran, true, a.evidence.rtt_ms.min(120.0), 15);
-            reg.record_outcome(CarrierKind::Fountain, true, a.evidence.rtt_ms.min(120.0), 18);
-            reg.record_outcome(CarrierKind::Sarab, true, a.evidence.rtt_ms.min(130.0), 15);
-            reg.record_outcome(CarrierKind::Simorgh, true, a.evidence.rtt_ms.min(125.0), 12);
-            reg.record_outcome(CarrierKind::Fhss, true, a.evidence.rtt_ms.min(130.0), 15);
         }
         CensorRegime::RadioBurstFading => {
             reg.record_outcome(CarrierKind::Sbsx, true, a.evidence.rtt_ms.min(120.0), 30);
-            reg.record_outcome(CarrierKind::Kavir, true, a.evidence.rtt_ms.min(115.0), 25);
-            reg.record_outcome(CarrierKind::Baran, true, a.evidence.rtt_ms.min(120.0), 25);
-            reg.record_outcome(CarrierKind::Fhss, true, a.evidence.rtt_ms.min(125.0), 20);
-            reg.record_outcome(CarrierKind::Chirp, true, a.evidence.rtt_ms.min(130.0), 15);
             reg.record_outcome(CarrierKind::KcpFec, true, a.evidence.rtt_ms.min(140.0), 40);
         }
         CensorRegime::BandwidthThrottle => {
             reg.record_outcome(CarrierKind::Ktunnel, true, a.evidence.rtt_ms.min(150.0), 15);
             reg.record_outcome(CarrierKind::Sbsx, true, a.evidence.rtt_ms.min(150.0), 20);
-            reg.record_outcome(CarrierKind::Baran, true, a.evidence.rtt_ms.min(145.0), 18);
-            reg.record_outcome(CarrierKind::Simorgh, true, a.evidence.rtt_ms.min(135.0), 12);
         }
         _ => {}
     }

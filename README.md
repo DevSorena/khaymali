@@ -1,4 +1,4 @@
-نسخهٔ سورس این راهنما: **0.34.0** · مجوز: **MIT** · کانال تلگرام: **[t.me/nullroutedev](https://t.me/nullroutedev)**
+نسخهٔ سورس این راهنما: **0.38.0 (Adaptive Omega)** · مجوز: **MIT** · کانال تلگرام: **[t.me/nullroutedev](https://t.me/nullroutedev)**
 
 این فایل برای کسی نوشته شده که **هیچ چیز از تانل، لینوکس و فیلترینگ بلد نیست**. هر دستور را خط به خط توضیح میدهد. اگر فقط همین را بخوانید و دستورها را کپی کنید، تانل بالا میآید.
 
@@ -589,3 +589,11 @@ bash scripts/verify_build_and_tests.sh
 
 - **Telegram Channel:** [https://t.me/nullroutedev](https://t.me/nullroutedev)
 - **Docs:** [docs/SPEC.md](docs/SPEC.md) · [docs/SBSX_PROTOCOL_FA.md](docs/SBSX_PROTOCOL_FA.md) · **Security:** [SECURITY.md](SECURITY.md)
+
+---
+
+## v0.35 — هستهٔ تطبیقی (Mayfly · Cartographer · Prism · Hydra · Caravan · Ladder/Mailbag · Chameleon)
+
+نسخهٔ ۰٫۳۵ هسته را از «عددهای ثابت» به «اندازه‌گیری و یادگیری» می‌برد: آستانهٔ چرخش حامل‌ها از مرگ واقعی آن‌ها یاد گرفته می‌شود، SNI و رنج مقصد بر اساس اینکه allowlist چه چیزی را رد می‌کند انتخاب می‌شود، تکه‌کردن ClientHello برای هر مسیر جداگانه سنجیده می‌شود، و سرویس در بلک‌اوت از تونل کامل به خط کند و کیف‌پست تنزل می‌کند. جزئیات، وضعیت اتصال هر ماژول، ریسک‌ها و دستور تست: [`docs/IDEAS_v0.35_FA.md`](docs/IDEAS_v0.35_FA.md).
+
+> این نسخه کامپایل و اجرا نشده است؛ قبل از هر چیز `cargo test --lib` بزنید. Chameleon پیش‌فرض خاموش است (`KHAYMALI_CAMO_TRANSPLANT=on`).

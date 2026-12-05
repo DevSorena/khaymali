@@ -1,5 +1,5 @@
 use khaymali::{
-    alerts, autopilot, backup, bootstrap, bridge, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
+    alerts, autopilot, backup, bootstrap, brain, bridge, covert_pulse, mirage_edge, siphon, spectral_shape, world_oracle, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
     engines, entry, exit, fleet, forward, harsh_nlp, kani_nlp, l3, l3_wraps, link, ltm, node_cluster,
     ops_suite, pathtest, pool, rescue, revpath, setup_bundle, spoof_carrier, sshfwd, stats, sysrun,
     tgbot, transport, transport_engine, util, xray_engine,
@@ -176,6 +176,15 @@ fn usage() {
   khaymali backup run|list|verify|restore     encrypted config backups (--pass-file, --dir, --keep)
   khaymali pool status|drain|undrain|failback   multi-Exit pool control on running Entry
   khaymali autopilot [--state FILE]     show Autopilot history
+  khaymali omega | apex [--state FILE]  Adaptive Omega v0.38.0 full Brain telemetry
+  khaymali flight-report [--limit N]    Autopilot Flight-Recorder Blackbox log
+  khaymali chrono-slot [--epoch N]      derive current Chrono-Hop port/SNI/profile slot
+  khaymali mirage status|add <URI>      manage Mirage-Edge (masque:// | media://) endpoints
+  khaymali spectral status|set <PROF>   configure Spectral-Shape anti-ML traffic mimicry
+  khaymali playbook status|force|clear-tabu  control Playbook Arbitrator & Tabu sandbox
+  khaymali siphon status|zone|add ...   configure Siphon DNS Resolver Striping pool
+  khaymali ghost-plan [RANGE]           inspect Ghost-TCP post-handshake desync plan
+  khaymali pulse-test [OP] [TEXT]       verify Covert-Pulse (<96B) control-plane frame
   khaymali pathtest serve|run ...       end-to-end multi-carrier path test & benchmark (pt1_...)
   khaymali revpath check|fix ...        6-layer Reverse-Path Doctor & safe auto-fix
   khaymali carrier wrap|mtu|pair|swap|swap-bundle|swap-foreign-serve
@@ -279,13 +288,16 @@ async fn main() -> Result<()> {
     let a = Args::parse(&argv[1..]);
     match cmd.as_str() {
         "ui" | "tui" | "menu" | "dashboard" => {
-            // `khaymali ui` -> live dashboard, `khaymali menu` -> setup menu (same look on every server)
+            // `khaymali ui` -> live dashboard, `khaymali menu` -> khaymali-manager or built-in v0.38 Control Center
             let tool = if cmd == "menu" { "khaymali-manager" } else { "khaymali-tui" };
             let rest: Vec<String> = argv[1..].to_vec();
             let st = std::process::Command::new(tool).args(&rest).status();
             match st {
                 Ok(s) => std::process::exit(s.code().unwrap_or(1)),
-                Err(e) => bail!("{tool} not found ({e}); reinstall with install.sh or run khaymali-manager update-manager"),
+                Err(_) if cmd == "menu" => {
+                    ltm::run_control_center()?;
+                }
+                Err(e) => bail!("{tool} not found ({e}); run `khaymali menu` for built-in v0.38 Control Center or reinstall with install.sh"),
             }
         }
         "keygen" => {
@@ -415,6 +427,12 @@ sha256:     {}",
                 "wss" => format!("wss://{ep}"),
                 "ssh" => format!("ssh://{ep}"),
                 "spoof" => format!("spoof://{ep}"),
+                "phantom" => format!("phantom://{ep}"),
+                "ghost" => format!("ghost://{ep}"),
+                "masque" => format!("masque://{ep}"),
+                "media" => format!("media://{ep}"),
+                "siphon" => format!("siphon://{ep}"),
+                "chrono" => format!("chrono://{ep}"),
                 _ => ep.clone(),
             };
             println!("endpoint:   {ep}");
@@ -482,6 +500,208 @@ sha256:     {}",
         "autopilot" => {
             let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
             print!("{}", autopilot::status_text(&path));
+        }
+        "apex" | "omega" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            print!("{}", brain::omega_status_text(Some(&path)));
+        }
+        "flight-report" | "flight" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let limit = a.num("limit", 40);
+            print!("{}", brain::flight_report_text(Some(&path), limit));
+        }
+        "chrono-slot" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let now = util::now_unix();
+            if let Some(ep_s) = a.get("epoch") {
+                if let Ok(ep_secs) = ep_s.parse::<u64>() {
+                    brain::with_chrono(|c| c.epoch_secs = ep_secs.max(30));
+                    brain::save_now();
+                }
+            }
+            let (st, slot) = brain::with_chrono(|c| (c.status(now), c.current_slot(now)));
+            println!("{st}");
+            println!(
+                "slot: epoch={} port={} sni={} profile_idx={} token={}",
+                slot.epoch,
+                slot.port,
+                slot.sni,
+                slot.profile_idx,
+                hex(&slot.token)
+            );
+        }
+        "mirage" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
+            match sub {
+                "add" => {
+                    let uri = argv.get(2).context("usage: khaymali mirage add <masque://...|media://...>")?;
+                    let added = brain::with_mirage(|m| m.add_uri(uri));
+                    if added {
+                        brain::save_now();
+                        println!("added mirage endpoint: {uri}");
+                    } else {
+                        println!("invalid, duplicate, or full mirage endpoint registry");
+                    }
+                }
+                _ => {
+                    let st = brain::with_mirage(|m| m.status());
+                    println!("{st}");
+                    let eps = brain::with_mirage(|m| m.endpoints().to_vec());
+                    for ep in eps {
+                        let scheme = match ep.kind {
+                            mirage_edge::EdgeCarrierKind::Masque => "masque",
+                            mirage_edge::EdgeCarrierKind::Media => "media",
+                        };
+                        println!("  {}://{}:{}{}", scheme, ep.host, ep.port, ep.path_or_codec);
+                    }
+                }
+            }
+        }
+        "spectral" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
+            match sub {
+                "set" => {
+                    let prof_s = argv.get(2).context("usage: khaymali spectral set <web_h2|hls_video|webrtc_voice|api_telemetry> [max_chaff_pct]")?;
+                    let prof = spectral_shape::TrafficMimicProfile::parse(prof_s);
+                    let cap = argv.get(3).and_then(|s| s.parse::<u8>().ok());
+                    brain::with_spectral(|s| {
+                        s.set_profile(prof);
+                        if let Some(c) = cap {
+                            s.max_chaff_pct = c.min(30);
+                        }
+                    });
+                    brain::save_now();
+                    println!("{}", brain::with_spectral(|s| s.status()));
+                }
+                _ => {
+                    println!("{}", brain::with_spectral(|s| s.status()));
+                }
+            }
+        }
+        "playbook" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let now = util::now_unix();
+            let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
+            match sub {
+                "force" => {
+                    let name = argv.get(2).context("usage: khaymali playbook force <balanced|dpi_stealth|mirage|media|chrono|siphon|fnt>")?;
+                    let res = brain::with_arbitrator(|ar| ar.force_playbook(name));
+                    match res {
+                        Some(pb) => {
+                            brain::with_flight(|f| f.record(now, "cli", "force_playbook", &pb));
+                            brain::save_now();
+                            println!("forced active playbook to {pb}");
+                        }
+                        None => bail!("unknown playbook: {name}"),
+                    }
+                }
+                "clear-tabu" => {
+                    let n = brain::with_arbitrator(|ar| ar.clear_tabu());
+                    brain::with_flight(|f| f.record(now, "cli", "clear_tabu", &format!("cleared {n}")));
+                    brain::save_now();
+                    println!("cleared {n} tabu playbook entries");
+                }
+                _ => {
+                    let wm = brain::with_world(|w| w.mode());
+                    println!("{}", brain::with_arbitrator(|ar| ar.status(wm, now)));
+                }
+            }
+        }
+        "world" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let now = util::now_unix();
+            if argv.get(1).map(|s| s.as_str()) == Some("set") {
+                let dom = world_oracle::ZoneState::parse(argv.get(2).map(|s| s.as_str()).unwrap_or("up"));
+                let edge = world_oracle::ZoneState::parse(argv.get(3).map(|s| s.as_str()).unwrap_or("up"));
+                let intl = world_oracle::ZoneState::parse(argv.get(4).map(|s| s.as_str()).unwrap_or("up"));
+                let _ = brain::observe_zones(dom, edge, intl, now);
+                brain::save_now();
+            }
+            println!("{}", brain::with_world(|w| w.status(now)));
+            println!("{}", brain::with_deadman(|d| d.status()));
+        }
+        "pulse-test" => {
+            let op_s = argv.get(1).map(|s| s.as_str()).unwrap_or("heartbeat");
+            let msg = argv.get(2).map(|s| s.as_str()).unwrap_or("khaymali-v0.38");
+            let op = covert_pulse::PulseOp::parse(op_s);
+            let now = util::now_unix();
+            let mut eng = covert_pulse::PulseEngine::new();
+            let wire = eng
+                .emit(op, (now & 0xFFFF_FFFF) as u32, msg.as_bytes())
+                .context("payload exceeds 69 bytes")?;
+            let decoded = eng.ingest(&wire).context("covert pulse verify failed")?;
+            println!(
+                "covert-pulse ok: op={} wire_bytes={} (<=96) hex={} payload={}",
+                decoded.op.as_str(),
+                wire.len(),
+                hex(&wire),
+                String::from_utf8_lossy(&decoded.payload)
+            );
+        }
+        "siphon" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
+            let now_ms = util::now_unix().saturating_mul(1000);
+            match sub {
+                "zone" => {
+                    if let Some(z) = argv.get(2) {
+                        brain::with_siphon(|s| s.zone = z.clone());
+                        brain::save_now();
+                        println!("siphon zone set to {z}");
+                    } else {
+                        bail!("usage: khaymali siphon zone <domain>");
+                    }
+                }
+                "add" => {
+                    if let Some(addr) = argv.get(2) {
+                        let kind = argv
+                            .get(3)
+                            .map(|s| siphon::DnsRecordKind::parse(s))
+                            .unwrap_or(siphon::DnsRecordKind::Txt);
+                        let qps = argv
+                            .get(4)
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(siphon::DEFAULT_MAX_QPS);
+                        let added = brain::with_siphon(|s| s.add_resolver(addr, qps, kind));
+                        if added {
+                            brain::save_now();
+                            println!("added siphon resolver {} ({}, {} qps)", addr, kind.as_str(), qps);
+                        } else {
+                            println!("resolver already exists or pool full");
+                        }
+                    } else {
+                        bail!("usage: khaymali siphon add <ip:53> [TXT|AAAA|HTTPS] [qps]");
+                    }
+                }
+                _ => {
+                    let st = brain::with_siphon(|s| s.status(now_ms));
+                    println!("{st}");
+                }
+            }
+        }
+        "ghost-plan" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let range = argv.get(1).map(|s| s.as_str()).unwrap_or("default");
+            if let Some(plan) = brain::with_ghost(|g| g.plan_for(range, true, true)) {
+                println!(
+                    "ghost-plan [{}]: mode={} decoy_ttl={} real_ttl={} corrupt_cksum={} first_n={}",
+                    range,
+                    plan.mode.as_str(),
+                    plan.decoy_ttl,
+                    plan.real_ttl,
+                    plan.corrupt_checksum,
+                    plan.first_n_records
+                );
+            }
         }
         "pool" => {
             #[cfg(unix)]
@@ -1575,147 +1795,6 @@ action:     {}",
                     d.censor_resistance,
                     reg.learned_bias_for(d.kind),
                 );
-            }
-        }
-        "fec-bench" => {
-            let t0 = std::time::Instant::now();
-            let payload: Vec<u8> = (0..(32 * 256)).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
-            let mut rng = khaymali::baran::SplitMix(0xB4A4_2026);
-            let enc_b = khaymali::baran::Encoder::new(1, &payload, 256)?;
-            let mut dec_b = khaymali::baran::Decoder::new(1, payload.len(), 256)?;
-            let budget = khaymali::baran::packets_to_send(enc_b.k(), 0.30, 0.99);
-            for seq in 0..budget as u32 {
-                if rng.unit() >= 0.30 {
-                    let _ = dec_b.push(seq, &enc_b.symbol(seq))?;
-                    if dec_b.is_complete() { break; }
-                }
-            }
-            let b_ok = dec_b.finish().as_deref() == Some(payload.as_slice());
-            let b_us = t0.elapsed().as_micros();
-
-            let t1 = std::time::Instant::now();
-            let mut rng2 = khaymali::baran::SplitMix(0xF017_2026);
-            let enc_f = khaymali::fountain::GenEncoder::new(1, &payload, 256).context("fountain enc")?;
-            let mut dec_f = khaymali::fountain::GenDecoder::new(enc_f.k(), 256, payload.len() as u32);
-            for idx in 0..90u32 {
-                if rng2.unit() >= 0.30 {
-                    let _ = dec_f.push(1, idx, &enc_f.symbol(idx));
-                    if dec_f.is_done() { break; }
-                }
-            }
-            let f_ok = dec_f.take_result().as_deref() == Some(payload.as_slice());
-            let f_us = t1.elapsed().as_micros();
-
-            let t2 = std::time::Instant::now();
-            let mut enc_k = khaymali::kavir::KavirEncoder::new(256, 24, 2)?;
-            let mut dec_k = khaymali::kavir::KavirDecoder::new(256);
-            let mut rec_k = 0usize;
-            for i in 0..16u64 {
-                let msg = format!("kavir-bench-pkt-{i:02}").into_bytes();
-                for f in enc_k.push_data(&msg)? {
-                    if !f.is_repair && (4..=7).contains(&f.seq) { continue; }
-                    rec_k += dec_k.push_frame(&f)?.len();
-                }
-            }
-            for _ in 0..3 {
-                let r = enc_k.emit_repair();
-                rec_k += dec_k.push_frame(&r)?.len();
-            }
-            let k_ok = rec_k == 16;
-            let k_us = t2.elapsed().as_micros();
-
-            let t3 = std::time::Instant::now();
-            let s_key = b"bench-simorgh-key";
-            let tf = khaymali::simorgh::TeleportSyncFrame::new([0x42; 16], 3, 9999, 0xFFFF, 1, 0);
-            let tp_ok = khaymali::simorgh::TeleportSyncFrame::open(s_key, &tf.seal(s_key)) == Some(tf);
-            let shaper = khaymali::simorgh::EntropyBudgetShaper::new(6.2, 128);
-            let shaped = shaper.shape(&payload[..256], 0xABCD);
-            let sh_ok = shaper.unshape(&shaped) == Some(&payload[..256]);
-            let s_ok = tp_ok && sh_ok;
-            let s_us = t3.elapsed().as_micros();
-
-            let t4 = std::time::Instant::now();
-            let (sk, pk) = khaymali::ed25519::keygen();
-            let now_ts = util::now_unix();
-            let wire = khaymali::fleet_oracle::FleetAdvisory::sign_wire(&sk, now_ts, 350, 210, 88, "udp");
-            let mut oracle = khaymali::fleet_oracle::FleetPathOracle::new(vec![pk]);
-            let o_ok = oracle.ingest_wire(&wire, now_ts).is_some()
-                && oracle.is_carrier_under_attack("udp", 1, 80.0, now_ts);
-            let o_us = t4.elapsed().as_micros();
-
-            let t5 = std::time::Instant::now();
-            let mp = khaymali::morph::derive_profile(s_key, 7, khaymali::morph::Family::Quic);
-            let m_ok = khaymali::morph::self_check(s_key, &mp);
-            let m_us = t5.elapsed().as_micros();
-
-            let t6 = std::time::Instant::now();
-            let chirp = khaymali::radio_wave::ChirpCodec::new(s_key);
-            let cs = chirp.spread(1, 4, b"blackout-radio-chirp-payload-v37")?;
-            let c_ok = chirp.despread_one(&cs[3]).is_some_and(|(_, _, p)| p == b"blackout-radio-chirp-payload-v37");
-            let bc = khaymali::radio_wave::BeaconDnsCodec::new(s_key, "kh.test")?;
-            let bq = bc.encode_qname(9, b"sos-dns-53")?;
-            let bc_ok = bc.decode_qname(&bq).is_some_and(|(sq, p)| sq == 9 && p == b"sos-dns-53");
-            let rw_ok = c_ok && bc_ok;
-            let rw_us = t6.elapsed().as_micros();
-
-            println!("BARAN   (GF(2) rateless spray, 30% random loss): {} ({} us)", if b_ok { "PASS" } else { "FAIL" }, b_us);
-            println!("FNT     (GF(2) fountain codec, 30% random loss): {} ({} us)", if f_ok { "PASS" } else { "FAIL" }, f_us);
-            println!("KAVIR   (0-RTT sliding RLNC, 4-pkt burst fade):  {} ({} us)", if k_ok { "PASS" } else { "FAIL" }, k_us);
-            println!("SIMORGH (0-RTT teleport + entropy DPI shaper):   {} ({} us)", if s_ok { "PASS" } else { "FAIL" }, s_us);
-            println!("MORPH   (unilateral QUIC/Video/Web size grid):   {} ({} us)", if m_ok { "PASS" } else { "FAIL" }, m_us);
-            println!("RADIO   (DSSS-CHIRP 75% erasure + BEACON-DNS):   {} ({} us)", if rw_ok { "PASS" } else { "FAIL" }, rw_us);
-            println!("ORACLE  (Ed25519 signed cluster threat gossip):  {} ({} us)", if o_ok { "PASS" } else { "FAIL" }, o_us);
-            if !(b_ok && f_ok && k_ok && s_ok && m_ok && rw_ok && o_ok) {
-                bail!("one or more Omega Wave core benchmarks failed");
-            }
-        }
-        "tactical" => {
-            let mode = match stats::INTELLIGENCE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
-                1 => khaymali::intelligence::NetworkMode::Watch,
-                2 => khaymali::intelligence::NetworkMode::Degraded,
-                3 => khaymali::intelligence::NetworkMode::Critical,
-                _ => khaymali::intelligence::NetworkMode::Normal,
-            };
-            let loss_pct = stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
-            let adv = khaymali::intelligence::TacticalAdvice::compute_full(mode, loss_pct, 0, false, false, false);
-            let top = transport_engine::TransportRegistry::global().select_top_n(5);
-            let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
-            println!(
-                "tactical: mode={} loss={:.1}% mtu={} fec_conf={:.3} morph={} chirp_sf={} dtn_ark={} open_loop={} microflow={} hedge={} top={}",
-                mode.as_str(), loss_pct, adv.suggested_wire_mtu, adv.fec_confidence,
-                adv.recommended_morph, adv.radio_spread_factor, adv.dtn_store_forward,
-                adv.force_open_loop_rain, adv.enable_microflow_rotation, adv.enable_speculative_hedge,
-                top_s.join(","),
-            );
-        }
-        "pair-test" => {
-            let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("help");
-            match sub {
-                "server" | "listen" => {
-                    let bind = a.get("bind").unwrap_or_else(|| "0.0.0.0".to_string());
-                    let ip = a.get("ip").unwrap_or_else(|| "127.0.0.1".to_string());
-                    let port: u16 = a.num("port", khaymali::pair_test::DEFAULT_PAIR_PORT as usize) as u16;
-                    let role = a.get("role").unwrap_or_else(|| "exit".to_string());
-                    let wait_secs: u64 = a.num("wait", 600) as u64;
-                    let _ = khaymali::pair_test::run_pair_server(
-                        &bind, &ip, port, &role, Duration::from_secs(wait_secs.clamp(15, 3600)), true,
-                    ).await?;
-                }
-                "client" | "join" => {
-                    let uri = argv.get(2).cloned().or_else(|| a.get("uri"))
-                        .context("usage: khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\"")?;
-                    let link = khaymali::pair_test::PairLink::parse(&uri)?;
-                    let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/khaymali-pair-best.env".to_string());
-                    let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/khaymali-pair-last.txt".to_string());
-                    println!("[pair-test] Testing 15 protocols against {}:{} (TCP + 4 UDP ports)...", link.host, link.base_port);
-                    let report = khaymali::pair_test::run_pair_client(&link, Some(&out_env), Some(&out_txt)).await?;
-                    println!("{}", report.format_table());
-                }
-                _ => {
-                    println!("Usage:");
-                    println!("  khaymali pair-test server --ip <PUBLIC_IP> [--port 29440] [--role exit|entry] [--wait 600]");
-                    println!("  khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\" [--out-env PATH]");
-                }
             }
         }
         "verify-config" => {

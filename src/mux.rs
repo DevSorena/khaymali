@@ -400,7 +400,7 @@ impl MuxCarrier {
         let peer_pub = link.peer_pub().unwrap_or_default().to_vec();
         let (mut lr, mut lw) = link.split();
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(CARRIER_TX_CAP);
-        let effective_max_age = max_age.min(REKEY_MAX_AGE).max(Duration::from_secs(5));
+        let effective_max_age = max_age.min(crate::mayfly::rotate_age(REKEY_MAX_AGE)).max(Duration::from_secs(5));
         let (closed_tx, mut closed_rx) = watch::channel(false);
         let mut closed_wr_rx = closed_rx.clone();
         let carrier = Arc::new(Self {
@@ -465,7 +465,7 @@ impl MuxCarrier {
                     break;
                 }
                 let tot = c_wr.bytes_total.fetch_add(flen, Relaxed) + flen;
-                if !sent_rekey && (tot >= REKEY_MAX_BYTES || c_wr.created.elapsed() >= c_wr.max_age) {
+                if !sent_rekey && (tot >= crate::mayfly::rotate_bytes() || c_wr.created.elapsed() >= c_wr.max_age) {
                     sent_rekey = true;
                     c_wr.draining.store(true, Relaxed);
                     stats::REKEY_ROTATIONS.fetch_add(1, Relaxed);
@@ -682,8 +682,20 @@ impl MuxCarrier {
     }
 
     fn mark_dead(&self) {
-        self.alive.store(false, Relaxed);
-        self.draining.store(true, Relaxed);
+        // Mayfly: a carrier that was alive and not being drained by our own rotation just died on
+        // its own. That is a data point about how long / how heavy a flow this path tolerates; a
+        // graceful rotation is evidence that the current limit is safe.
+        let was_alive = self.alive.swap(false, Relaxed);
+        let was_draining = self.draining.swap(true, Relaxed);
+        if was_alive {
+            if was_draining {
+                crate::mayfly::note_graceful();
+            } else if self.busy_since_ms.load(Relaxed) != 0 {
+                // died while work was in flight (RST, blackhole, stall); an idle close is not a
+                // flow kill and must not tighten the limits
+                crate::mayfly::note_death(self.created.elapsed().as_secs(), self.bytes_total.load(Relaxed));
+            }
+        }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.pending_syn.clear();
         st.pending_attach.clear();
@@ -712,7 +724,7 @@ impl MuxCarrier {
         self.alive.load(Relaxed)
             && !self.draining.load(Relaxed)
             && self.created.elapsed() < self.max_age
-            && self.bytes_total.load(Relaxed) < REKEY_MAX_BYTES
+            && self.bytes_total.load(Relaxed) < crate::mayfly::rotate_bytes()
             && self.active_streams.load(Relaxed) < MUX_MAX_STREAMS_PER_CARRIER
     }
 
@@ -970,6 +982,8 @@ pub async fn serve_exit_with_registry(
     let started = Instant::now();
 
     let b_wr = bytes_total.clone();
+    // learned + jittered once per carrier, not per frame
+    let exit_max_age = crate::mayfly::rotate_age(REKEY_MAX_AGE);
     let writer = tokio::spawn(async move {
         let mut sent_rekey = false;
         while let Some(frame) = rx.recv().await {
@@ -978,7 +992,7 @@ pub async fn serve_exit_with_registry(
                 break;
             }
             let tot = b_wr.fetch_add(flen, Relaxed) + flen;
-            if !sent_rekey && (tot >= REKEY_MAX_BYTES || started.elapsed() >= REKEY_MAX_AGE) {
+            if !sent_rekey && (tot >= crate::mayfly::rotate_bytes() || started.elapsed() >= exit_max_age) {
                 sent_rekey = true;
                 stats::REKEY_ROTATIONS.fetch_add(1, Relaxed);
                 let _ = timeout(
@@ -1427,64 +1441,6 @@ async fn run_exit_stream(
     stats::STREAMS_ACTIVE.fetch_sub(1, Relaxed);
 }
 
-/// Two-tier starvation-free outbound priority queue for mux frames.
-/// Uses `crate::pacer::classify_payload_uep` so DNS, TLS ClientHello, SSH, and small control
-/// frames leapfrog bulk downloads while guaranteeing 1 bulk frame per 4 interactive frames.
-#[derive(Debug)]
-pub struct PriorityTxQueue<T> {
-    interactive: std::collections::VecDeque<T>,
-    bulk: std::collections::VecDeque<T>,
-    interactive_streak: u8,
-    max_cap: usize,
-}
-
-impl<T> PriorityTxQueue<T> {
-    pub fn new(max_cap: usize) -> Self {
-        let cap = max_cap.max(16);
-        Self {
-            interactive: std::collections::VecDeque::with_capacity(cap / 2),
-            bulk: std::collections::VecDeque::with_capacity(cap / 2),
-            interactive_streak: 0,
-            max_cap: cap,
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.interactive.len() + self.bulk.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.interactive.is_empty() && self.bulk.is_empty()
-    }
-
-    /// Enqueues `item` classified by `payload` bytes. Returns `false` if the queue is at hard cap.
-    pub fn push_classified(&mut self, payload: &[u8], item: T) -> bool {
-        if self.len() >= self.max_cap {
-            return false;
-        }
-        match crate::pacer::classify_payload_uep(payload) {
-            crate::pacer::FramePriority::CriticalInteractive => self.interactive.push_back(item),
-            crate::pacer::FramePriority::Bulk => self.bulk.push_back(item),
-        }
-        true
-    }
-
-    /// Pops the next frame: prefers interactive frames up to a 4:1 ratio before yielding one bulk
-    /// frame so bulk streams never starve.
-    pub fn pop_next(&mut self) -> Option<T> {
-        if !self.interactive.is_empty() && (self.bulk.is_empty() || self.interactive_streak < 4) {
-            self.interactive_streak = self.interactive_streak.saturating_add(1);
-            return self.interactive.pop_front();
-        }
-        if let Some(b) = self.bulk.pop_front() {
-            self.interactive_streak = 0;
-            return Some(b);
-        }
-        self.interactive_streak = 0;
-        self.interactive.pop_front()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1552,31 +1508,5 @@ mod tests {
         }
         drop(carrier);
         let _ = timeout(Duration::from_secs(2), exit_task).await;
-    }
-
-    #[test]
-    fn priority_tx_queue_prioritizes_interactive_without_starving_bulk() {
-        let mut q = PriorityTxQueue::new(32);
-        let bulk_pkt = vec![0xAAu8; 1200];
-        let small_pkt = vec![0x11u8; 64];
-        assert!(q.push_classified(&bulk_pkt, "bulk-1"));
-        assert!(q.push_classified(&bulk_pkt, "bulk-2"));
-        for i in 1..=5 {
-            assert!(q.push_classified(&small_pkt, match i {
-                1 => "int-1",
-                2 => "int-2",
-                3 => "int-3",
-                4 => "int-4",
-                _ => "int-5",
-            }));
-        }
-        let mut drained = Vec::new();
-        while let Some(x) = q.pop_next() {
-            drained.push(x);
-        }
-        // First 4 interactive frames leapfrog bulk, then 1 bulk frame is guaranteed (no starvation)
-        assert_eq!(&drained[0..5], &["int-1", "int-2", "int-3", "int-4", "bulk-1"]);
-        assert_eq!(drained[5], "int-5");
-        assert_eq!(drained[6], "bulk-2");
     }
 }

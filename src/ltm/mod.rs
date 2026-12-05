@@ -19,6 +19,6 @@ pub mod kmlight;
 pub mod benchmark;
 pub mod qos;
 
-pub use menu::run_menu;
+pub use menu::{run_control_center, run_menu};
 pub use persistence::restore_all;
 pub use cleanup::auto_cleanup;

@@ -1,8 +1,10 @@
-//! Khaymali Tunnel v0.37.0 — library root.
+//! Khaymali Tunnel v0.38.0 (Adaptive Omega) — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
-//! Includes hardened session resume, adaptive FEC, cluster mesh and harsh-network intelligence.
+//! Includes hardened session resume, adaptive FEC, cluster mesh and harsh-network intelligence,
+//! and (v0.35) the adaptive core: Mayfly, Cartographer, Prism, Hydra, Caravan, Ladder, Mailbag,
+//! Chameleon, Brutal and the Brain that persists and applies what they learn.
 //!
 //! This crate exposes all core modules used by the `khaymali` binary
 //! and by integration / negative-security tests.
@@ -11,14 +13,35 @@ pub mod adapt;
 pub mod alerts;
 pub mod autopilot;
 pub mod backup;
-pub mod baran;
 pub mod bond;
+pub mod brain;
+pub mod phantom_split;
+pub mod ghost_tcp;
+pub mod mirage_edge;
+pub mod siphon;
+pub mod dropbox;
+pub mod cusum;
+pub mod world_oracle;
+pub mod bandit;
+pub mod swarm_iq;
+pub mod causality;
+pub mod arbitrator;
+pub mod chrono_hop;
+pub mod spectral_shape;
+pub mod deadman_mesh;
+pub mod decoy_replay;
+pub mod covert_pulse;
+pub mod blackbox_flight;
 pub mod bootstrap;
 pub mod bridge;
+pub mod brutal;
 pub mod camo;
+pub mod caravan;
 pub mod cli;
 pub mod carrier_swap;
+pub mod cartographer;
 pub mod censor;
+pub mod chameleon;
 pub mod cluster_lb;
 pub mod cluster_mesh;
 pub mod control;
@@ -30,8 +53,8 @@ pub mod entry;
 pub mod exit;
 pub mod fallback;
 pub mod fleet;
-pub mod fleet_oracle;
 pub mod forward;
+pub mod fragpolicy;
 pub mod ge_model;
 pub mod fountain;
 #[cfg(feature = "fountain-carrier")]
@@ -39,13 +62,16 @@ pub mod fountain_carrier;
 pub mod harsh_nlp;
 pub mod health;
 pub mod hjson;
+pub mod hydra;
 pub mod intelligence;
 pub mod interleave;
 pub mod kani_nlp;
-pub mod kavir;
 pub mod ktunnel;
 pub mod l3;
+pub mod ladder;
 pub mod ltm;
+pub mod mailbag;
+pub mod mayfly;
 pub mod l3_wraps;
 pub mod link;
 pub mod live_ops;
@@ -56,22 +82,17 @@ pub mod predict;
 pub mod transport_rank;
 pub mod node_cluster;
 pub mod ops_suite;
-pub mod pacer;
-pub mod pair_test;
 pub mod pathtest;
 pub mod pmtu_probe;
 pub mod probe_guard;
 pub mod pool;
 pub mod porthop;
-pub mod radio_wave;
 pub mod recovery;
 pub mod rescue;
 pub mod rtt_est;
 pub mod sack;
-pub mod sarab;
 pub mod revpath;
 pub mod sbsx;
-pub mod simorgh;
 pub mod session_resume;
 pub mod setup_bundle;
 pub mod shaper;

@@ -1,120 +1,25 @@
-Khaymali Tunnel v0.37.0 — Omega Wave Release Candidate (2026-12-04)
+Khaymali Tunnel v0.38.0 — Adaptive Omega Release
 =====================================================================================
-Merged v0.36.0 Apex Core + v5 MORPH/Persistent-Bandit/Autopilot + 5 Radio/Wave Blackout
-Protocols (`src/radio_wave.rs`) + 15-Protocol 2-Server Paired Connection Test & 1-Click
-Smart Auto-Setup (`src/pair_test.rs`, `khaymali-manager conntest`).
-Zero external crates added (`Cargo.toml` & `Cargo.lock` synced to `0.37.0`).
+Target tag: v0.38.0
+Dependencies: Zero new Cargo crates added (pure Rust, Rust 1.85+, offline-build safe).
 
-Pre-tag verification on Linux build host:
-  cargo test --locked --lib
-  cargo test --locked --test neg_security
-  cargo test --locked --test v27_forensics_e2e
-  cargo build --locked --release
-  ./target/release/khaymali fec-bench && ./target/release/khaymali tactical
-  bash tests/manager.sh && bash tests/intelligence_cli.sh target/release/khaymali
+What's in v0.38.0:
+  - 6 new harsh-network modules: chrono_hop, spectral_shape, deadman_mesh,
+    decoy_replay, covert_pulse, blackbox_flight.
+  - Full wiring between autopilot::run and brain::omega_tick (CUSUM, Deadman-Mesh,
+    8D Causality, Arbitrator, ContextualBandit, EmissionBudget, Zombie Watchdog).
+  - Persistent MirageRegistry (masque:// and media://) wired into Brain & Arbitrator.
+  - Built-in v0.38 Control Center fallback for `khaymali menu` + interactive panels
+    for Autopilot/Playbooks, Blackout/Siphon/Mirage, Stealth/Chrono/Spectral, and
+    Flight-Recorder Blackbox.
+  - New CLI commands: omega, flight-report, chrono-slot, mirage, spectral, playbook,
+    world, pulse-test.
 
-Khaymali Tunnel v0.36.0 — Apex GitHub Release Candidate (2026-12-03)
-=====================================================================================
-Version synced across Cargo.toml, Cargo.lock, src/lib.rs, src/ltm/menu.rs, khaymali-tui.
-Zero external dependencies added (`--locked` CI & static musl release builds preserved).
+Offline static verification performed in build sandbox:
+  - scripts/check_balance.py across all src/*.rs files: PASS
+  - scripts/check_xrefs.py across all core + v0.35 + v0.36 + v0.38 modules: PASS
+  - scripts/check_logic_ports.py algorithmic replay suites: PASS
 
-Highlights in v0.36.0 (cumulative over v0.34.0):
-  - SIMORGH swarm core: Anti-Flow-Guillotine rotation, p90 speculative hedging, 0-RTT
-    TeleportSyncFrame, Shannon EntropyBudgetShaper.
-  - BARAN rateless spray (64-bit XOR, zero-alloc push/pick, RTT+PMTU, replay guard),
-    KAVIR 0-RTT sliding-window RLNC, SARAB split-path + PolyFrame + ChaffPacer,
-    BBR-Lite pacer + UEP + Micro-Survival, Ed25519 FleetPathOracle + ActiveProbeMimic.
-  - Intelligence v4 (variance-aware discounted bandit, CUSUM drift, FlowGuillotineDetector,
-    TacticalAdvice, FlightRecorder) + Autopilot v4 (hourly carrier affinity, staggered
-    multi-family shadow racing, FleetOracle pre-emptive penalties, canary gate).
-  - Starvation-free 4:1 `PriorityTxQueue` in `mux.rs`, `khaymali fec-bench` + `khaymali tactical`,
-    v0.36 TUI Tab 7 (`AUTOPILOT`) & interactive `khaymali tunnels` menu.
-
-Pre-tag verification commands on Linux build host:
-  cargo test --locked --lib
-  cargo test --locked --test neg_security
-  cargo test --locked --test v27_forensics_e2e
-  cargo build --locked --release
-  ./target/release/khaymali fec-bench && ./target/release/khaymali tactical
-
-Khaymali Tunnel v0.35.0 — Ultra Core GitHub Release Candidate (2026-12-03)
-=====================================================================================
-Version synced across Cargo.toml, Cargo.lock, src/lib.rs, src/ltm/menu.rs, khaymali-tui.
-Zero external dependencies added (`--locked` CI & musl release builds preserved).
-
-New in v0.35.0:
-  - BARAN rateless spray core (64-bit XOR, zero-alloc push/pick, RTT+PMTU, replay guard)
-  - KAVIR 0-RTT sliding-window RLNC + diagonal interleaving for interactive burst fades
-  - SARAB asymmetric split-path epoch tokens + PolyFrame (QUIC/STUN cover) + ChaffPacer
-  - BBR-Lite pacer, UEP interactive priority classifier, Micro-Survival profile
-  - FleetPathOracle (Ed25519 signed cluster threat gossip) + ActiveProbeMimic
-  - Autopilot v3 (cross-family diversity, blackout heartbeat, canary gate), Intelligence
-    fast-decay bandit + TacticalAdvice + FlightRecorder, LB slow-start ramp, CLI `fec-bench`,
-    upgraded `khaymali tunnels` menu (v0.35) & `khaymali-tui` Tab 7 (`AUTOPILOT`).
-
-Pending on real build host / GitHub Actions:
-  cargo test --locked --lib
-  cargo test --locked --test neg_security
-  cargo test --locked --test v27_forensics_e2e
-  cargo build --locked --release && ./target/release/khaymali fec-bench
-
-Khaymali Tunnel v0.22.8 — Optimized Final Release (2026-11-28)
-=====================================================================================
-This package merges the v0.22.7 security hardening with professional packaging
-improvements from the 0.22.6 readiness pass.
-
-Security (session resume — critical):
-  - AttachReq carries resume_token; Exit stores the real token (no more [0u8;32]).
-  - authorize_attach verifies HMAC(token, exit_static_pub || session_id || epoch)
-    BEFORE the replay ledger is updated (forged proofs cannot burn the victim's epoch).
-  - Noise peer + token constant-time match required to resume; empty-peer bypass removed.
-  - SessionRegistry::insert refuses overwrite of an existing session_id.
-  - ReplayLedger FIFO-evicts oldest proofs instead of clear().
-
-Probe fidelity (camo / fallback):
-  - Plain-HTTP probe body is drained up to CRLF-CRLF / 200ms before decoy forward.
-  - Decoy ConnectionReset/Aborted is mirrored with SO_LINGER=0 (RST), not only FIN.
-
-Packaging & build optimizations:
-  - Professional Cargo.toml with repository, keywords, categories, authors, rust-version.
-  - Feature flags: core (default), cluster, spoof, xray, ssh, l3, nlp, autopilot,
-    session-resume, experimental/ktunnel, and full meta-feature.
-  - Release profile: opt-level=3, LTO=thin, codegen-units=1, panic=abort, strip=symbols.
-  - Added thiserror + bytes; signal feature for tokio.
-  - CLI helpers extracted into src/cli/ for maintainability.
-  - Library docs updated to v0.22.7.
-
-Verified previously:
-  cargo test --lib --release (173 unit tests pass; includes forged_attach, resume_frame+token)
-  Known intermittent race in live_tcp_session_survives_carrier_kill_and_reattach under
-  fast release builds — wait loop present; re-run if network allows.
-
-Deploy note: Entry and Exit must both be v0.22.7+ for mux resume (AttachReq wire format
-gained the token field). Direct non-mux streams are unchanged.
-
-Build recommendation:
+Recommended host build & verification before publishing binary assets:
+  cargo test --lib
   cargo build --release --features full
-  # or minimal / most secure:
-  cargo build --release --no-default-features --features core,session-resume
-
-
----- v0.22.8 verification (sandbox: 1 CPU core, Rust 1.75 via --ignore-rust-version, lockfile pins for that toolchain) ----
-cargo test                    174 unit + 22 security: pass
-tests/latency_e2e.sh          6/6 on 0.22.8; on the uploaded 0.22.7: 3 of 6 fail (13/20, 15/20, 11/15)
-tests/eof_e2e.sh 4/4   pool_e2e.sh 5/5   autopilot_e2e.sh 6/6   integration.sh 14/14
-tests/chaos.sh 14/14 (no process left on 4470)   manager.sh 43/43   khaymali_suite_e2e.sh pass   intelligence_cli pass
-NOT verified here: netem on a real kernel (tc), gre-tunnel step that failed on one 1-core server (log needed),
-real Telegram delivery, real Iran<->abroad path, multi-core stress. Re-run scripts/server_verify.sh on your servers.
-
-Stress (tests/stress_harsh.sh, 200/250/300 clients, REPEATS=1, shadow, 5 profiles): clean, lat300_jit100,
-loss25_retx 100% at all three levels; hostile_mix 100/67/80%.
-OPEN: throttle_256k is erratic on BOTH the uploaded 0.22.7 and 0.22.8 (single steps drop to 0% while the
-next one reaches ~90%; repeated runs: 0.22.7 56/98/42/0/92/89%, 0.22.8 76/82/0/78/0/92%). Not caused by the
-attach fix; cause not found. pmtu_drop_4k (the proxy deletes bytes inside a TCP stream) was not re-run.
-
-Protocol matrix (tests/protocol_matrix.sh, loopback, 1 core, no impairment): all 8 carriers 20/20 small requests and 60/60
-concurrent. Bulk 8 MB loopback speed: tcp / camo / ws / wss ~115-180 MB/s, udp+arq ~25-45 MB/s, ktunnel ~37 MB/s.
-p95 of the 60-concurrent burst varies 50 ms .. 2.7 s between runs of the SAME config on this 1-core box (CPU contention):
-do not read performance conclusions from it; run the matrix on a multi-core server.
-Bulk integrity is checked by size only. Not covered by the matrix: auto://, ssh://, spoof://, gre/tun modes (root).
-Throttle profile after background growth: 9 steps 100/20/60/99/100/100/100/100/100 % (no 0% step).

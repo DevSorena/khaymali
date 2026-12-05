@@ -81,27 +81,6 @@ pub fn accepted_ports(ports: &[u16], secret: &[u8], now_unix: u64, interval_secs
     v
 }
 
-/// Make-Before-Break NAT pre-warming: returns the upcoming slot's port when within `lead_secs`
-/// of the next hop boundary so the client opens the NAT pinhole before switching traffic.
-pub fn prewarm_next_port(
-    ports: &[u16],
-    secret: &[u8],
-    now_unix: u64,
-    interval_secs: u64,
-    lead_secs: u64,
-) -> Option<u16> {
-    if ports.is_empty() {
-        return None;
-    }
-    let iv = interval_secs.max(1);
-    let rem = iv - (now_unix % iv);
-    if rem > lead_secs.clamp(1, iv) {
-        return None;
-    }
-    let next_slot = (now_unix / iv).saturating_add(1);
-    Some(ports[slot_index(ports.len(), secret, next_slot)])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,13 +131,5 @@ mod tests {
         assert!(acc.contains(&slot_port(&ports, b"s", now + 30, 30).unwrap()));
         assert!(acc.contains(&slot_port(&ports, b"s", now - 30, 30).unwrap()));
         assert_eq!(slot_port(&[], b"s", now, 30), None);
-    }
-
-    #[test]
-    fn prewarm_triggers_only_near_hop_boundary() {
-        let ports = parse_port_spec("20000-20999").unwrap();
-        assert_eq!(prewarm_next_port(&ports, b"s", 1000, 30, 5), None);
-        let next_p = prewarm_next_port(&ports, b"s", 1016, 30, 5).expect("prewarm due");
-        assert_eq!(next_p, slot_port(&ports, b"s", 1020, 30).unwrap());
     }
 }

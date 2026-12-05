@@ -25,55 +25,103 @@ fn need_root() -> Result<()> {
     Ok(())
 }
 
+const DEFAULT_AP_STATE: &str = "/var/lib/khaymali/autopilot.state";
+
 fn banner() {
-    println!("\n==================================================");
-    println!(" Khaymali Tunnels v0.37 (Omega Wave Release)");
-    println!(" SIMORGH + MORPH + RADIO-WAVE + BARAN + PairTest");
-    println!("==================================================");
-    println!(" 1) List kernel/light protocols");
-    println!(" 2) Create kernel tunnel");
-    println!(" 3) Khaymali Light setup");
-    println!(" 4) Light status / restart");
-    println!(" 5) Restore persisted tunnels");
-    println!(" 6) Install boot restore service");
-    println!(" 7) Optimize network (sysctl + BBR/fq)");
-    println!(" 8) QoS on tunnel iface (tc)");
-    println!(" 9) Benchmark peer (iperf3 / TCP)");
-    println!("10) Registered carriers & capabilities (BARAN/KAVIR/SARAB/SBS-X)");
-    println!("11) Network Forensics & Censorship status");
-    println!("12) Generate Ed25519 Bootstrap keypair (kb2)");
-    println!("13) Autopilot history, win-rates, TTR & outage hours");
-    println!("14) Tactical Intelligence & Micro-Survival advice");
-    println!("15) Local FEC Stress Matrix (BARAN / FNT / KAVIR under 30% loss)");
-    println!("16) Flight Recorder incidents & top ranked carriers");
-    println!(" c) Clean temporary interfaces");
-    println!(" 0) Exit");
-    println!("--------------------------------------------------");
+    println!("\n======================================================");
+    println!("  Khaymali Control Center v0.38.0 (Adaptive Omega)");
+    println!("  Core + Autopilot + Harsh-Net Stealth + Blackout Ops");
+    println!("======================================================");
+    println!("  -- Kernel Tunnels & Light --");
+    println!("   1) List kernel/light protocols");
+    println!("   2) Create kernel tunnel (root)");
+    println!("   3) Khaymali Light setup (root)");
+    println!("   4) Light status / restart");
+    println!("   5) Restore persisted tunnels (root)");
+    println!("   6) Install boot restore service (root)");
+    println!("   7) Optimize network (sysctl + BBR/fq) (root)");
+    println!("   8) QoS on tunnel iface (tc) (root)");
+    println!("   9) Benchmark peer (iperf3 / TCP)");
+    println!("  -- Core Intelligence, Autopilot & Omega v0.38 --");
+    println!("  10) Registered carriers & SBS-X capabilities");
+    println!("  11) Network Forensics & Censorship status");
+    println!("  12) Generate Ed25519 Bootstrap keypair (kb2)");
+    println!("  13) Adaptive Omega Brain live status (v0.38.0)");
+    println!("  14) Autopilot, Playbook Arbitrator & Tabu Sandbox");
+    println!("  15) Blackout & Allowlist Panel (Siphon / Mirage / World)");
+    println!("  16) Stealth & Anti-ML Panel (Chrono / Spectral / Ghost / Pulse)");
+    println!("  17) Flight-Recorder Blackbox & 8D Causality Report");
+    println!("   c) Clean temporary interfaces (root)");
+    println!("   0) Exit");
+    println!("------------------------------------------------------");
 }
 
 pub fn run_menu() -> Result<()> {
     need_root()?;
+    run_control_center()
+}
+
+/// Interactive built-in control center (`khaymali menu` fallback and `khaymali tunnels`).
+pub fn run_control_center() -> Result<()> {
     ensure_state_dir().ok();
+    crate::brain::init(Some(DEFAULT_AP_STATE));
     loop {
         banner();
         match read_line("Select: ").as_str() {
             "1" => list_protocols(),
-            "2" => create_tunnel()?,
-            "3" => light_setup()?,
+            "2" => {
+                if let Err(e) = need_root().and_then(|_| create_tunnel()) {
+                    eprintln!("[!] {e}");
+                }
+            }
+            "3" => {
+                if let Err(e) = need_root().and_then(|_| light_setup()) {
+                    eprintln!("[!] {e}");
+                }
+            }
             "4" => light_manage(),
-            "5" => persistence::restore_all()?,
-            "6" => persistence::install_restore_service()?,
-            "7" => optimize_sysctl(),
-            "8" => run_qos_interactive()?,
-            "9" => run_bench_interactive()?,
+            "5" => {
+                if let Err(e) = need_root().and_then(|_| persistence::restore_all()) {
+                    eprintln!("[!] {e}");
+                }
+            }
+            "6" => {
+                if let Err(e) = need_root().and_then(|_| persistence::install_restore_service()) {
+                    eprintln!("[!] {e}");
+                }
+            }
+            "7" => {
+                if let Err(e) = need_root() {
+                    eprintln!("[!] {e}");
+                } else {
+                    optimize_sysctl();
+                }
+            }
+            "8" => {
+                if let Err(e) = need_root().and_then(|_| run_qos_interactive()) {
+                    eprintln!("[!] {e}");
+                }
+            }
+            "9" => {
+                if let Err(e) = run_bench_interactive() {
+                    eprintln!("[!] {e}");
+                }
+            }
             "10" => show_registered_transports(),
             "11" => show_censor_status(),
             "12" => generate_bootstrap_ed25519(),
-            "13" => show_autopilot_status(),
-            "14" => show_tactical_advice(),
-            "15" => run_local_fec_matrix(),
-            "16" => show_flight_recorder(),
-            "c" | "C" => auto_cleanup(true),
+            "13" => show_adaptive_apex(),
+            "14" => manage_autopilot_and_arbitrator(),
+            "15" => manage_blackout_and_allowlist(),
+            "16" => manage_stealth_and_antiml(),
+            "17" => show_flight_recorder(),
+            "c" | "C" => {
+                if let Err(e) = need_root() {
+                    eprintln!("[!] {e}");
+                } else {
+                    auto_cleanup(true);
+                }
+            }
             "0" | "q" | "Q" => {
                 println!("Bye.");
                 break;
@@ -297,6 +345,196 @@ fn show_registered_transports() {
     }
 }
 
+fn show_adaptive_apex() {
+    println!("\n{}", crate::brain::omega_status_text(Some(DEFAULT_AP_STATE)));
+}
+
+fn manage_autopilot_and_arbitrator() {
+    crate::brain::init(Some(DEFAULT_AP_STATE));
+    let now = crate::util::now_unix();
+    println!("\n--- Autopilot & Playbook Arbitrator (v0.38.0) ---");
+    println!("{}", crate::autopilot::status_text(DEFAULT_AP_STATE));
+    let arb_line = crate::brain::with_arbitrator(|a| {
+        a.status(crate::world_oracle::WorldMode::InternationalDirect, now)
+    });
+    println!("  {arb_line}");
+    println!("Actions:");
+    println!("  1) Force playbook (balanced | dpi_stealth | mirage | media | chrono | siphon | fnt)");
+    println!("  2) Clear Arbitrator Tabu cooldown list");
+    println!("  3) Save Brain snapshot now");
+    println!("  0) Back");
+    match read_line("Autopilot> ").as_str() {
+        "1" => {
+            let pb = read_line("Playbook name: ");
+            let applied = crate::brain::with_arbitrator(|a| a.force_playbook(&pb));
+            match applied {
+                Some(name) => {
+                    crate::brain::with_flight(|f| {
+                        f.record(now, "menu", "force_playbook", &name);
+                    });
+                    crate::brain::save_now();
+                    println!("[+] Active playbook forced to {name}");
+                }
+                None => println!("[!] Unknown playbook '{pb}'."),
+            }
+        }
+        "2" => {
+            let n = crate::brain::with_arbitrator(|a| a.clear_tabu());
+            crate::brain::with_flight(|f| {
+                f.record(now, "menu", "clear_tabu", &format!("cleared {n} entries"));
+            });
+            crate::brain::save_now();
+            println!("[+] Cleared {n} Tabu entries.");
+        }
+        "3" => {
+            crate::brain::save_now();
+            println!("[+] Brain snapshot persisted.");
+        }
+        _ => {}
+    }
+}
+
+fn manage_blackout_and_allowlist() {
+    crate::brain::init(Some(DEFAULT_AP_STATE));
+    let now = crate::util::now_unix();
+    println!("\n--- Blackout & Allowlist Survival Panel (v0.38.0) ---");
+    println!("  {}", crate::brain::with_world(|w| w.status(now)));
+    println!("  {}", crate::brain::with_deadman(|d| d.status()));
+    println!("  {}", crate::brain::with_siphon(|s| s.status(now.saturating_mul(1000))));
+    println!("  {}", crate::brain::with_mirage(|m| m.status()));
+    println!("Actions:");
+    println!("  1) Set Siphon DNS zone");
+    println!("  2) Add Siphon domestic resolver (ip:53)");
+    println!("  3) Add Mirage-Edge endpoint (masque://... or media://...)");
+    println!("  4) Simulate / set Tri-Zone state (dom edge intl: up|degraded|down)");
+    println!("  0) Back");
+    match read_line("Survival> ").as_str() {
+        "1" => {
+            let z = read_line("Siphon zone domain (e.g. s.example.net): ");
+            if !z.is_empty() {
+                crate::brain::with_siphon(|s| s.zone = z.clone());
+                crate::brain::save_now();
+                println!("[+] Siphon zone set to {z}");
+            }
+        }
+        "2" => {
+            let addr = read_line("Resolver ip:53 (e.g. 178.22.122.100:53): ");
+            let kind_s = read_line("Record type [TXT|AAAA|HTTPS]: ");
+            let qps: u32 = read_line("Max QPS [2]: ").parse().unwrap_or(crate::siphon::DEFAULT_MAX_QPS);
+            let kind = crate::siphon::DnsRecordKind::parse(if kind_s.is_empty() { "TXT" } else { &kind_s });
+            let ok = crate::brain::with_siphon(|s| s.add_resolver(&addr, qps, kind));
+            if ok {
+                crate::brain::save_now();
+                println!("[+] Added Siphon resolver {addr} ({}, {qps} qps)", kind.as_str());
+            } else {
+                println!("[!] Resolver already present or pool full.");
+            }
+        }
+        "3" => {
+            let uri = read_line("Mirage URI (masque://host:443/path or media://host:3478/opus): ");
+            if crate::brain::with_mirage(|m| m.add_uri(&uri)) {
+                crate::brain::save_now();
+                println!("[+] Added Mirage-Edge endpoint: {uri}");
+            } else {
+                println!("[!] Invalid or duplicate Mirage URI.");
+            }
+        }
+        "4" => {
+            let dom = crate::world_oracle::ZoneState::parse(&read_line("Domestic [up|degraded|down]: "));
+            let edge = crate::world_oracle::ZoneState::parse(&read_line("Allowlist Edge [up|degraded|down]: "));
+            let intl = crate::world_oracle::ZoneState::parse(&read_line("International [up|degraded|down]: "));
+            let tr = crate::brain::observe_zones(dom, edge, intl, now);
+            crate::brain::save_now();
+            println!("[+] World Oracle updated (transition={tr:?})");
+        }
+        _ => {}
+    }
+}
+
+fn manage_stealth_and_antiml() {
+    crate::brain::init(Some(DEFAULT_AP_STATE));
+    let now = crate::util::now_unix();
+    println!("\n--- Stealth & Anti-ML Panel (v0.38.0) ---");
+    println!("  {}", crate::brain::with_chrono(|c| c.status(now)));
+    println!("  {}", crate::brain::with_spectral(|s| s.status()));
+    println!("  {}", crate::brain::with_ghost(|g| g.status().trim_end().to_string()));
+    println!("  {}", crate::brain::with_decoy(|d| d.status(now)));
+    println!("  {}", crate::brain::with_pulse(|p| p.status()));
+    println!("Actions:");
+    println!("  1) Toggle Chrono-Hop on/off");
+    println!("  2) Set Chrono-Hop epoch seconds (min 30)");
+    println!("  3) Set Spectral-Shape profile (web_h2 | hls_video | webrtc_voice | api_telemetry)");
+    println!("  4) Set Spectral-Shape max chaff overhead % (0..30)");
+    println!("  5) Show Ghost-TCP desync plan for range");
+    println!("  6) Run Covert-Pulse (<96B) seal/open self-test");
+    println!("  0) Back");
+    match read_line("Stealth> ").as_str() {
+        "1" => {
+            let on = crate::brain::with_chrono(|c| {
+                c.enabled = !c.enabled;
+                c.enabled
+            });
+            crate::brain::save_now();
+            println!("[+] Chrono-Hop enabled={on}");
+        }
+        "2" => {
+            let secs: u64 = read_line("Epoch seconds [300]: ").parse().unwrap_or(300).max(30);
+            crate::brain::with_chrono(|c| c.epoch_secs = secs);
+            crate::brain::save_now();
+            println!("[+] Chrono-Hop epoch set to {secs}s");
+        }
+        "3" => {
+            let p_str = read_line("Profile [web_h2|hls_video|webrtc_voice|api_telemetry]: ");
+            let p = crate::spectral_shape::TrafficMimicProfile::parse(&p_str);
+            crate::brain::with_spectral(|s| s.set_profile(p));
+            crate::brain::save_now();
+            println!("[+] Spectral-Shape profile set to {}", p.as_str());
+        }
+        "4" => {
+            let cap: u8 = read_line("Max chaff % [8]: ").parse().unwrap_or(8).min(30);
+            crate::brain::with_spectral(|s| s.max_chaff_pct = cap);
+            crate::brain::save_now();
+            println!("[+] Spectral-Shape max chaff cap set to {cap}%");
+        }
+        "5" => {
+            let range = read_line("Target range [default]: ");
+            let key = if range.is_empty() { "default" } else { range.as_str() };
+            if let Some(plan) = crate::brain::with_ghost(|g| g.plan_for(key, true, true)) {
+                println!(
+                    "  ghost-plan [{key}]: mode={} decoy_ttl={} real_ttl={} corrupt_cksum={} first_n={}",
+                    plan.mode.as_str(),
+                    plan.decoy_ttl,
+                    plan.real_ttl,
+                    plan.corrupt_checksum,
+                    plan.first_n_records
+                );
+            }
+        }
+        "6" => {
+            let ok = crate::brain::with_pulse(|p| {
+                if let Some(wire) = p.emit(crate::covert_pulse::PulseOp::Heartbeat, (now & 0xFFFF_FFFF) as u32, b"v0.38-ok") {
+                    let len = wire.len();
+                    let dec = p.ingest(&wire).is_some();
+                    println!("[+] Covert-Pulse frame={len}B (<=96B) roundtrip_ok={dec}");
+                    dec
+                } else {
+                    false
+                }
+            });
+            if !ok {
+                println!("[!] Covert-Pulse self-test failed.");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn show_flight_recorder() {
+    let now = crate::util::now_unix();
+    println!("\n{}", crate::brain::flight_report_text(Some(DEFAULT_AP_STATE), 30));
+    println!("  {}", crate::brain::with_causality(|c| c.status(now)));
+}
+
 fn show_censor_status() {
     let json = crate::censor::CensorMonitor::global()
         .lock()
@@ -310,113 +548,4 @@ fn generate_bootstrap_ed25519() {
     println!("\nNew Ed25519 Bootstrap Keypair (kb2):");
     println!("  seed (KEEP SECRET on operator): {}", crate::util::hex(&seed));
     println!("  pubkey (embed in clients):      {}", crate::util::hex(&pk));
-}
-
-fn show_autopilot_status() {
-    let default_path = std::env::var("KHAYMALI_AUTOPILOT_STATE")
-        .unwrap_or_else(|_| "/var/lib/khaymali/autopilot.state".into());
-    let path = {
-        let s = read_line(&format!("Autopilot state path [{default_path}]: "));
-        if s.is_empty() { default_path } else { s }
-    };
-    println!("\n{}", crate::autopilot::status_text(&path));
-}
-
-fn show_tactical_advice() {
-    let mode = match crate::stats::INTELLIGENCE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => crate::intelligence::NetworkMode::Watch,
-        2 => crate::intelligence::NetworkMode::Degraded,
-        3 => crate::intelligence::NetworkMode::Critical,
-        _ => crate::intelligence::NetworkMode::Normal,
-    };
-    let loss_pct = crate::stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
-    let advice = crate::intelligence::TacticalAdvice::compute(mode, loss_pct, 0, false);
-    let surv = crate::pacer::MicroSurvivalProfile::evaluate(mode, loss_pct, 0.0);
-    let top = crate::transport_engine::TransportRegistry::global().select_top_n(4);
-    let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
-    println!("\nTactical Intelligence Recommendation:");
-    println!("  mode:               {} (loss={:.1}%)", mode.as_str(), loss_pct);
-    println!("  top carriers:       {}", top_s.join(" > "));
-    println!("  FEC confidence:     {:.3}  (open_loop_rain={})", advice.fec_confidence, advice.force_open_loop_rain);
-    println!("  low-entropy cover:  {} (PolyFrame QUIC/STUN)", advice.enable_low_entropy_cover);
-    println!("  suggested wire MTU: {} B  |  KAVIR stride={}", advice.suggested_wire_mtu, advice.kavir_stride);
-    println!("  canary gate:        {}  |  micro-survival={} (chaff={})", advice.require_canary_probe, surv.active, surv.allow_chaff);
-    println!("  SIMORGH swarm:      microflow_rot={}  |  p90_hedge={}", advice.enable_microflow_rotation, advice.enable_speculative_hedge);
-    println!("  MORPH & RadioWave:  morph={}  |  chirp_sf={}  |  dtn_ark={}", advice.recommended_morph, advice.radio_spread_factor, advice.dtn_store_forward);
-}
-
-fn run_local_fec_matrix() {
-    use std::time::Instant;
-    println!("\nRunning local in-memory 30% packet-loss FEC benchmark (32 x 256B symbols)...");
-    let payload: Vec<u8> = (0..(32 * 256)).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
-
-    let t0 = Instant::now();
-    let mut rng = crate::baran::SplitMix(0xB4A4_2026);
-    let b_ok = (|| -> bool {
-        let Ok(enc) = crate::baran::Encoder::new(1, &payload, 256) else { return false };
-        let Ok(mut dec) = crate::baran::Decoder::new(1, payload.len(), 256) else { return false };
-        let budget = crate::baran::packets_to_send(enc.k(), 0.30, 0.99);
-        for seq in 0..budget as u32 {
-            if rng.unit() >= 0.30 {
-                let _ = dec.push(seq, &enc.symbol(seq));
-                if dec.is_complete() { break; }
-            }
-        }
-        dec.finish().as_deref() == Some(payload.as_slice())
-    })();
-    let b_us = t0.elapsed().as_micros();
-
-    let t1 = Instant::now();
-    let mut rng2 = crate::baran::SplitMix(0xF017_2026);
-    let f_ok = (|| -> bool {
-        let Some(enc) = crate::fountain::GenEncoder::new(1, &payload, 256) else { return false };
-        let mut dec = crate::fountain::GenDecoder::new(enc.k(), 256, payload.len() as u32);
-        for idx in 0..90u32 {
-            if rng2.unit() >= 0.30 {
-                let _ = dec.push(1, idx, &enc.symbol(idx));
-                if dec.is_done() { break; }
-            }
-        }
-        dec.take_result().as_deref() == Some(payload.as_slice())
-    })();
-    let f_us = t1.elapsed().as_micros();
-
-    let t2 = Instant::now();
-    let k_ok = (|| -> bool {
-        let Ok(mut enc) = crate::kavir::KavirEncoder::new(256, 24, 2) else { return false };
-        let mut dec = crate::kavir::KavirDecoder::new(256);
-        let mut recovered = 0usize;
-        for i in 0..16u64 {
-            let msg = format!("interactive-burst-pkt-{i:02}").into_bytes();
-            let Ok(frames) = enc.push_data(&msg) else { return false };
-            for f in frames {
-                if !f.is_repair && (4..=7).contains(&f.seq) { continue; }
-                if let Ok(sol) = dec.push_frame(&f) { recovered += sol.len(); }
-            }
-        }
-        for _ in 0..3 {
-            let r = enc.emit_repair();
-            if let Ok(sol) = dec.push_frame(&r) { recovered += sol.len(); }
-        }
-        recovered == 16
-    })();
-    let k_us = t2.elapsed().as_micros();
-
-    println!("  BARAN (GF(2) rateless spray, 30% random loss): {}  ({} us)", if b_ok { "PASS" } else { "FAIL" }, b_us);
-    println!("  FNT   (GF(2) fountain codec, 30% random loss): {}  ({} us)", if f_ok { "PASS" } else { "FAIL" }, f_us);
-    println!("  KAVIR (0-RTT sliding RLNC, 4-pkt burst fade):  {}  ({} us)", if k_ok { "PASS" } else { "FAIL" }, k_us);
-}
-
-fn show_flight_recorder() {
-    let summary = crate::intelligence::global_flight_recorder()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .summary_text(15);
-    println!("\n{summary}");
-    let top = crate::transport_engine::TransportRegistry::global().select_top_n(6);
-    println!("Current top carriers (TransportRegistry):");
-    for (i, c) in top.iter().enumerate() {
-        let bias = crate::transport_engine::TransportRegistry::global().learned_bias_for(*c);
-        println!("  {}. {:<12} bias={:+.2}", i + 1, c.as_str(), bias);
-    }
 }

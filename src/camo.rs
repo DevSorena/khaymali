@@ -77,6 +77,9 @@ fn make_auth(secret: &[u8], ts: u64) -> ([u8; 32], [u8; 32]) {
     for i in 0..8 {
         sid[i] = tsb[i] ^ mask[i];
     }
+    // Chameleon: announce flight-transplant support in bytes camo itself never reads (no-op unless
+    // KHAYMALI_CAMO_TRANSPLANT is on)
+    crate::chameleon::stamp_capability(&mut sid, &mask);
     (random, sid)
 }
 
@@ -154,11 +157,18 @@ fn pick_sni(spec: &str) -> &str {
     match l.len() {
         0 => "",
         1 => l[0],
-        n => l[crate::util::rand_range(0, n - 1)],
+        // Cartographer: favour names that completed handshakes lately, still exploring ~15 %
+        _ => crate::cartographer::pick_sni_global("camo", 443, "-", &l),
     }
 }
 
 pub fn build_client_hello(cfg: &CamoCfg, ts: u64) -> Vec<u8> {
+    build_client_hello_for(cfg, ts, pick_sni(&cfg.sni))
+}
+
+/// Same as `build_client_hello` with the SNI chosen by the caller (so the outcome of the
+/// handshake can be attributed to that name).
+pub fn build_client_hello_for(cfg: &CamoCfg, ts: u64, sni: &str) -> Vec<u8> {
     let (random, sid) = make_auth(&cfg.secret, ts);
     let key_share = ephemeral_x25519_pub();
     let g0 = grease();
@@ -169,7 +179,7 @@ pub fn build_client_hello(cfg: &CamoCfg, ts: u64) -> Vec<u8> {
     let mut exts: Vec<(u16, Vec<u8>)> = Vec::with_capacity(16);
 
     // 0x0000 server_name
-    let host = pick_sni(&cfg.sni).as_bytes();
+    let host = sni.as_bytes();
     let mut sn = Vec::with_capacity(host.len() + 5);
     put_u16(&mut sn, (host.len() + 3) as u16);
     sn.push(0);
@@ -477,6 +487,7 @@ pub async fn server(
     rec.extend_from_slice(&body);
 
     let parsed = parse_hello(&rec);
+    let rand32: [u8; 32] = parsed.map(|(r, _)| r).unwrap_or([0u8; 32]);
     let authed_sid = match parsed {
         Some((r, s)) => match check_auth(&cfg.secret, &r, &s, now_unix()) {
             AuthCheck::Ok => {
@@ -509,7 +520,13 @@ pub async fn server(
     } else {
         first_sni(&cfg.sni)
     };
-    tcp.write_all(&build_server_flight(&sid, sni_seed)).await?;
+    // Chameleon: for a client that announced support, relay the real site's own flight; any
+    // problem (disabled, no fallback site, budget, site unreachable) falls back to the synthetic one.
+    let flight = match crate::chameleon::server_flight(cfg.fallback.as_deref(), &rec, &cfg.secret, &rand32, &sid).await {
+        Some(f) => f,
+        None => build_server_flight(&sid, sni_seed),
+    };
+    tcp.write_all(&flight).await?;
     let mut ccs = [0u8; 6];
     timeout(CAMO_HS_TIMEOUT, tcp.read_exact(&mut ccs)).await??;
     if ccs != CCS {
@@ -524,16 +541,33 @@ pub async fn server(
 }
 
 pub async fn client(mut tcp: TcpStream, cfg: &CamoCfg) -> Result<BoxRw> {
-    let hello = build_client_hello(cfg, now_unix());
-    if crate::evasion::enabled() {
-        crate::evasion::write_fragmented(&mut tcp, &hello).await?;
+    let sni_used = pick_sni(&cfg.sni).to_string();
+    let hello = build_client_hello_for(cfg, now_unix(), &sni_used);
+    let sid_arr: [u8; 32] = parse_hello(&hello).map(|(_, s)| s).unwrap_or([0u8; 32]);
+    let peer = tcp.peer_addr().ok();
+    let peer_range = peer.map(|a| crate::cartographer::range_label(a.ip())).unwrap_or_else(|| "-".to_string());
+    let peer_port = peer.map(|a| a.port()).unwrap_or(443);
+    // Prism: fragmentation is chosen per destination range from what actually worked
+    let arm = if crate::evasion::enabled() {
+        crate::fragpolicy::choose_global(&peer_range)
     } else {
-        tcp.write_all(&hello).await?;
+        crate::fragpolicy::Arm::Off
+    };
+    match arm {
+        crate::fragpolicy::Arm::Off => tcp.write_all(&hello).await?,
+        crate::fragpolicy::Arm::Light => crate::evasion::write_fragmented(&mut tcp, &hello).await?,
+        crate::fragpolicy::Arm::Deep => {
+            let sizes = crate::evasion::plan_deep(hello.len());
+            crate::evasion::write_planned(&mut tcp, &hello, sizes).await?
+        }
     }
-    timeout(CAMO_HS_TIMEOUT, async {
+    let hs = timeout(CAMO_HS_TIMEOUT, async {
         let (t, b) = read_record(&mut tcp).await?;
         if t != 0x16 || b.first() != Some(&2) {
             bail!("camo: unexpected server hello (not a khaymali server?)");
+        }
+        if crate::chameleon::enabled() {
+            return crate::chameleon::client_finish_flight(&mut tcp, &cfg.secret, &sid_arr, FLIGHT_APPDATA, TLS13_FINISHED_LEN).await;
         }
         let (t, _) = read_record(&mut tcp).await?;
         if t != 0x14 {
@@ -550,7 +584,13 @@ pub async fn client(mut tcp: TcpStream, cfg: &CamoCfg) -> Result<BoxRw> {
         }
         Ok(())
     })
-    .await??;
+    .await;
+    let hs_ok = matches!(hs, Ok(Ok(())));
+    // what the allowlist let through (Cartographer) and what fragmentation did (Prism)
+    crate::cartographer::observe_global("camo", 443, &sni_used, "-", hs_ok);
+    crate::cartographer::observe_global("camo", peer_port, "-", &peer_range, hs_ok);
+    crate::fragpolicy::record_global(&peer_range, arm, hs_ok);
+    hs??;
     let mut cli_flight = Vec::with_capacity(CCS.len() + 5 + TLS13_FINISHED_LEN);
     cli_flight.extend_from_slice(&CCS);
     cli_flight.extend_from_slice(&build_client_finished());

@@ -1,8 +1,8 @@
 [package]
 name = "khaymali"
-version = "0.37.0"
+version = "0.38.0"
 edition = "2021"
-description = "Khaymali Tunnel — high-performance, pure-Rust censorship-circumvention tunnel (Entry ↔ Bridge ↔ Exit) with Noise_IK, multi-carrier adaptive optimization core, session resume, adaptive FEC, cluster mesh and harsh-network intelligence."
+description = "Khaymali Tunnel v0.38.0 (Adaptive Omega) — high-performance, pure-Rust censorship-circumvention tunnel (Entry ↔ Bridge ↔ Exit) with Noise_IK, Adaptive Omega intelligence, Chrono-Hop, Spectral-Shape, Deadman-Mesh, Mirage-Edge, Siphon, session resume, adaptive FEC and cluster mesh."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/DevSorena/khaymali"

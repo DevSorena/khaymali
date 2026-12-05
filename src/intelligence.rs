@@ -796,17 +796,11 @@ pub struct IntelligenceReport {
 #[derive(Clone, Copy, Debug)]
 struct BanditArm {
     ewma_reward: f64,
-    /// Exponentially weighted reward variance (runtime stability penalty for flapping carriers).
-    ewma_var: f64,
     pulls: u64,
     /// Unix time of the last update; 0 = never (fresh arm). Drives the staleness decay.
     last_ts: u64,
     /// Observations already accepted in the current second (runtime only, see the flood guard).
     burst: u8,
-    /// Tracks last outcome (`true` = ok) so a sudden censorship flip (`ok -> fail`) bypasses
-    /// the per-second flood guard once.
-    last_ok: bool,
-    flip_used: bool,
 }
 
 /// Evidence about a carrier loses half its weight after this long. Censorship changes, so an
@@ -838,12 +832,9 @@ impl BanditArm {
         }
         BanditArm {
             ewma_reward: BANDIT_PRIOR + (self.ewma_reward - BANDIT_PRIOR) * keep,
-            ewma_var: self.ewma_var * keep,
             pulls: (self.pulls as f64 * keep).round() as u64,
             last_ts: self.last_ts,
             burst: self.burst,
-            last_ok: self.last_ok,
-            flip_used: self.flip_used,
         }
     }
 }
@@ -895,43 +886,28 @@ impl CarrierBandit {
                 .any(|(c, ts)| c.as_str() != carrier && now.saturating_sub(*ts) <= SHARED_FATE_SECS);
         let arm = self.arms.entry(key).or_insert(BanditArm {
             ewma_reward: BANDIT_PRIOR,
-            ewma_var: 0.0,
             pulls: 0,
             last_ts: 0,
             burst: 0,
-            last_ok: true,
-            flip_used: false,
         });
+        // Fold the staleness decay in before the new observation is added.
         *arm = arm.decayed_at(now);
-        // Flood guard with one-time `ok -> fail` flip exception so sudden censorship is recorded.
+        // Flood guard: bounded influence per arm per second.
         if arm.pulls > 0 && arm.last_ts == now {
             if arm.burst >= BANDIT_BURST_MAX {
-                if arm.last_ok && !ok && !arm.flip_used {
-                    arm.flip_used = true;
-                } else {
-                    return;
-                }
-            } else {
-                arm.burst += 1;
+                return;
             }
+            arm.burst += 1;
         } else {
             arm.burst = 0;
-            arm.flip_used = false;
         }
-        arm.last_ok = ok;
         arm.last_ts = now;
         arm.pulls = arm.pulls.saturating_add(1);
-        let mut alpha = if ok {
-            (1.0 / (arm.pulls as f64 + 1.0)).max(0.18)
-        } else {
-            0.36
-        };
+        let mut alpha = (1.0 / (arm.pulls as f64 + 1.0)).max(0.18);
         if shared_fate {
             alpha *= 0.5;
         }
-        let diff = reward - arm.ewma_reward;
-        arm.ewma_reward += alpha * diff;
-        arm.ewma_var = (1.0 - alpha) * (arm.ewma_var + alpha * diff * diff);
+        arm.ewma_reward += alpha * (reward - arm.ewma_reward);
         self.total_pulls = self.total_pulls.saturating_add(1);
         if !ok {
             if self.recent_fails.len() >= 64 {
@@ -959,8 +935,7 @@ impl CarrierBandit {
                 Some(arm) => {
                     let arm = arm.decayed_at(now);
                     let explore = (0.35 * total.ln() / (arm.pulls.max(1) as f64)).sqrt();
-                    let stability_pen = 0.10 * arm.ewma_var.max(0.0).sqrt();
-                    arm.ewma_reward + explore - stability_pen
+                    arm.ewma_reward + explore
                 }
             };
             let score = if score.is_finite() { score } else { 0.0 };
@@ -994,17 +969,6 @@ impl CarrierBandit {
         } else {
             Some((wsum / psum as f64, psum))
         }
-    }
-
-    /// Discounted-UCB decay for network regime shifts.
-    pub fn decay_all(&mut self, gamma: f64) {
-        let g = if gamma.is_finite() { gamma.clamp(0.50, 0.99) } else { 0.85 };
-        let mut new_total = 0u64;
-        for arm in self.arms.values_mut() {
-            arm.pulls = ((arm.pulls as f64) * g).round().max(1.0) as u64;
-            new_total = new_total.saturating_add(arm.pulls);
-        }
-        self.total_pulls = new_total;
     }
 
     /// Learned table for operators: `(mode, carrier, reward, pulls)`, best reward first per mode.
@@ -1057,7 +1021,7 @@ impl CarrierBandit {
                     }
                     b.arms.insert(
                         (mode, (*carrier).to_string()),
-                        BanditArm { ewma_reward: reward.clamp(0.0, 1.0), ewma_var: 0.0, pulls: pulls.min(BANDIT_MAX_PULLS), last_ts: ts, burst: 0, last_ok: true, flip_used: false },
+                        BanditArm { ewma_reward: reward.clamp(0.0, 1.0), pulls: pulls.min(BANDIT_MAX_PULLS), last_ts: ts, burst: 0 },
                     );
                 }
                 _ => {}
@@ -1553,268 +1517,6 @@ impl AdaptiveExperimentManager {
     pub fn observations(&self) -> &[ExperimentObservation] { &self.observations }
 }
 
-/// Unified tactical directive emitted by Intelligence v5 to steer all harsh-network cores
-/// (`SIMORGH`, `BARAN`, `FNT`, `KAVIR`, `SARAB`, `SBS-X+MORPH`, `PULSE-FHSS`, `DSSS-CHIRP`, `DTN-ARK`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TacticalAdvice {
-    pub mode: NetworkMode,
-    pub fec_confidence: f64,
-    pub force_open_loop_rain: bool,
-    pub enable_low_entropy_cover: bool,
-    pub suggested_wire_mtu: usize,
-    pub kavir_stride: usize,
-    pub require_canary_probe: bool,
-    pub micro_survival: bool,
-    pub enable_microflow_rotation: bool,
-    pub enable_speculative_hedge: bool,
-    pub recommended_morph: &'static str,
-    pub radio_spread_factor: u8,
-    pub dtn_store_forward: bool,
-}
-
-impl TacticalAdvice {
-    pub fn compute(mode: NetworkMode, loss_pct: f64, ack_timeouts: u32, pmtu_drop: bool) -> Self {
-        Self::compute_full(mode, loss_pct, ack_timeouts, pmtu_drop, false, false)
-    }
-
-    pub fn compute_full(
-        mode: NetworkMode,
-        loss_pct: f64,
-        ack_timeouts: u32,
-        pmtu_drop: bool,
-        flow_guillotine: bool,
-        drift_detected: bool,
-    ) -> Self {
-        let loss = if loss_pct.is_finite() { loss_pct.clamp(0.0, 100.0) } else { 50.0 };
-        let open_loop = matches!(mode, NetworkMode::Critical) || ack_timeouts >= 3;
-        let micro_survival = matches!(mode, NetworkMode::Critical) || loss >= 45.0;
-        let microflow = flow_guillotine || matches!(mode, NetworkMode::Degraded | NetworkMode::Critical);
-        let hedge = drift_detected || matches!(mode, NetworkMode::Watch | NetworkMode::Degraded | NetworkMode::Critical);
-        match mode {
-            NetworkMode::Normal => Self {
-                mode,
-                fec_confidence: 0.95,
-                force_open_loop_rain: open_loop,
-                enable_low_entropy_cover: flow_guillotine,
-                suggested_wire_mtu: if pmtu_drop { 680 } else { 1240 },
-                kavir_stride: 6,
-                require_canary_probe: drift_detected,
-                micro_survival,
-                enable_microflow_rotation: microflow,
-                enable_speculative_hedge: hedge,
-                recommended_morph: if flow_guillotine { "auto" } else { "off" },
-                radio_spread_factor: 1,
-                dtn_store_forward: false,
-            },
-            NetworkMode::Watch => Self {
-                mode,
-                fec_confidence: 0.975,
-                force_open_loop_rain: open_loop,
-                enable_low_entropy_cover: true,
-                suggested_wire_mtu: if pmtu_drop { 600 } else { 1140 },
-                kavir_stride: 4,
-                require_canary_probe: true,
-                micro_survival,
-                enable_microflow_rotation: microflow,
-                enable_speculative_hedge: true,
-                recommended_morph: "auto",
-                radio_spread_factor: 2,
-                dtn_store_forward: false,
-            },
-            NetworkMode::Degraded => Self {
-                mode,
-                fec_confidence: 0.99,
-                force_open_loop_rain: open_loop,
-                enable_low_entropy_cover: true,
-                suggested_wire_mtu: if pmtu_drop || micro_survival { 500 } else { 960 },
-                kavir_stride: 2,
-                require_canary_probe: true,
-                micro_survival,
-                enable_microflow_rotation: true,
-                enable_speculative_hedge: true,
-                recommended_morph: "auto",
-                radio_spread_factor: 3,
-                dtn_store_forward: loss >= 65.0,
-            },
-            NetworkMode::Critical => Self {
-                mode,
-                fec_confidence: if loss > 50.0 { 0.999 } else { 0.995 },
-                force_open_loop_rain: true,
-                enable_low_entropy_cover: true,
-                suggested_wire_mtu: 500,
-                kavir_stride: 1,
-                require_canary_probe: true,
-                micro_survival: true,
-                enable_microflow_rotation: true,
-                enable_speculative_hedge: true,
-                recommended_morph: "quic",
-                radio_spread_factor: 4,
-                dtn_store_forward: true,
-            },
-        }
-    }
-}
-
-/// Page's one-sided CUSUM change-point detector for subtle latency/loss drift.
-#[derive(Clone, Debug)]
-pub struct ChangePointDetector {
-    baseline: f64,
-    slack: f64,
-    threshold: f64,
-    cusum: f64,
-    samples: u64,
-}
-
-impl ChangePointDetector {
-    pub fn new(slack: f64, threshold: f64) -> Self {
-        Self {
-            baseline: 0.0,
-            slack: if slack.is_finite() { slack.max(0.5) } else { 5.0 },
-            threshold: if threshold.is_finite() { threshold.max(1.0) } else { 40.0 },
-            cusum: 0.0,
-            samples: 0,
-        }
-    }
-
-    pub fn observe(&mut self, value: f64) -> bool {
-        if !value.is_finite() || value < 0.0 {
-            return false;
-        }
-        self.samples = self.samples.saturating_add(1);
-        if self.samples <= 5 {
-            self.baseline = if self.samples == 1 { value } else { 0.7 * self.baseline + 0.3 * value };
-            return false;
-        }
-        let delta = value - self.baseline - self.slack;
-        self.cusum = (self.cusum + delta).max(0.0);
-        if self.cusum >= self.threshold {
-            return true;
-        }
-        if self.cusum < self.threshold * 0.25 {
-            self.baseline = 0.96 * self.baseline + 0.04 * value;
-        }
-        false
-    }
-
-    pub fn reset(&mut self) { self.cusum = 0.0; }
-    pub fn cusum(&self) -> f64 { self.cusum }
-}
-
-/// Detects ISP "Flow Guillotine" censorship (fresh flows fast, older flows throttled > 65%).
-#[derive(Clone, Debug, Default)]
-pub struct FlowGuillotineDetector {
-    early_kbps: f64,
-    late_drop_streak: u32,
-}
-
-impl FlowGuillotineDetector {
-    pub fn observe_flow(&mut self, flow_age_secs: u64, flow_bytes: u64, current_kbps: f64) -> bool {
-        if !current_kbps.is_finite() || current_kbps < 0.0 {
-            return false;
-        }
-        if flow_age_secs <= 15 && flow_bytes < 1_500_000 {
-            self.early_kbps = if self.early_kbps <= 1.0 { current_kbps } else { 0.7 * self.early_kbps + 0.3 * current_kbps };
-            self.late_drop_streak = 0;
-            return false;
-        }
-        if self.early_kbps >= 400.0 && (flow_age_secs >= 30 || flow_bytes >= 2_500_000) {
-            if current_kbps < self.early_kbps * 0.35 {
-                self.late_drop_streak = self.late_drop_streak.saturating_add(1);
-            } else {
-                self.late_drop_streak = 0;
-            }
-        }
-        self.late_drop_streak >= 2
-    }
-    pub fn is_guillotined(&self) -> bool { self.late_drop_streak >= 2 }
-}
-
-/// Detects silent one-way / ACK-drop blackholes where handshake succeeds while return path dies.
-#[derive(Clone, Debug, Default)]
-pub struct AsymmetricBlackholeDetector {
-    consecutive_stalls: u32,
-}
-
-impl AsymmetricBlackholeDetector {
-    pub fn observe(&mut self, tx_packets: u32, acks_received: u32, rtt_ms: f64) -> bool {
-        let rtt_ok = rtt_ms.is_finite() && rtt_ms > 0.0 && rtt_ms < 450.0;
-        if tx_packets >= 12 && acks_received == 0 && rtt_ok {
-            self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
-        } else if acks_received > 0 {
-            self.consecutive_stalls = 0;
-        }
-        self.consecutive_stalls >= 3
-    }
-    pub fn is_blackholed(&self) -> bool { self.consecutive_stalls >= 3 }
-    pub fn reset(&mut self) { self.consecutive_stalls = 0; }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct IncidentRecord {
-    pub ts_unix: u64,
-    pub category: String,
-    pub carrier: String,
-    pub detail: String,
-    pub loss_pct: f64,
-    pub rtt_ms: f64,
-}
-
-/// Bounded ring-buffer black box for post-outage forensics without disk bloat.
-#[derive(Clone, Debug)]
-pub struct FlightRecorder {
-    cap: usize,
-    entries: VecDeque<IncidentRecord>,
-}
-
-impl FlightRecorder {
-    pub fn new(cap: usize) -> Self {
-        let cap = cap.clamp(16, 1024);
-        Self { cap, entries: VecDeque::with_capacity(cap) }
-    }
-
-    pub fn record(&mut self, category: &str, carrier: &str, detail: &str, loss_pct: f64, rtt_ms: f64) {
-        if self.entries.len() >= self.cap {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(IncidentRecord {
-            ts_unix: crate::util::now_unix(),
-            category: category.chars().take(24).collect(),
-            carrier: carrier.chars().take(24).collect(),
-            detail: detail.chars().take(160).collect(),
-            loss_pct: if loss_pct.is_finite() { loss_pct.clamp(0.0, 100.0) } else { 0.0 },
-            rtt_ms: if rtt_ms.is_finite() && rtt_ms >= 0.0 { rtt_ms } else { 0.0 },
-        });
-    }
-
-    pub fn len(&self) -> usize { self.entries.len() }
-    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
-
-    pub fn recent(&self, n: usize) -> Vec<IncidentRecord> {
-        let skip = self.entries.len().saturating_sub(n);
-        self.entries.iter().skip(skip).cloned().collect()
-    }
-
-    pub fn summary_text(&self, n: usize) -> String {
-        let items = self.recent(n);
-        if items.is_empty() {
-            return "flight-recorder: no incidents recorded yet\n".to_string();
-        }
-        let mut out = format!("flight-recorder (last {} of {}):\n", items.len(), self.entries.len());
-        for it in items {
-            out.push_str(&format!(
-                "  {} [{:<12}] {:<10} loss={:4.1}% rtt={:5.0}ms  {}\n",
-                it.ts_unix, it.category, it.carrier, it.loss_pct, it.rtt_ms, it.detail
-            ));
-        }
-        out
-    }
-}
-
-pub fn global_flight_recorder() -> &'static std::sync::Mutex<FlightRecorder> {
-    static REC: std::sync::OnceLock<std::sync::Mutex<FlightRecorder>> = std::sync::OnceLock::new();
-    REC.get_or_init(|| std::sync::Mutex::new(FlightRecorder::new(128)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2130,58 +1832,5 @@ mod bandit_learning_tests {
         // the next second is accepted again
         b.record_at(NetworkMode::Normal, "udp", true, 40.0, 0.0, 5_001);
         assert_eq!(b.arm_reward(NetworkMode::Normal, "udp").unwrap().1, 2 + BANDIT_BURST_MAX as u64);
-    }
-
-    #[test]
-    fn bandit_fast_decays_and_direction_flip_bypasses_flood_guard() {
-        let mut b = CarrierBandit::default();
-        for i in 0..10u64 {
-            b.record_at(NetworkMode::Normal, "udp", true, 30.0, 0.0, 1000 + i);
-        }
-        let before = b.arm_reward(NetworkMode::Normal, "udp").unwrap().0;
-        for i in 0..3u64 {
-            b.record_at(NetworkMode::Normal, "udp", false, 0.0, 100.0, 2000 + i);
-        }
-        let after = b.arm_reward(NetworkMode::Normal, "udp").unwrap().0;
-        assert!(after < before * 0.35, "3 failures must sharply drop reward: {before} -> {after}");
-
-        let mut b2 = CarrierBandit::default();
-        for _ in 0..10 {
-            b2.record_at(NetworkMode::Normal, "wss", true, 40.0, 0.0, 9000);
-        }
-        let pulls_before = b2.arm_reward(NetworkMode::Normal, "wss").unwrap().1;
-        b2.record_at(NetworkMode::Normal, "wss", false, 400.0, 100.0, 9000);
-        assert_eq!(b2.arm_reward(NetworkMode::Normal, "wss").unwrap().1, pulls_before + 1);
-    }
-
-    #[test]
-    fn tactical_v5_cusum_guillotine_blackhole_and_flight_recorder_work() {
-        let adv = TacticalAdvice::compute_full(NetworkMode::Critical, 60.0, 4, true, true, true);
-        assert!(adv.force_open_loop_rain && adv.enable_low_entropy_cover && adv.micro_survival);
-        assert_eq!(adv.suggested_wire_mtu, 500);
-        assert_eq!(adv.radio_spread_factor, 4);
-        assert!(adv.dtn_store_forward);
-        assert_eq!(adv.recommended_morph, "quic");
-
-        let mut cp = ChangePointDetector::new(5.0, 35.0);
-        for _ in 0..8 { assert!(!cp.observe(40.0)); }
-        assert!((0..6).any(|_| cp.observe(65.0)));
-
-        let mut fg = FlowGuillotineDetector::default();
-        assert!(!fg.observe_flow(5, 200_000, 5000.0));
-        assert!(!fg.observe_flow(45, 4_000_000, 600.0));
-        assert!(fg.observe_flow(60, 5_000_000, 400.0));
-
-        let mut bh = AsymmetricBlackholeDetector::default();
-        assert!(!bh.observe(20, 0, 45.0));
-        assert!(!bh.observe(20, 0, 45.0));
-        assert!(bh.observe(20, 0, 45.0));
-
-        let mut fr = FlightRecorder::new(16);
-        for i in 0..20 {
-            fr.record("switch", "baran", &format!("event-{i}"), 12.5, 85.0);
-        }
-        assert_eq!(fr.len(), 16);
-        assert!(fr.summary_text(5).contains("event-19"));
     }
 }
