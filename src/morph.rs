@@ -340,14 +340,42 @@ pub fn profile_for_key(key: &[u8], now: u64) -> Option<Arc<Profile>> {
     Some(profile)
 }
 
+/// Zero-copy in-place MORPH wrapper: pads `frame` directly inside its existing `Vec<u8>` buffer
+/// and appends the 2-byte keyed-masked length trailer, eliminating two heap allocations per packet.
+pub fn wrap_in_place(key: &[u8], mut frame: Vec<u8>, p: &Profile, r: u32) -> Vec<u8> {
+    let orig_len = frame.len();
+    if orig_len < MIN_INNER || orig_len > u16::MAX as usize {
+        return frame;
+    }
+    let need = orig_len + TRAILER_LEN;
+    let mut fit = p.sizes.iter().map(|&s| s as usize).filter(|&s| s >= need);
+    let target = match (fit.next(), fit.next()) {
+        (Some(a), Some(b)) => if r % 4 == 0 { b } else { a },
+        (Some(a), None) => a,
+        (None, _) => need,
+    };
+    let pad = target - need;
+    frame.reserve(target - orig_len);
+    frame.resize(target, 0);
+    if pad > 0 {
+        fill_random(&mut frame[orig_len..orig_len + pad]);
+    }
+    let n = frame.len();
+    let mask = len_mask(key, &frame[n - TRAILER_LEN - MASK_CTX..n - TRAILER_LEN]);
+    let masked = (orig_len as u16) ^ mask;
+    frame[n - TRAILER_LEN..].copy_from_slice(&masked.to_be_bytes());
+    frame
+}
+
 /// Applies the active profile to an already sealed SBS-X frame (no-op when MORPH is off).
 pub fn wrap_frame(key: &[u8], frame: Vec<u8>) -> Vec<u8> {
     match profile_for_key(key, now_unix()) {
         Some(p) => {
+            let inner_len = frame.len() as u64;
             let r = u32::from_be_bytes(rand_bytes::<4>());
-            let w = wrap(key, &frame, &p, r);
+            let w = wrap_in_place(key, frame, &p, r);
             WRAPPED_FRAMES.fetch_add(1, Relaxed);
-            INNER_BYTES.fetch_add(frame.len() as u64, Relaxed);
+            INNER_BYTES.fetch_add(inner_len, Relaxed);
             WIRE_BYTES.fetch_add(w.len() as u64, Relaxed);
             w
         }
@@ -593,6 +621,20 @@ mod tests {
         } else {
             let d = jitter_keepalive(Duration::from_secs(20));
             assert!(d >= Duration::from_secs(10) && d <= Duration::from_secs(24));
+        }
+    }
+
+    #[test]
+    fn wrap_in_place_matches_wrap_contract() {
+        for fam in Family::ALL {
+            let p = derive_profile(KEY, 42, fam);
+            for len in [MIN_INNER, 120usize, 500, 1216] {
+                let f = fake_frame(len);
+                let w = wrap_in_place(KEY, f.clone(), &p, 0);
+                assert!(w.len() <= MAX_WIRE);
+                assert!(p.sizes.contains(&(w.len() as u16)));
+                assert_eq!(unwrap(KEY, &w), Some(f.as_slice()));
+            }
         }
     }
 }

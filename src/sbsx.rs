@@ -819,21 +819,29 @@ static LAST_OPEN_WAS_MORPH: std::sync::atomic::AtomicBool = std::sync::atomic::A
 /// `open_frame` that also understands MORPH datagrams. Both forms are always accepted, whatever
 /// this side's own `KHAYMALI_MORPH` is, so either side can be upgraded or switched on first; only
 /// the order of the two attempts follows what worked last (a heuristic, never a correctness issue).
-pub fn open_wire(key: &[u8], raw: &[u8]) -> Option<(SbsxHeader, Vec<u8>)> {
-    let morph_first = LAST_OPEN_WAS_MORPH.load(Relaxed);
-    if morph_first {
+/// Per-session `open_wire` variant avoiding global hint contention on multi-client Exits
+/// where some peers enable MORPH and others send plain SBS-X frames.
+pub fn open_wire_with_hint(key: &[u8], raw: &[u8], morph_hint: &mut bool) -> Option<(SbsxHeader, Vec<u8>)> {
+    if *morph_hint {
         if let Some(r) = crate::morph::unwrap(key, raw).and_then(|inner| open_frame(key, inner)) {
             return Some(r);
         }
         let r = open_frame(key, raw)?;
-        LAST_OPEN_WAS_MORPH.store(false, Relaxed);
+        *morph_hint = false;
         return Some(r);
     }
     if let Some(r) = open_frame(key, raw) {
         return Some(r);
     }
     let r = crate::morph::unwrap(key, raw).and_then(|inner| open_frame(key, inner))?;
-    LAST_OPEN_WAS_MORPH.store(true, Relaxed);
+    *morph_hint = true;
+    Some(r)
+}
+
+pub fn open_wire(key: &[u8], raw: &[u8]) -> Option<(SbsxHeader, Vec<u8>)> {
+    let mut hint = LAST_OPEN_WAS_MORPH.load(Relaxed);
+    let r = open_wire_with_hint(key, raw, &mut hint)?;
+    LAST_OPEN_WAS_MORPH.store(hint, Relaxed);
     Some(r)
 }
 
@@ -2132,6 +2140,24 @@ impl SbsxCarrierListener {
     }
 }
 
+/// Burst-aware dynamic parity planner `(M)` for SBS-X combining steady loss and Gilbert-Elliott
+/// mean burst length so bursts survive fades without fixed-M guesswork.
+pub fn adaptive_sbsx_parity(k: usize, loss: f64, mean_burst_len: f64, max_m: usize) -> usize {
+    let k = k.max(1);
+    let loss = if loss.is_finite() { loss.clamp(0.0, 0.75) } else { 0.30 };
+    let burst = if mean_burst_len.is_finite() { mean_burst_len.clamp(1.0, 12.0) } else { 1.0 };
+    let expected_lost = (k as f64) * loss / (1.0 - loss).max(0.25);
+    let sigma_margin = ((k as f64) * loss * (1.0 - loss)).sqrt() * 2.0;
+    let burst_margin = if loss > 0.02 { burst * 0.65 } else { 0.0 };
+    let m = (expected_lost + sigma_margin + burst_margin).ceil() as usize;
+    m.clamp(1, max_m.max(1))
+}
+
+/// Signals when SBS-X block FEC should escalate to a rateless carrier (`BARAN` / `FNT`).
+pub fn should_escalate_to_rateless(loss: f64, consecutive_burst_fails: u32) -> bool {
+    (loss.is_finite() && loss >= 0.38) || consecutive_burst_fails >= 3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2359,5 +2385,26 @@ mod morph_wire_tests {
             let (h, p) = open_wire(key, &wire).expect("either form must open, in any order");
             assert_eq!((h.session_id, p.as_slice()), (7, &b"x-alternate"[..]));
         }
+    }
+
+    #[test]
+    fn adaptive_sbsx_parity_and_per_session_hint_work() {
+        let low = adaptive_sbsx_parity(8, 0.01, 1.0, 8);
+        let mid = adaptive_sbsx_parity(8, 0.20, 3.0, 8);
+        let high = adaptive_sbsx_parity(8, 0.45, 5.0, 8);
+        assert!(low <= mid && mid <= high && high <= 8);
+        assert!(!should_escalate_to_rateless(0.10, 0));
+        assert!(should_escalate_to_rateless(0.42, 0));
+        assert!(should_escalate_to_rateless(0.05, 3));
+
+        let key = b"session-hint-test-key-0123456789";
+        let hdr = SbsxHeader { wire_salt: [1, 2, 3, 4], session_id: 9, burst_id: 2, shard_idx: 0, data_k: 1, parity_m: 0, flags: 0, payload_len: 0 };
+        let plain = seal_frame(key, &hdr, b"dual-peer", 0);
+        let morphed = crate::morph::wrap(key, &plain, &crate::morph::derive_profile(key, 1, crate::morph::Family::Quic), 0);
+        let (mut h_plain, mut h_morph) = (false, false);
+        assert!(open_wire_with_hint(key, &plain, &mut h_plain).is_some());
+        assert!(!h_plain);
+        assert!(open_wire_with_hint(key, &morphed, &mut h_morph).is_some());
+        assert!(h_morph);
     }
 }
