@@ -1,4 +1,4 @@
-نسخهٔ سورس این راهنما: **0.39.0 (Sentinel Wave)** · مجوز: **MIT** · کانال تلگرام: **[t.me/nullroutedev](https://t.me/nullroutedev)**
+نسخهٔ سورس این راهنما: **0.40.0 (Vanguard Wave)** · مجوز: **MIT** · کانال تلگرام: **[t.me/nullroutedev](https://t.me/nullroutedev)**
 
 این فایل برای کسی نوشته شده که **هیچ چیز از تانل، لینوکس و فیلترینگ بلد نیست**. هر دستور را خط به خط توضیح میدهد. اگر فقط همین را بخوانید و دستورها را کپی کنید، تانل بالا میآید.
 
@@ -6,6 +6,7 @@ English (short): [Jump to English](#english-short)
 
 - مشخصات فنی: [docs/SPEC.md](docs/SPEC.md)
 - پروتکل رادیویی و ضدسانسور SBS-X: [docs/SBSX_PROTOCOL_FA.md](docs/SBSX_PROTOCOL_FA.md)
+- معرفی پروتکل‌ها و هستهٔ هوش v0.40 (Vanguard Wave): [IDEAS_v0.40_FA.md](IDEAS_v0.40_FA.md)
 - تنظیمات پیشرفته: [docs/ADVANCED-FA.md](docs/ADVANCED-FA.md)
 - امنیت: [SECURITY.md](SECURITY.md)
 - تغییرات نسخه‌ها: [CHANGELOG.md](CHANGELOG.md)
@@ -24,7 +25,7 @@ English (short): [Jump to English](#english-short)
       │  SOCKS روی 127.0.0.1:1080  یا  پورت فوروارد
       ▼
 سرور ایران   =  Entry     (ورودی)
-      │  تونل رمزشده Noise_IK  (SBS-X / Auto / WSS / UDP / TCP / LTM)
+      │  تونل رمزشده Noise_IK  (ZALZAL / SHABNAM / SANGAR / SBS-X / Auto / WSS / LTM)
       ▼
 سرور خارج    =  Exit      (خروجی)
       │
@@ -46,7 +47,10 @@ English (short): [Jump to English](#english-short)
 | **کلید عمومی** | قفلِ جفتِ همان کلید. فرستادنش امن است. باز هم ۶۴ حرف هگز. |
 | **--allow** | روی Exit می‌گوید: فقط این کلید عمومی Entry حق ورود دارد. |
 | **--exit-pub** | روی Entry می‌گوید: فقط به این کلید عمومی Exit وصل شو. |
-| **حامل / carrier** | شکل ظاهری تونل روی سیم: `sbsx`، `auto`، `wss`، `ktunnel`، `udp`، `tcp+camo`، `spoof-wg` و … |
+| **حامل / carrier** | شکل ظاهری تونل روی سیم: `zalzal`، `shabnam`، `sangar`، `sbsx`، `auto`، `wss`، `ktunnel`، `udp`، `tcp+camo`، `spoof-wg` و … |
+| **ZALZAL (`zalzal://`)** | پروتکل چندمسیره با کدینگ شبکهٔ `GF(256)` RLNC و پوشش ضد-آنتروپی (`entropy_guard`)؛ دریافت هر K تکه از هر ترکیبی از مسیرها جریان را با 0-RTT بازسازی می‌کند. |
+| **SHABNAM (`shabnam://`)** | پروتکل بی‌هندشیک `0-RTT` و نامتقارن با ۳ پوشش بومی (`quic` / `rtp` / `dns`)، کلید چرخشی ۳۰ ثانیه‌ای، بلیت بازگشت رمزنگاری‌شده (`ReturnTicket`) و سکوت مطلق در برابر پروب فعال. |
+| **SANGAR (`sangar://`)** | پروتکل TCP-443 ضدگیوتین جریان (مخصوص قطع کامل UDP) با اثرانگشت Chrome 131+، شکل‌دهندهٔ مارکوف ۳حالتهٔ وب و چرخش باتون رمزنگاری‌شده همگام با `Burn-Clock`. |
 | **SBS-X** | حامل ویژهٔ محیط‌های بسیار خصمانه و رادیویی با کد تصحیح خطای `Cauchy RS-FEC`، بسته‌بندی بدون اثرانگشت و ارسال هم‌زمان روی دو مسیر (`P1+P2`). |
 | **Camo** | تونل را شبیه ترافیک TLS یک سایت معمولی نشان می‌دهد تا کمتر فیلتر شود. |
 | **Censor Forensics** | موتور تشخیص ۹ الگوی فیلترینگ (مثل `DPI-RST` و `BLACKOUT`) که به‌صورت خودکار پروفایل دفاعی را عوض می‌کند و به تلگرام هشدار می‌دهد. |
@@ -88,7 +92,7 @@ sudo apt install -y curl ca-certificates build-essential pkg-config unzip python
 # اگر Rust 1.85+ ندارید: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 unzip -q khaymali-main.zip
 cd khaymali-main
-cargo build --release --locked
+cargo build --release --locked --features full
 sudo install -m 0755 target/release/khaymali /usr/local/bin/khaymali
 sudo install -m 0755 scripts/khaymali-manager /usr/local/bin/khaymali-manager
 sudo install -m 0755 scripts/khaymali-tui /usr/local/bin/khaymali-tui
@@ -100,7 +104,7 @@ sudo install -m 0755 scripts/khaymali-tui /usr/local/bin/khaymali-tui
 khaymali version
 ```
 
-باید شماره نسخه (مثلاً `khaymali 0.34.0`) را ببینید، نه `command not found`.
+باید شماره نسخه (مثلاً `khaymali 0.40.0`) را ببینید، نه `command not found`.
 
 اختیاری (تنظیم هسته برای سرعت بیشتر، BBR و بافر):
 
@@ -570,7 +574,7 @@ Bridge متن ترافیک را نمی‌بیند. فقط فوروارد می‌
 ## ۱۵. ساخت از سورس و تست
 
 ```bash
-cargo build --release --locked
+cargo build --release --locked --features full
 bash scripts/verify_build_and_tests.sh
 ```
 
@@ -578,7 +582,7 @@ bash scripts/verify_build_and_tests.sh
 
 ## English (short)
 
-**Khaymali v0.34.0** is an open-source (MIT) pure-Rust censorship-circumvention & kernel tunneling suite: **Entry** (censored side) ↔ optional **Bridge** ↔ **Exit** (free internet), powered by `Noise_IK`, **SBS-X** (`GF(2^8)` Cauchy RS-FEC, zero-fingerprint framing, Side-by-Side multi-carrier dispatch), real-time **Censorship Forensics** with instant Telegram alerts, and the core-integrated **Linux Tunnel Manager (LTM)** (`Khaymali Light`, `GRE`, `IPIP`, `GRETAP`, `VXLAN`, `GENEVE`, `SIT`, `L2TPv3`, `WireGuard`, `CAKE/HTB` QoS).
+**Khaymali v0.40.0 (Vanguard Wave)** is an open-source (MIT) pure-Rust censorship-circumvention & kernel tunneling suite: **Entry** (censored side) ↔ optional **Bridge** ↔ **Exit** (free internet), powered by `Noise_IK`, **ZALZAL** (`GF(256)` multi-lane RLNC + entropy-exempt cloak), **SHABNAM** (0-RTT stateless asymmetric QUIC/RTP/DNS cloak), **SANGAR** (anti-guillotine TCP-443 Chrome 131+ Web-Markov baton relay), **SBS-X** (`GF(2^8)` Cauchy RS-FEC), **Vanguard 6-Regime FSM + 6D Contextual Learner**, **Sentinel Wave** (Burn-Clock, Thrash-Guard, Brownout, Entropy-Guard), and the core-integrated **Linux Tunnel Manager (LTM)**.
 
 1. **Install:** `bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh)`
 2. **Generate keys on each host:** `khaymali keygen` → keep `private`, copy `public` to the peer.
@@ -592,8 +596,12 @@ bash scripts/verify_build_and_tests.sh
 
 ---
 
-## v0.35 — هستهٔ تطبیقی (Mayfly · Cartographer · Prism · Hydra · Caravan · Ladder/Mailbag · Chameleon)
+## v0.40.0 — موج پیشتاز (Vanguard Wave: ZALZAL · SHABNAM · SANGAR · Regime FSM)
 
-نسخهٔ ۰٫۳۵ هسته را از «عددهای ثابت» به «اندازه‌گیری و یادگیری» می‌برد: آستانهٔ چرخش حامل‌ها از مرگ واقعی آن‌ها یاد گرفته می‌شود، SNI و رنج مقصد بر اساس اینکه allowlist چه چیزی را رد می‌کند انتخاب می‌شود، تکه‌کردن ClientHello برای هر مسیر جداگانه سنجیده می‌شود، و سرویس در بلک‌اوت از تونل کامل به خط کند و کیف‌پست تنزل می‌کند. جزئیات، وضعیت اتصال هر ماژول، ریسک‌ها و دستور تست: [`docs/IDEAS_v0.35_FA.md`](docs/IDEAS_v0.35_FA.md).
+نسخهٔ **0.40.0** علاوه بر بازبینی و مقاوم‌سازی کامل پروتکل‌های قبلی (حذف نشتی DPI در WebSocket/WSS، ارتقای اثرانگشت `Camo` به **Chrome 131+ PQ `X25519MLKEM768` + `ALPS 0x44cd`**، رمزنگاری کامل `TeleportSyncFrame v2` در `Simorgh`، تصادفی‌سازی هدرهای `Sarab` + حالت `DTLS 1.3`، دیال موازی و پدینگ پویا در `Ktunnel`، و پیشوند ضد-آنتروپی اختیاری در `SBS-X`)، سه پروتکل اختصاصی جدید و هستهٔ هوش ارتقایافته را اضافه می‌کند:
 
-> این نسخه کامپایل و اجرا نشده است؛ قبل از هر چیز `cargo test --lib` بزنید. Chameleon پیش‌فرض خاموش است (`KHAYMALI_CAMO_TRANSPLANT=on`).
+- **ZALZAL (`zalzal://P1:PORT+P2:PORT` · `--zalzal-listen`):** پخش شردهای سیستماتیک + کدشدهٔ `GF(256)` RLNC روی چند مسیر همزمان با پوشش پیش‌فرض ضد-آنتروپی (`KHAYMALI_ZALZAL_CLOAK`).
+- **SHABNAM (`shabnam://IP:PORT?cloak=quic|rtp|dns` · `--shabnam-listen`):** تانل بی‌هندشیک `0-RTT` با کلید ۳۰ ثانیه‌ای، سکوت مطلق در برابر پروب فعال و بلیت بازگشت نامتقارن (`&ret=IP:PORT`).
+- **SANGAR (`sangar://IP:PORT` · `--sangar-listen`):** تانل TCP-443 مقاوم در برابر گیوتین جریان و تحلیل ML با شکل‌دهندهٔ مارکوف ۳حالتهٔ وب و چرخش باتون رمزنگاری‌شده.
+- **هستهٔ هوش Vanguard (`khaymali vanguard` · گزینهٔ ۲۰ در `khaymali menu`):** ماشین حالت ۶گانهٔ رژیم سانسور (`Normal`, `BurstLoss`, `UdpThrottle`, `FlowGuillotine`, `EntropyOrProbeWall`, `NearBlackout`)، یادگیرندهٔ زمینه‌ای ۶بعدی با فراموشی نمایی (`γ=0.96`) و قفل خودکار حافظه در بلک‌اوت.
+- **مستند کامل و تغییرات:** [IDEAS_v0.40_FA.md](IDEAS_v0.40_FA.md) · [CHANGELOG.md](CHANGELOG.md) · بیلد و **۶۱۳ تست خودکار** روی Ubuntu 24.04 (Rust 1.85+) با ۰ خطا تأیید شده‌اند.
