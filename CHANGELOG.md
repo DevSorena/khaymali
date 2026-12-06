@@ -1,3 +1,46 @@
+## [0.40.0] — Vanguard Wave (2026-12-06)
+
+### Added
+- **ZALZAL (`zalzal://`, `src/zalzal.rs`, `--zalzal-listen`)**: Cross-family multi-lane GF(256) systematic+coded RLNC carrier with incremental Gaussian elimination, orthogonal lane scheduler, zero-magic framing, and default `entropy_guard` cover prefix (`KHAYMALI_ZALZAL_CLOAK`).
+- **SHABNAM (`shabnam://`, `src/shabnam.rs`, `--shabnam-listen`)**: Zero-handshake 0-RTT stateless carrier with 30s sliding epoch keys (`±1` skew), anti-replay cache, three native DPI cloaks (`quic`, `rtp`, `dns`), and encrypted Blind-Drop `ReturnTicket` for true asymmetric uplink/downlink separation.
+- **SANGAR (`sangar://`, `src/sangar.rs`, `--sangar-listen`)**: Anti-guillotine TCP-443 carrier combining Camo TLS 1.3, 3-state Web-Browsing Markov record shaper (`HtmlBurst`/`AssetStream`/`UserThink`), Burn-Clock-aware `BatonRotationGuard`, and zero-magic 68-byte `BatonToken`.
+- **Vanguard Intelligence Core (`src/regime_fsm.rs`)**: 6-state `VanguardRegime` hysteresis FSM, 6D discounted contextual bandit (`gamma=0.96`) with automatic `NearBlackout` learning freeze, and `MiniGoodputProbe` candidate scoring; persisted in `Brain` (`## vanguard`) and exposed via `khaymali vanguard` & `khaymali omega`.
+- **Verification**: `scripts/check_logic_ports_v40.py` + `IDEAS_v0.40_FA.md`.
+
+### Hardened & Improved
+- `ws_transport.rs`: Replaced static `/ws/tunnel` and `X-Khaymali-Auth` with rotating stealth web paths, realistic browser headers, and `Sec-WebSocket-Protocol` HMAC subprotocol auth (keeping legacy server fallback) + `connect_race` for `ws://`.
+- `camo.rs`: Upgraded JA4 ClientHello to Chrome 131+ (`X25519MLKEM768` PQ group `0x11ec` + `ALPS_NEW` `0x44cd`).
+- `simorgh.rs`: Added zero-magic encrypted `TeleportSyncFrame::seal_v2`/`open_v2`.
+- `sarab.rs`: Randomized `QuicShort` lower 6 flag bits, CID-masked `StunLike` length with RFC 5389 4-byte alignment, and added `Dtls13AppData`.
+- `ktunnel.rs`: Parallel jittered subflow dialing with `connect_race` and dynamic random padding on small frames.
+- `sbsx.rs`: Transparent optional `entropy_guard` printable cover prefix (`KHAYMALI_SBSX_CLOAK=on`).
+- `Cargo.toml`: Enabled `fountain-carrier` inside the `full` feature set.
+
+---
+
+## v0.39.0 (Sentinel Wave — Burn-Clock, Thrash-Guard, Brownout Sentinel, Entropy-Guard + a real learned ranking in the Autopilot)
+
+Pure Rust, zero new Cargo dependencies. **Not compiled**: no Rust toolchain was available while this was written (same as v0.35-v0.38 before it). What was run: `scripts/check_balance.py` (all `src/` and `tests/`), `scripts/check_xrefs.py`, `scripts/check_logic_ports.py` and the new `scripts/check_logic_ports_v39.py` (Python replays of every new unit-test scenario, with the same PRNG seeds). They check algorithms and brace balance, **not Rust syntax or types**. First thing to do on a host: `cargo test --locked --lib`, then `cargo build --release --features full`.
+
+### 4 new modules
+1. **Burn-Clock (`src/burn_clock.rs`)**: per destination range, records how long each session lived and whether the network cut it (burned) or we left (censored); builds a Kaplan-Meier survival curve and answers *safe lifetime* (when 15 % were burned), *should rotate* (>= 80 % of it) and a ranking nudge in `[-1100, 0]`. No evidence (< 2 burns or < 4 sessions) means no opinion. 14-day expiry, all lists capped, damaged state lines ignored.
+2. **Thrash-Guard (`src/thrash_guard.rs`)**: per-carrier circuit breaker (closed / open / half-open) with *decorrelated-jitter* hold times (120 s .. 6 h), plus a switch ledger (6 switches/hour budget, dwell time). It only ever lowers a carrier's rank; it never removes one, so the last resort stays available in a blackout.
+3. **Brownout Sentinel (`src/brownout.rs`)**: detects an "up" tunnel that is being strangled (goodput collapse vs. a learned healthy baseline, hard stall, RTT inflation, loss, resets) with hysteresis; an idle tunnel can never look strangled, and the baselines are learned only while healthy.
+4. **Entropy-Guard (`src/entropy_guard.rs`, CLI `khaymali entropy-check`)**: lints a first flight against the published "fully encrypted traffic" heuristic (popcount, printable prefix / majority / run, known protocol) and derives a printable `cover_prefix` from a secret. Analysis library + CLI only: it is not wired into any carrier (a prefix changes the wire format). Other censors use different rules; `exempt` is not a guarantee.
+
+### Autopilot and Brain upgrades
+- **Learned path-test ranking (bug-class fix)**: with the default `path_test = true` the autopilot ranked the carriers that answered by RTT only, so everything `candidate_quality` computed (win rates, time-of-day, bandit, spares, penalties, breakers) never influenced which carrier was chosen. New `rank_path_test_learned`: cost = RTT - credit(quality) (+2 s when the carrier failed recently), credit = quality/12 ms clamped to +-500 ms.
+- `candidate_quality` now includes the Burn-Clock vote; `brain::carrier_bonus` includes the Thrash-Guard penalty.
+- Path-test probes leave 0-250 ms apart instead of in one simultaneous burst toward every Exit.
+- Burn bookkeeping in the run loop: a carrier that dies within the probation window after a switch, or whose address is blocked while others answer (selective block), is recorded as *burned*; a total blackout or a self-healed outage is only a censored end. During the blackout memory lock nothing is learned.
+- Selective-block path tests feed the breakers; failed switch attempts open them.
+- **Opt-in voluntary failover for a tunnel that is still up** (`voluntary_switch`: probe the others, learned ranking, verify window, rollback): `KHAYMALI_AUTOPILOT_BROWNOUT=act` (tunnel strangled for >= 180 s) and `KHAYMALI_AUTOPILOT_ROTATE=on` (session reached its learned burn age). Both off by default; 10 min dwell, 15 min retry pause, hourly budget, respects the emission budget. Brownout is *reported* (alerts + flight recorder) even when `act` is off.
+- Brain persists three new sections (`burn`, `thrash`, `brownout`) and shows them in `khaymali omega`; flight recorder logs their transitions.
+- CLI: `khaymali sentinel [status|reset-breakers]`, `khaymali entropy-check [--hex H | --file F]`. Control Center option 19 (Sentinel Panel).
+- Version strings synced to 0.39.0 (`Cargo.toml`, `Cargo.lock`, `lib.rs`, menu, help, Brain header).
+
+Known / not done: nothing here was run or benchmarked; the thresholds (10 s tick, 6 strangled ticks, 15 % burn level, 80 % rotation point) are reasoned defaults, not measured on a real filtered path. `fnt://` appears twice in `autopilot::carrier_of` (harmless, the second branch is unreachable).
+
 ## v0.38.0 (Adaptive Omega — Full Core Wiring, Built-in Control Center & 6 Harsh-Network Modules)
 
 Pure-Rust, zero new Cargo dependencies (offline-build & Rust 1.85+ compatible). Static brace balance, cross-reference integrity, and Python algorithmic verification suites passed; compile and run `cargo test --lib` on your target Linux host.

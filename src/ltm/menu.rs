@@ -29,7 +29,7 @@ const DEFAULT_AP_STATE: &str = "/var/lib/khaymali/autopilot.state";
 
 fn banner() {
     println!("\n======================================================");
-    println!("  Khaymali Control Center v0.38.1 (Adaptive Omega + Omega Wave)");
+    println!("  Khaymali Control Center v0.40.0 (Vanguard Wave + Sentinel + Omega)");
     println!("  Core + Autopilot + Harsh-Net Stealth + Blackout Ops");
     println!("======================================================");
     println!("  -- Kernel Tunnels & Light --");
@@ -42,16 +42,18 @@ fn banner() {
     println!("   7) Optimize network (sysctl + BBR/fq) (root)");
     println!("   8) QoS on tunnel iface (tc) (root)");
     println!("   9) Benchmark peer (iperf3 / TCP)");
-    println!("  -- Core Intelligence, Autopilot & Omega v0.38 --");
-    println!("  10) Registered carriers & SBS-X capabilities");
+    println!("  -- Core Intelligence, Autopilot & Vanguard v0.40 --");
+    println!("  10) Registered carriers (SBS-X / ZALZAL / SHABNAM / SANGAR)");
     println!("  11) Network Forensics & Censorship status");
     println!("  12) Generate Ed25519 Bootstrap keypair (kb2)");
-    println!("  13) Adaptive Omega Brain live status (v0.38.0)");
+    println!("  13) Vanguard + Omega Brain live status (v0.40.0)");
     println!("  14) Autopilot, Playbook Arbitrator & Tabu Sandbox");
     println!("  15) Blackout & Allowlist Panel (Siphon / Mirage / World)");
     println!("  16) Stealth & Anti-ML Panel (Chrono / Spectral / Ghost / Pulse)");
     println!("  17) Flight-Recorder Blackbox & 8D Causality Report");
-    println!("  18) Tactical Advice (Omega Wave)");
+    println!("  18) Tactical Advice (Vanguard + Omega Wave)");
+    println!("  19) Sentinel Panel (Burn-Clock / Thrash-Guard / Brownout)");
+    println!("  20) Vanguard Wave Panel (Regime FSM / ZALZAL / SHABNAM / SANGAR)");
     println!("   c) Clean temporary interfaces (root)");
     println!("   0) Exit");
     println!("------------------------------------------------------");
@@ -117,6 +119,8 @@ pub fn run_control_center() -> Result<()> {
             "16" => manage_stealth_and_antiml(),
             "17" => show_flight_recorder(),
             "18" => show_tactical_advice(),
+            "19" => show_sentinel_panel(),
+            "20" => show_vanguard_panel(),
             "c" | "C" => {
                 if let Err(e) = need_root() {
                     eprintln!("[!] {e}");
@@ -535,6 +539,31 @@ fn show_flight_recorder() {
     let now = crate::util::now_unix();
     println!("\n{}", crate::brain::flight_report_text(Some(DEFAULT_AP_STATE), 30));
     println!("  {}", crate::brain::with_causality(|c| c.status(now)));
+}
+
+fn show_sentinel_panel() {
+    let now = crate::util::now_unix();
+    println!("\n--- Sentinel Panel (v0.40.0) ---");
+    println!("  {}", crate::brain::with_burn(|b| b.status()));
+    print!("{}", crate::brain::with_burn(|b| b.report(now)));
+    println!("  {}", crate::brain::with_thrash(|t| t.status(now)));
+    println!("  {}", crate::brain::with_brownout(|s| s.status(now)));
+    println!("  Opt-in env: KHAYMALI_AUTOPILOT_BROWNOUT=act  (move a strangled tunnel)");
+    println!("              KHAYMALI_AUTOPILOT_ROTATE=on     (rotate before the learned burn age)");
+    println!("  Reset breakers: khaymali sentinel reset-breakers");
+}
+
+fn show_vanguard_panel() {
+    println!("\n--- Vanguard Wave Panel (v0.40.0) ---");
+    println!("  {}", crate::brain::with_vanguard(|v| v.status()));
+    let order = crate::brain::with_vanguard(|v| v.regime().carrier_priority().join(" > "));
+    println!("  Regime carrier priority: {order}");
+    println!("  New v0.40 Carriers:");
+    println!("    * ZALZAL  (zalzal://P1:PORT+P2:PORT)    --zalzal-listen   (GF256 RLNC + entropy cloak)");
+    println!("    * SHABNAM (shabnam://IP:PORT?cloak=rtp) --shabnam-listen  (0-RTT stateless QUIC/RTP/DNS)");
+    println!("    * SANGAR  (sangar://IP:PORT)            --sangar-listen   (TCP-443 Web-Markov + Baton)");
+    println!("  Env toggles: KHAYMALI_AUTO_VANGUARD=on | KHAYMALI_SBSX_CLOAK=on | KHAYMALI_ZALZAL_CLOAK=on");
+    println!("  CLI: khaymali vanguard | khaymali omega | khaymali entropy-check");
 }
 
 fn show_censor_status() {

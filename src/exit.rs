@@ -14,7 +14,10 @@ use crate::session_resume::{SessionRegistry, DEFAULT_SESSION_DETACH_TTL};
 use crate::stats;
 use crate::udp;
 use crate::transport::{AutoTransport, CamoTransport, TcpTransport, Transport};
+use crate::sangar::SangarCarrierListener;
 use crate::sbsx::SbsxCarrierListener;
+use crate::shabnam::ShabnamCarrierListener;
+use crate::zalzal::ZalzalCarrierListener;
 use crate::udp_transport::UdpCarrierListener;
 use crate::util::*;
 use crate::watchdog;
@@ -38,6 +41,9 @@ pub struct ExitCfg {
     pub listen: String,
     pub udp_listen: Option<String>,
     pub sbsx_listen: Option<String>,
+    pub zalzal_listen: Option<String>,
+    pub shabnam_listen: Option<String>,
+    pub sangar_listen: Option<String>,
     pub ktunnel_listen: Option<String>,
     pub ws_listen: Option<String>,
     pub wss_listen: Option<String>,
@@ -388,6 +394,104 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                             let _permit = permit;
                             if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
                                 stats::log_err_rl(&format!("[exit] sbsx {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(zalzal_addr) = cfg.zalzal_listen.clone() {
+        let z_key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--zalzal-listen requires --camo-secret"))?;
+        let mut zl = ZalzalCarrierListener::bind(&zalzal_addr, z_key).await?;
+        eprintln!("[exit] ZALZAL multi-lane GF(256) RLNC carrier listening on {zalzal_addr}");
+        let (cfg_z, conn_sem_z, peer_quota_z, ctl_z, sreg_z) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_z.drain_notify.notified() => break,
+                    res = zl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_z.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_z.clone(), peer_quota_z.clone(), sreg_z.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] zalzal {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(shabnam_addr) = cfg.shabnam_listen.clone() {
+        let sh_key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--shabnam-listen requires --camo-secret"))?;
+        let mut shl = ShabnamCarrierListener::bind(&shabnam_addr, sh_key).await?;
+        eprintln!("[exit] SHABNAM 0-RTT stateless asymmetric carrier listening on {shabnam_addr}");
+        let (cfg_sh, conn_sem_sh, peer_quota_sh, ctl_sh, sreg_sh) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_sh.drain_notify.notified() => break,
+                    res = shl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_sh.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_sh.clone(), peer_quota_sh.clone(), sreg_sh.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] shabnam {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(sangar_addr) = cfg.sangar_listen.clone() {
+        let camo_sg = cfg.camo.clone().ok_or_else(|| anyhow::anyhow!("--sangar-listen requires --camo-secret"))?;
+        let sgl = Arc::new(SangarCarrierListener::bind(&sangar_addr, camo_sg).await?);
+        eprintln!("[exit] SANGAR anti-guillotine TCP-443 baton carrier listening on {sangar_addr}");
+        let (cfg_sg, conn_sem_sg, peer_quota_sg, ctl_sg, sreg_sg) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_sg.drain_notify.notified() => break,
+                    res = sgl.accept() => {
+                        let Ok((tcp, peer)) = res else {
+                            sleep(Duration::from_millis(100)).await;
+                            continue;
+                        };
+                        let Ok(permit) = conn_sem_sg.clone().try_acquire_owned() else { drop(tcp); continue; };
+                        let (sgl_c, cfg_c, pq_c, sr_c) = (sgl.clone(), cfg_sg.clone(), peer_quota_sg.clone(), sreg_sg.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            match sgl_c.handshake(tcp, peer.ip()).await {
+                                Ok(Some(stream)) => {
+                                    if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                        stats::log_err_rl(&format!("[exit] sangar {peer}: {e}"));
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => stats::log_err_rl(&format!("[exit] sangar handshake {peer}: {e}")),
                             }
                         });
                     }

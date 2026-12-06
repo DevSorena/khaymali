@@ -61,6 +61,20 @@ const SPARE_FRESH_SECS: u64 = 900;
 const SPARE_BONUS: i64 = 1500;
 /// Self-healed outages remembered (newest last).
 const MAX_HEALS: usize = 32;
+/// v0.39: a tunnel that stays `Strangled` (up, but throttled) this long may be moved with
+/// `KHAYMALI_AUTOPILOT_BROWNOUT=act`. The default is to report only.
+pub const BROWNOUT_ACT_SECS: u64 = 180;
+/// v0.39: minimum age of the last switch before a *voluntary* switch (brownout, burn-clock).
+pub const VOLUNTARY_DWELL_SECS: u64 = 600;
+/// v0.39: pause between two voluntary switch attempts, successful or not.
+pub const VOLUNTARY_RETRY_SECS: u64 = 900;
+/// v0.39: a carrier that failed recently is charged this many milliseconds in the learned
+/// path-test ranking, so it only wins when it is much faster than a clean carrier.
+pub const PENALISED_COST_MS: i64 = 2_000;
+/// v0.39: learned quality (`candidate_quality`) counts as `quality / QUALITY_MS_DIVISOR` ms of
+/// path-test RTT credit, at most `MAX_QUALITY_CREDIT_MS` either way.
+pub const QUALITY_MS_DIVISOR: i64 = 12;
+pub const MAX_QUALITY_CREDIT_MS: i64 = 500;
 /// Short self-healed outages needed before the wait time is learned from them.
 const LEARNED_WAIT_MIN_SAMPLES: usize = 8;
 
@@ -93,6 +107,12 @@ impl Default for Limits {
 pub fn carrier_of(addr: &str) -> &'static str {
     if addr.starts_with("sbsx://") {
         "sbsx"
+    } else if addr.starts_with("zalzal://") {
+        "zalzal"
+    } else if addr.starts_with("shabnam://") {
+        "shabnam"
+    } else if addr.starts_with("sangar://") {
+        "sangar"
     } else if addr.starts_with("fnt://") {
         "fnt"
     } else if addr.starts_with("phantom://") {
@@ -150,11 +170,13 @@ pub fn carrier_of(addr: &str) -> &'static str {
 pub fn transport_family(carrier: &str) -> &'static str {
     match carrier {
         "udp" | "sbsx" | "fnt" | "baran" | "kavir" => "dgram",
+        "zalzal" => "entangled-rlnc",
         "fhss" | "chirp" | "wave" => "radio-wave",
         "ark" | "beacon" => "blackout-dtn",
         "ws" | "wss" => "http-ws",
         "ssh" => "ssh",
-        "spoof" | "sarab" => "asymmetric",
+        "spoof" | "sarab" | "shabnam" => "asymmetric",
+        "sangar" => "baton-tls",
         "simorgh" => "swarm",
         _ => "tcp-stream",
     }
@@ -772,6 +794,10 @@ pub fn candidate_quality(l: &Limits, st: &State, now: u64, a: &str, snaps: &[cra
         _ => 0,
     };
     let brain_bonus = crate::brain::carrier_bonus(carrier);
+    // Burn-Clock: an endpoint range whose sessions tend to get burned (0 without evidence).
+    let burn_bonus = crate::brain::burn_bonus(a, now);
+    // Vanguard Wave (v0.40): closed-loop Regime FSM + 6D discounted contextual learner.
+    let vanguard_bonus = crate::brain::vanguard_bonus(carrier);
     let hourly_bonus = st.hourly_affinity_bonus(hour, carrier);
     let failed_fam_exists = !st.failed.is_empty()
         && st.failed.iter().any(|(_, t)| now.saturating_sub(*t) < PENALTY_SECS);
@@ -781,7 +807,7 @@ pub fn candidate_quality(l: &Limits, st: &State, now: u64, a: &str, snaps: &[cra
         .iter()
         .any(|(fa, t)| now.saturating_sub(*t) < PENALTY_SECS && transport_family(carrier_of(fa)) == my_fam);
     let diversity_bonus = if failed_fam_exists && !my_fam_failed { 900 } else { 0 };
-    let learned_bonus = learned_bonus + ttr_bonus + block_bonus + hint_bonus + spare_bonus + hourly_bonus + diversity_bonus + brain_bonus;
+    let learned_bonus = learned_bonus + ttr_bonus + block_bonus + hint_bonus + spare_bonus + hourly_bonus + diversity_bonus + brain_bonus + burn_bonus + vanguard_bonus;
     if let Some(s) = snaps.iter().find(|s| s.addr == a) {
         let intel = s.intel_score.unwrap_or(50.0);
         let sel_bonus = if s.selectable && s.up { 10_000 } else if s.up { 2_000 } else { 0 };
@@ -890,8 +916,157 @@ pub fn rank_path_test_with_health(
     good.into_iter().map(|(a, _)| a).collect()
 }
 
+/// RTT credit (ms) a learned quality score is worth in the path-test ranking.
+pub fn learned_credit_ms(quality: i64) -> i64 {
+    (quality / QUALITY_MS_DIVISOR).clamp(-MAX_QUALITY_CREDIT_MS, MAX_QUALITY_CREDIT_MS)
+}
+
+/// Path-test ranking in which everything the autopilot has learned gets a vote. The plain
+/// `rank_path_test*` functions sort by RTT only, which silently throws away the win rates, the
+/// time-of-day statistics, the bandit, the circuit breakers and the penalties that
+/// `candidate_quality` computed for the very same candidates. Here the cost of a carrier that
+/// answered is `rtt_ms - learned_credit_ms(quality)`, plus `PENALISED_COST_MS` when it failed
+/// recently; lowest cost first, blocked carriers dropped, ties keep their incoming order.
+pub fn rank_path_test_learned<Q, P>(results: Vec<(String, Option<Duration>)>, quality: Q, penalised: P) -> Vec<String>
+where
+    Q: Fn(&str) -> i64,
+    P: Fn(&str) -> bool,
+{
+    let mut good: Vec<(String, i64)> = results
+        .into_iter()
+        .filter_map(|(a, r)| {
+            r.map(|d| {
+                let rtt_ms = d.as_millis().min(i64::MAX as u128) as i64;
+                let mut cost = rtt_ms - learned_credit_ms(quality(a.as_str()));
+                if penalised(a.as_str()) {
+                    cost += PENALISED_COST_MS;
+                }
+                (a, cost)
+            })
+        })
+        .collect();
+    good.sort_by_key(|(_, cost)| *cost);
+    good.into_iter().map(|(a, _)| a).collect()
+}
+
+/// Address the tunnel is using right now: the forced one, else the healthiest exit that is up.
+fn current_addr(exits: &Exits, snap: &[crate::health::Snap]) -> Option<String> {
+    if let Some(f) = exits.forced() {
+        return Some(f);
+    }
+    snap.iter()
+        .filter(|s| s.up)
+        .min_by(|a, b| a.composite_score.total_cmp(&b.composite_score))
+        .map(|s| s.addr.clone())
+}
+
 fn traffic_total() -> i64 {
     stats::BYTES_DOWN.load(Relaxed) as i64
+}
+
+fn traffic_up_total() -> i64 {
+    stats::BYTES_UP.load(Relaxed) as i64
+}
+
+/// Voluntary failover while the tunnel is still up (brownout, burn-clock rotation). Probes every
+/// other configured address, moves to the best one that answers (learned ranking) and rolls back
+/// when it does not come up within the verify window. Returns the new address, or why nothing
+/// was switched. Does not count as an autopilot "run" (no cooldown, no daily budget): the
+/// Thrash-Guard switch ledger and `VOLUNTARY_DWELL_SECS` limit it instead.
+async fn voluntary_switch<F, Fut>(
+    exits: &Arc<Exits>,
+    l: &Limits,
+    st: &mut State,
+    probe: &Arc<F>,
+    all_addrs: &[String],
+    current: &str,
+    now: u64,
+) -> Result<String, String>
+where
+    F: Fn(String) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = anyhow::Result<Duration>> + Send + 'static,
+{
+    let health_snaps = exits.snapshot();
+    let cands: Vec<String> = order_candidates_with_health(l, st, now, all_addrs, &health_snaps)
+        .into_iter()
+        .filter(|a| a.as_str() != current)
+        .collect();
+    if cands.is_empty() {
+        return Err("no other carrier configured".to_string());
+    }
+    let mut hs = Vec::new();
+    for a in cands.iter().cloned() {
+        let p = Arc::clone(probe);
+        let a2 = a.clone();
+        let jit = crate::util::rand_range(0, 250) as u64;
+        hs.push((
+            a,
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(jit)).await;
+                tokio::time::timeout(Duration::from_secs(10), p(a2)).await
+            }),
+        ));
+    }
+    let mut res: Vec<(String, Option<Duration>)> = Vec::new();
+    for (a, h) in hs {
+        let r = match h.await {
+            Ok(Ok(Ok(d))) => Some(d),
+            _ => None,
+        };
+        res.push((a, r));
+    }
+    for (a, r) in res.iter() {
+        crate::brain::observe_probe(a, r.is_some());
+    }
+    let ranked = {
+        let st_ro: &State = st;
+        rank_path_test_learned(
+            res,
+            |a: &str| candidate_quality(l, st_ro, now, a, &health_snaps),
+            |a: &str| st_ro.failed.get(a).is_some_and(|t| now.saturating_sub(*t) < PENALTY_SECS),
+        )
+    };
+    let best = match ranked.into_iter().next() {
+        Some(b) => b,
+        None => return Err("no other carrier answered".to_string()),
+    };
+    let c = carrier_of(&best);
+    let f: &F = &**probe;
+    let prev = exits.forced();
+    exits.force(Some(best.clone()));
+    let started = Instant::now();
+    let deadline = started + st.verify_for(l.verify, c);
+    let mut connected = false;
+    while Instant::now() < deadline {
+        tokio::time::sleep(l.tick.min(Duration::from_secs(3))).await;
+        if exits.snapshot().iter().any(|s| s.addr == best && s.up) {
+            connected = true;
+            break;
+        }
+        if let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(10), f(best.clone())).await {
+            exits.ok(&best, d);
+        }
+    }
+    let t_end = now_unix();
+    let h_now = local_hour(t_end, l.tz_offset_min);
+    if connected {
+        st.record_win(c, started.elapsed());
+        st.record_block(c, true, h_now);
+        st.record_hourly_win(h_now, c);
+        st.failed.remove(&best);
+        crate::brain::record_switch_outcome(c, true, 1.0, 0.85, false, t_end);
+        crate::brain::thrash_success(c, t_end);
+        crate::brain::thrash_note_switch(t_end);
+        Ok(best)
+    } else {
+        exits.force(prev);
+        st.failed.insert(best.clone(), t_end);
+        st.record_fail(c);
+        st.record_block(c, false, h_now);
+        crate::brain::record_switch_outcome(c, false, 0.0, 0.0, false, t_end);
+        crate::brain::thrash_failure(c, t_end);
+        Err(format!("{c} did not come up; previous choice restored"))
+    }
 }
 
 /// The runner. `probe(addr)` must do a real dial + handshake and return its duration.
@@ -926,6 +1101,17 @@ where
     let mut next_spare_at = 0u64;
     // (address, unix time) of the last switch this runner made; used to catch flapping.
     let mut last_switch: Option<(String, u64)> = None;
+    // v0.39 Burn-Clock bookkeeping: the address whose session is being timed, and a session that
+    // just ended whose cause (burned or not) is decided once the path test has run.
+    let mut timed_addr: Option<String> = None;
+    let mut pending_end: Option<(String, u64)> = None;
+    // v0.39 opt-ins that move a tunnel which is still up (both off by default).
+    let brownout_act = std::env::var("KHAYMALI_AUTOPILOT_BROWNOUT").map(|v| v.eq_ignore_ascii_case("act")).unwrap_or(false);
+    let rotate_enabled = std::env::var("KHAYMALI_AUTOPILOT_ROTATE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let mut next_voluntary_at = 0u64;
+    let mut last_traffic_up = traffic_up_total();
     let all_addrs: Vec<String> = exits.snapshot().into_iter().map(|s| s.addr).collect();
     if !l.monitor_only && all_addrs.len() < 2 {
         eprintln!("[autopilot] WARNING: only one --exit configured; give one --exit per carrier (tcp, sbsx://, udp://, ktunnel://) so there is something to switch to");
@@ -946,6 +1132,9 @@ where
         let delta_bytes = t.saturating_sub(last_traffic).max(0) as f64;
         let moving = t != last_traffic;
         last_traffic = t;
+        let tu = traffic_up_total();
+        let delta_up = tu.saturating_sub(last_traffic_up).max(0) as f64;
+        last_traffic_up = tu;
         let up = snap.iter().any(|s| s.up) || moving;
         let tick_now = now_unix();
         for m in crate::brain::tick(tick_now, up) {
@@ -953,6 +1142,7 @@ where
         }
         let tick_secs = l.tick.as_secs_f64().max(1.0);
         let goodput_kbps = (delta_bytes * 8.0) / (tick_secs * 1000.0);
+        let up_kbps = (delta_up * 8.0) / (tick_secs * 1000.0);
         let rtt_ms = stats::NLP_LINK_RTT_MS.load(Relaxed) as f64;
         let rst_per_min = stats::NLP_LINK_RESETS_LAST_MIN.load(Relaxed) as f64;
         let loss_pct = (stats::NLP_LINK_LOSS_PER_MILLE.load(Relaxed) as f64) / 10.0;
@@ -967,6 +1157,18 @@ where
         };
         for m in crate::brain::omega_tick(omega_sample, regime, loss_pct, up, tick_now) {
             say("omega", &m);
+        }
+        // v0.39 Brownout Sentinel: an "up" tunnel that is being throttled is reported here.
+        let bo_tick = crate::brownout::Tick {
+            goodput_kbps,
+            up_kbps,
+            rtt_ms,
+            loss_pct,
+            rst_per_min,
+            streams: stats::STREAMS_ACTIVE.load(Relaxed),
+        };
+        if let Some(m) = crate::brain::brownout_observe(bo_tick, tick_now) {
+            say("brownout", &m);
         }
         if up {
             // Hot spares: while all is well, find out which carriers would answer right now.
@@ -983,6 +1185,57 @@ where
                         st.spare.insert(a, now_unix());
                     } else {
                         crate::brain::observe_probe(&a, false);
+                    }
+                }
+            }
+            // v0.39 Burn-Clock: time the session of whatever carrier carries the tunnel now.
+            if let Some((old, at)) = pending_end.take() {
+                // the outage healed without a switch: the network cut the session only briefly
+                crate::brain::burn_end(&old, at, false);
+            }
+            let cur_addr = current_addr(&exits, &snap);
+            if timed_addr != cur_addr {
+                if let Some(old) = timed_addr.take() {
+                    crate::brain::burn_end(&old, tick_now, false);
+                }
+                if let Some(c) = &cur_addr {
+                    crate::brain::burn_start(c, tick_now);
+                }
+                timed_addr = cur_addr.clone();
+            }
+            // v0.39 voluntary failover while the tunnel still works: a strangled tunnel (opt-in
+            // `KHAYMALI_AUTOPILOT_BROWNOUT=act`) or a session at its learned burn age (opt-in
+            // `KHAYMALI_AUTOPILOT_ROTATE=on`). Never in the tick the tunnel just recovered.
+            if !was_down && !l.monitor_only && tick_now >= next_voluntary_at {
+                let strangled = brownout_act && crate::brain::brownout_strangled_secs(tick_now) >= BROWNOUT_ACT_SECS;
+                let rotate = rotate_enabled && timed_addr.as_deref().is_some_and(|a| crate::brain::burn_should_rotate(a, tick_now));
+                if (strangled || rotate)
+                    && crate::brain::thrash_switch_ok(tick_now, VOLUNTARY_DWELL_SECS)
+                    && crate::brain::emission_allow(tick_now)
+                {
+                    next_voluntary_at = tick_now + VOLUNTARY_RETRY_SECS;
+                    if let Some(cur) = cur_addr.clone() {
+                        let why = if strangled { "brownout" } else { "burn-clock" };
+                        match voluntary_switch(&exits, &l, &mut st, &probe, &all_addrs, &cur, tick_now).await {
+                            Ok(new_addr) => {
+                                if strangled {
+                                    st.failed.insert(cur.clone(), tick_now);
+                                    st.record_fail(carrier_of(&cur));
+                                    crate::brain::thrash_failure(carrier_of(&cur), tick_now);
+                                }
+                                last_switch = Some((new_addr.clone(), now_unix()));
+                                let m = format!("{why}: moved {} -> {}", carrier_of(&cur), carrier_of(&new_addr));
+                                st.push("voluntary", &m);
+                                save(&st);
+                                say("voluntary", &m);
+                            }
+                            Err(e) => {
+                                let m = format!("{why}: not switched ({e})");
+                                st.push("voluntary", &m);
+                                save(&st);
+                                say("voluntary", &m);
+                            }
+                        }
                     }
                 }
             }
@@ -1014,10 +1267,19 @@ where
                     st.record_block(c, false, local_hour(t_now, l.tz_offset_min));
                     crate::brain::record_switch_outcome(c, true, 0.15, 0.10, true, t_now);
                     st.failed.insert(addr.clone(), t_now);
+                    // a carrier that works for seconds and is then cut is a burned endpoint
+                    crate::brain::burn_end(&addr, t_now, true);
+                    if let Some(m) = crate::brain::thrash_failure(c, t_now) {
+                        say("thrash", &m);
+                    }
                     let m = format!("{c} dropped again {}s after the switch; penalised", t_now.saturating_sub(at));
                     st.push("flapped", &m);
                     say("flapped", &m);
                 }
+            }
+            // the session ends here; whether the network burned it is decided after the path test
+            if let Some(old) = timed_addr.take() {
+                pending_end = Some((old, t_now));
             }
             save(&st);
         }
@@ -1086,7 +1348,15 @@ where
                     let mut hs = Vec::new();
                     for a in cands.clone() {
                         let (p, a2) = (probe.clone(), a.clone());
-                        hs.push((a, tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(10), p(a2)).await })));
+                        // 0..250 ms apart: probes toward every Exit must not leave in one burst
+                        let jit = crate::util::rand_range(0, 250) as u64;
+                        hs.push((
+                            a,
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(jit)).await;
+                                tokio::time::timeout(Duration::from_secs(10), p(a2)).await
+                            }),
+                        ));
                     }
                     let mut res = Vec::new();
                     for (a, h) in hs {
@@ -1109,8 +1379,29 @@ where
                     }
                     let diag = diagnose(&res);
                     st.push("diagnosis", diag.describe());
-                    // Intelligence credit: prefer exits the path-intel already likes
-                    let ranked = rank_path_test_with_health(res, &health_snaps);
+                    // Burn-Clock: a session that ended and whose address is now blocked while other
+                    // carriers answer was burned; with a total blackout it was only cut off.
+                    if let Some((old, at)) = pending_end.take() {
+                        let blocked = res.iter().any(|(a, r)| *a == old && r.is_none());
+                        crate::brain::burn_end(&old, at, blocked && diag == Diagnosis::Selective);
+                    }
+                    // Thrash-Guard learns from a selective block only (a blackout says nothing).
+                    if diag == Diagnosis::Selective {
+                        for (a, r) in res.iter() {
+                            let c = carrier_of(a);
+                            let m = if r.is_some() { crate::brain::thrash_success(c, now) } else { crate::brain::thrash_failure(c, now) };
+                            if let Some(m) = m {
+                                st.push("thrash", &m);
+                            }
+                        }
+                    }
+                    // Let everything the autopilot learned vote next to the measured RTT (plus the
+                    // intelligence credit through `candidate_quality`'s health term).
+                    let ranked = rank_path_test_learned(
+                        res,
+                        |a: &str| candidate_quality(&l, &st, now, a, &health_snaps),
+                        |a: &str| st.failed.get(a).is_some_and(|t| now.saturating_sub(*t) < PENALTY_SECS),
+                    );
                     if ranked.is_empty() {
                         st.bump_streak();
                         let m = format!(
@@ -1125,6 +1416,9 @@ where
                     }
                     ranked
                 } else {
+                    if let Some((old, at)) = pending_end.take() {
+                        crate::brain::burn_end(&old, at, false);
+                    }
                     cands
                 };
                 // 3. move, verify 45 s, roll back
@@ -1154,6 +1448,17 @@ where
                         st.record_block(c, true, h_now);
                         st.record_hourly_win(h_now, c);
                         crate::brain::record_switch_outcome(c, true, 1.0, 0.85, false, now_unix());
+                        let t_ok = now_unix();
+                        crate::brain::thrash_success(c, t_ok);
+                        crate::brain::thrash_note_switch(t_ok);
+                        crate::brain::burn_start(&a, t_ok);
+                        let snap = crate::regime_fsm::TelemetrySnapshot {
+                            hour_utc: ((t_ok / 3600) % 24) as f64,
+                            brownout_active: crate::brain::brownout_strangled_secs(t_ok) > 0,
+                            ..Default::default()
+                        };
+                        crate::brain::vanguard_outcome(c, &snap, 0.95, t_ok);
+                        timed_addr = Some(a.clone());
                         st.fail_streak = 0;
                         st.failed.remove(&a);
                         last_switch = Some((a.clone(), now_unix()));
@@ -1168,6 +1473,16 @@ where
                     st.record_fail(carrier_of(&a));
                     st.record_block(carrier_of(&a), false, local_hour(now_unix(), l.tz_offset_min));
                     crate::brain::record_switch_outcome(carrier_of(&a), false, 0.0, 0.0, false, now_unix());
+                    let t_fl = now_unix();
+                    if let Some(m) = crate::brain::thrash_failure(carrier_of(&a), t_fl) {
+                        st.push("thrash", &m);
+                    }
+                    let snap = crate::regime_fsm::TelemetrySnapshot {
+                        hour_utc: ((t_fl / 3600) % 24) as f64,
+                        brownout_active: crate::brain::brownout_strangled_secs(t_fl) > 0,
+                        ..Default::default()
+                    };
+                    crate::brain::vanguard_outcome(carrier_of(&a), &snap, 0.05, t_fl);
                     tried.push(carrier_of(&a));
                 }
                 if !done {
@@ -1813,5 +2128,58 @@ mod learning_tests {
         let mut st = State::default();
         assert_eq!(st.apply_oracle_penalties(&oracle, &["udp://1.1.1.1:4443".into(), "fhss://1.1.1.1:20000".into()], 1, 80.0, now), 1);
         assert!(st.failed.contains_key("udp://1.1.1.1:4443"));
+    }
+}
+
+#[cfg(test)]
+mod sentinel_tests {
+    use super::*;
+
+    fn d(ms: u64) -> Option<Duration> {
+        Some(Duration::from_millis(ms))
+    }
+
+    #[test]
+    fn learned_credit_is_clamped_and_signed() {
+        assert_eq!(learned_credit_ms(0), 0);
+        assert_eq!(learned_credit_ms(3000), 250);
+        assert_eq!(learned_credit_ms(1_000_000), MAX_QUALITY_CREDIT_MS);
+        assert_eq!(learned_credit_ms(-1_000_000), -MAX_QUALITY_CREDIT_MS);
+        assert!(learned_credit_ms(-120) < 0);
+    }
+
+    #[test]
+    fn learned_quality_can_beat_a_slightly_faster_carrier() {
+        let res = vec![("fast".to_string(), d(100)), ("trusted".to_string(), d(250)), ("dead".to_string(), None)];
+        let q = |a: &str| if a == "trusted" { 3000 } else { 0 };
+        let out = rank_path_test_learned(res, q, |_| false);
+        assert_eq!(out, vec!["trusted".to_string(), "fast".to_string()]);
+    }
+
+    #[test]
+    fn a_penalised_carrier_wins_only_when_much_faster() {
+        let res = vec![("burnt".to_string(), d(100)), ("clean".to_string(), d(900))];
+        let out = rank_path_test_learned(res, |_| 0, |a| a == "burnt");
+        assert_eq!(out[0], "clean");
+        let res2 = vec![("burnt".to_string(), d(100)), ("clean".to_string(), d(3500))];
+        let out2 = rank_path_test_learned(res2, |_| 0, |a| a == "burnt");
+        assert_eq!(out2[0], "burnt");
+        // alone, a penalised carrier is still offered
+        let res3 = vec![("burnt".to_string(), d(100))];
+        assert_eq!(rank_path_test_learned(res3, |_| 0, |_| true), vec!["burnt".to_string()]);
+    }
+
+    #[test]
+    fn equal_costs_keep_incoming_order_and_blocked_are_dropped() {
+        let res = vec![("a".to_string(), d(200)), ("b".to_string(), d(200)), ("c".to_string(), None), ("d".to_string(), d(200))];
+        let out = rank_path_test_learned(res, |_| 0, |_| false);
+        assert_eq!(out, vec!["a".to_string(), "b".to_string(), "d".to_string()]);
+        assert!(rank_path_test_learned(Vec::new(), |_| 0, |_| false).is_empty());
+    }
+
+    #[test]
+    fn all_blocked_gives_nothing() {
+        let res = vec![("a".to_string(), None), ("b".to_string(), None)];
+        assert!(rank_path_test_learned(res, |_| 500, |_| false).is_empty());
     }
 }

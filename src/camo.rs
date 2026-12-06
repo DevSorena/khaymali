@@ -190,9 +190,10 @@ pub fn build_client_hello_for(cfg: &CamoCfg, ts: u64, sni: &str) -> Vec<u8> {
     exts.push((0x0017, Vec::new())); // extended_master_secret
     exts.push((0xff01, vec![0]));    // renegotiation_info
 
-    let mut sg = Vec::with_capacity(10);
-    put_u16(&mut sg, 8);
-    for g in [g_grp, 0x001d, 0x0017, 0x0018] {
+    let mut sg = Vec::with_capacity(12);
+    put_u16(&mut sg, 10);
+    // Chrome 131+ group list including hybrid PQ X25519MLKEM768 (0x11ec)
+    for g in [g_grp, 0x11ec, 0x001d, 0x0017, 0x0018] {
         put_u16(&mut sg, g);
     }
     exts.push((0x000a, sg)); // supported_groups
@@ -238,7 +239,7 @@ pub fn build_client_hello_for(cfg: &CamoCfg, ts: u64, sni: &str) -> Vec<u8> {
     exts.push((0x002b, sv)); // supported_versions
 
     exts.push((0x001b, vec![2, 0, 2])); // compress_certificate (brotli)
-    exts.push((0x4469, vec![0x00, 0x03, 0x02, b'h', b'2'])); // ALPS (h2)
+    exts.push((0x44cd, vec![0x00, 0x03, 0x02, b'h', b'2'])); // ALPS_NEW (Chrome 131+ h2)
 
     // Permute non-GREASE extensions like modern Chromium/BoringSSL
     shuffle_exts(&mut exts);

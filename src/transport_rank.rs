@@ -28,6 +28,9 @@ pub enum Kind {
     Wss,
     Tcp,
     Sbsx,
+    Zalzal,
+    Shabnam,
+    Sangar,
 }
 
 impl Kind {
@@ -38,6 +41,9 @@ impl Kind {
             Kind::Wss => "wss",
             Kind::Tcp => "tcp",
             Kind::Sbsx => "sbsx",
+            Kind::Zalzal => "zalzal",
+            Kind::Shabnam => "shabnam",
+            Kind::Sangar => "sangar",
         }
     }
 }

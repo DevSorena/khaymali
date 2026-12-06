@@ -78,6 +78,7 @@ impl EpochKeyRing {
 pub enum CoverHeaderMode {
     QuicShort,
     StunLike,
+    Dtls13AppData,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +96,12 @@ impl PolyFrame {
         match self.mode {
             CoverHeaderMode::QuicShort => 9,
             CoverHeaderMode::StunLike => 20,
+            CoverHeaderMode::Dtls13AppData => 13,
         }
+    }
+
+    fn stun_len_mask(&self) -> u32 {
+        u32::from_be_bytes([self.cid[0], self.cid[1], self.cid[2], self.cid[3]]) ^ 0x5A3C_96F1
     }
 
     pub fn wrap_into(&self, payload: &[u8], out: &mut Vec<u8>) {
@@ -103,24 +109,40 @@ impl PolyFrame {
         match self.mode {
             CoverHeaderMode::QuicShort => {
                 out.reserve(9 + payload.len());
-                out.push(0x43);
+                // RFC 9000 Short Header: fixed bit 0x40 set, remaining 6 bits randomized per packet
+                let r = crate::util::rand_bytes::<1>()[0];
+                out.push(0x40 | (r & 0x3F));
                 out.extend_from_slice(&self.cid);
                 out.extend_from_slice(payload);
             }
             CoverHeaderMode::StunLike => {
-                out.reserve(20 + payload.len());
+                let pad = (4 - (payload.len() % 4)) % 4;
+                let total_attr = (payload.len() + pad).min(u16::MAX as usize) as u16;
+                let masked_len = (payload.len() as u32) ^ self.stun_len_mask();
+                out.reserve(20 + payload.len() + pad);
                 out.extend_from_slice(&0x0001u16.to_be_bytes());
-                out.extend_from_slice(&(payload.len().min(u16::MAX as usize) as u16).to_be_bytes());
+                out.extend_from_slice(&total_attr.to_be_bytes());
                 out.extend_from_slice(&0x2112_A442u32.to_be_bytes());
                 out.extend_from_slice(&self.cid);
-                out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+                out.extend_from_slice(&masked_len.to_be_bytes());
+                out.extend_from_slice(payload);
+                for _ in 0..pad {
+                    out.push(0);
+                }
+            }
+            CoverHeaderMode::Dtls13AppData => {
+                // RFC 6347 / DTLS 1.2/1.3 AppData record: 0x17 0xfe 0xfd + 8B epoch/seq(cid) + 2B len
+                out.reserve(13 + payload.len());
+                out.extend_from_slice(&[0x17, 0xFE, 0xFD]);
+                out.extend_from_slice(&self.cid);
+                out.extend_from_slice(&(payload.len().min(u16::MAX as usize) as u16).to_be_bytes());
                 out.extend_from_slice(payload);
             }
         }
     }
 
     pub fn wrap(&self, payload: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.overhead() + payload.len());
+        let mut out = Vec::with_capacity(self.overhead() + payload.len() + 3);
         self.wrap_into(payload, &mut out);
         out
     }
@@ -142,7 +164,22 @@ impl PolyFrame {
                     return None;
                 }
                 let inner = &wire[20..];
-                let declared = u32::from_be_bytes([wire[16], wire[17], wire[18], wire[19]]) as usize;
+                let raw_word = u32::from_be_bytes([wire[16], wire[17], wire[18], wire[19]]);
+                let declared = (raw_word ^ self.stun_len_mask()) as usize;
+                if declared > inner.len() || inner.len() - declared > 3 {
+                    return None;
+                }
+                Some(&inner[..declared])
+            }
+            CoverHeaderMode::Dtls13AppData => {
+                if wire.len() < 13
+                    || wire[0..3] != [0x17, 0xFE, 0xFD]
+                    || wire[3..11] != self.cid
+                {
+                    return None;
+                }
+                let declared = u16::from_be_bytes([wire[11], wire[12]]) as usize;
+                let inner = &wire[13..];
                 if declared != inner.len() {
                     return None;
                 }

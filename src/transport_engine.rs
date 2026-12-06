@@ -39,6 +39,9 @@ pub enum CarrierKind {
     Ark,
     Beacon,
     Wave,
+    Zalzal,
+    Shabnam,
+    Sangar,
 }
 
 impl CarrierKind {
@@ -67,6 +70,9 @@ impl CarrierKind {
             CarrierKind::Ark => "ark",
             CarrierKind::Beacon => "beacon",
             CarrierKind::Wave => "wave",
+            CarrierKind::Zalzal => "zalzal",
+            CarrierKind::Shabnam => "shabnam",
+            CarrierKind::Sangar => "sangar",
         }
     }
 
@@ -95,6 +101,9 @@ impl CarrierKind {
             "ark" | "dtn" => Some(CarrierKind::Ark),
             "beacon" | "dns-beacon" => Some(CarrierKind::Beacon),
             "wave" | "wave-mesh" => Some(CarrierKind::Wave),
+            "zalzal" | "rlnc" | "entangled" => Some(CarrierKind::Zalzal),
+            "shabnam" | "0rtt" | "stateless" => Some(CarrierKind::Shabnam),
+            "sangar" | "baton" | "markov" => Some(CarrierKind::Sangar),
             _ => None,
         }
     }
@@ -281,6 +290,9 @@ impl TransportRegistry {
             (CarrierKind::Ark,        false, true,  true,   1024, 86.0, 0.99, 0.05, 0.92),
             (CarrierKind::Beacon,     false, true,  false,    96, 84.0, 0.90, 0.05, 0.95),
             (CarrierKind::Wave,       true,  true,  true,   1080, 90.0, 0.94, 0.18, 0.93),
+            (CarrierKind::Zalzal,     true,  true,  true,    960, 96.5, 0.99, 0.18, 0.98),
+            (CarrierKind::Shabnam,    true,  true,  false,  1040, 95.5, 0.80, 0.20, 0.99),
+            (CarrierKind::Sangar,     true,  true,  false, 12288, 97.5, 0.35, 0.35, 0.99),
         ];
 
         for &(kind, mux, mig, fec, mtu, pref, loss_r, rtt_s, cens) in profiles {
@@ -762,7 +774,7 @@ mod tests {
 
         let chosen = reg.select_best(Instant::now());
         assert!(
-            matches!(chosen, CarrierKind::WssCamo | CarrierKind::TcpCamo),
+            matches!(chosen, CarrierKind::WssCamo | CarrierKind::TcpCamo | CarrierKind::Sangar),
             "Camouflage carriers must be preferred under high censor pressure"
         );
     }

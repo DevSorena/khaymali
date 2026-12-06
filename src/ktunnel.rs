@@ -85,14 +85,30 @@ pub fn encode_ktunnel_record(
     if payload.len() > MAX_KTUN_PAYLOAD {
         bail!("ktunnel payload {} exceeds max {}", payload.len(), MAX_KTUN_PAYLOAD);
     }
-    let rec_len = KTUN_MUX_HDR_LEN + payload.len();
+    // Anti-ML padding on small interactive records (keeping total <= MAX_KTUN_PAYLOAD)
+    let max_pad = if mux_flags == FLAG_DATA && payload.len() < 512 {
+        (MAX_KTUN_PAYLOAD - payload.len()).min(48)
+    } else {
+        0
+    };
+    let pad_len: usize = if max_pad > 0 {
+        (rand_bytes::<1>()[0] as usize) % (max_pad + 1)
+    } else {
+        0
+    };
+    let rec_len = KTUN_MUX_HDR_LEN + payload.len() + pad_len;
     let mut wire = Vec::with_capacity(TLS_RECORD_HDR_LEN + rec_len);
     wire.extend_from_slice(&[0x17, 0x03, 0x03]);
     wire.extend_from_slice(&(rec_len as u16).to_be_bytes());
     wire.extend_from_slice(&flow_id.to_be_bytes());
     wire.push(mux_flags);
-    wire.push(0); // pad_len
+    wire.push(pad_len as u8);
     wire.extend_from_slice(payload);
+    if pad_len > 0 {
+        let mut pad = vec![0u8; pad_len];
+        crate::util::fill_random(&mut pad);
+        wire.extend_from_slice(&pad);
+    }
 
     // Mask [stream_id..end] matching `fast_obfuscate_payload(&tlsh->stream_id, ...)` in k_tcpmux.c
     apply_keyed_mask(key, flow_id, seq, &mut wire[TLS_RECORD_HDR_LEN..]);
@@ -157,24 +173,44 @@ pub async fn connect(
     let session_id = u64::from_be_bytes(rand_bytes::<8>());
     let key_vec = key.to_vec();
 
-    let mut subflows = Vec::with_capacity(n_flows);
+    // Dial subflows concurrently with randomized anti-fingerprint stagger (15..75 ms)
+    let mut handles = Vec::with_capacity(n_flows);
     for idx in 0..n_flows {
-        let mut tcp = timeout(connect_timeout, TcpStream::connect(addr))
+        let addr_c = addr.to_string();
+        let key_c = key_vec.clone();
+        let stagger_ms = if idx == 0 {
+            0u64
+        } else {
+            15 + ((rand_bytes::<1>()[0] as u64) % 60) * (idx as u64).min(3)
+        };
+        handles.push(tokio::spawn(async move {
+            if stagger_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(stagger_ms)).await;
+            }
+            let mut tcp = timeout(
+                connect_timeout,
+                crate::util::connect_race(&addr_c, Duration::from_millis(250)),
+            )
             .await
-            .with_context(|| format!("ktunnel connect timeout ({addr} flow {idx})"))??;
-        link::tune(&tcp);
+            .with_context(|| format!("ktunnel connect timeout ({addr_c} flow {idx})"))??;
+            link::tune(&tcp);
 
-        // Send authenticated subflow HELLO inside TLS 1.3 record (seq = 0)
-        let mut hello_payload = Vec::with_capacity(28);
-        hello_payload.extend_from_slice(&session_id.to_be_bytes());
-        hello_payload.extend_from_slice(&(idx as u16).to_be_bytes());
-        hello_payload.extend_from_slice(&(n_flows as u16).to_be_bytes());
-        hello_payload.extend_from_slice(&compute_hello_mac(&key_vec, session_id, idx as u16));
+            let mut hello_payload = Vec::with_capacity(28);
+            hello_payload.extend_from_slice(&session_id.to_be_bytes());
+            hello_payload.extend_from_slice(&(idx as u16).to_be_bytes());
+            hello_payload.extend_from_slice(&(n_flows as u16).to_be_bytes());
+            hello_payload.extend_from_slice(&compute_hello_mac(&key_c, session_id, idx as u16));
 
-        let wire = encode_ktunnel_record(&key_vec, idx as u16, 0, FLAG_HELLO, &hello_payload)?;
-        tcp.write_all(&wire).await?;
-        subflows.push((idx as u16, tcp));
+            let wire = encode_ktunnel_record(&key_c, idx as u16, 0, FLAG_HELLO, &hello_payload)?;
+            tcp.write_all(&wire).await?;
+            Ok::<(u16, TcpStream), anyhow::Error>((idx as u16, tcp))
+        }));
     }
+    let mut subflows = Vec::with_capacity(n_flows);
+    for h in handles {
+        subflows.push(h.await.context("ktunnel subflow join error")??);
+    }
+    subflows.sort_by_key(|(id, _)| *id);
 
     Ok(spawn_multiflow_bridge(subflows, key_vec))
 }

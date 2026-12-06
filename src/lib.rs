@@ -1,4 +1,4 @@
-//! Khaymali Tunnel v0.38.1 (Adaptive Omega + Omega Wave) — library root.
+//! Khaymali Tunnel v0.40.0 (Vanguard Wave + Sentinel + Adaptive Omega) — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
@@ -32,6 +32,14 @@ pub mod deadman_mesh;
 pub mod decoy_replay;
 pub mod covert_pulse;
 pub mod blackbox_flight;
+pub mod brownout;
+pub mod burn_clock;
+pub mod entropy_guard;
+pub mod thrash_guard;
+pub mod regime_fsm;
+pub mod sangar;
+pub mod shabnam;
+pub mod zalzal;
 pub mod bootstrap;
 pub mod bridge;
 pub mod brutal;

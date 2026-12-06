@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.37.0"
+VERSION_MGR="0.40.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
@@ -113,7 +113,7 @@ ensure_clock(){ # called by every setup
 write_unit(){ (
   local role=$1 args="" mp
   conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; return 1; }
-  unset LISTEN SBSX_LISTEN UDP_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB
+  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SANGAR_LISTEN UDP_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB
   # shellcheck disable=SC1090
   set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
@@ -121,6 +121,9 @@ write_unit(){ (
     exit)
       args="exit --listen ${LISTEN}"
       [ -n "${SBSX_LISTEN:-}" ] && args+=" --sbsx-listen ${SBSX_LISTEN}"
+      [ -n "${ZALZAL_LISTEN:-}" ] && args+=" --zalzal-listen ${ZALZAL_LISTEN}"
+      [ -n "${SHABNAM_LISTEN:-}" ] && args+=" --shabnam-listen ${SHABNAM_LISTEN}"
+      [ -n "${SANGAR_LISTEN:-}" ] && args+=" --sangar-listen ${SANGAR_LISTEN}"
       [ -n "${UDP_LISTEN:-}" ] && args+=" --udp-listen ${UDP_LISTEN}"
       [ -n "${WSS_LISTEN:-}" ] && args+=" --wss-listen ${WSS_LISTEN}"
       [ -n "${KTUNNEL_LISTEN:-}" ] && args+=" --ktunnel-listen ${KTUNNEL_LISTEN}"
@@ -157,6 +160,11 @@ StartLimitIntervalSec=0
 EnvironmentFile=$ETC/$role.env
 ${SBSX_PROFILE:+Environment=KHAYMALI_SBSX_PROFILE=${SBSX_PROFILE}}
 ${SBSX_POLICY:+Environment=KHAYMALI_SBSX_POLICY=${SBSX_POLICY}}
+${SBSX_CLOAK:+Environment=KHAYMALI_SBSX_CLOAK=${SBSX_CLOAK}}
+${ZALZAL_CLOAK:+Environment=KHAYMALI_ZALZAL_CLOAK=${ZALZAL_CLOAK}}
+${AUTO_VANGUARD:+Environment=KHAYMALI_AUTO_VANGUARD=${AUTO_VANGUARD}}
+${AUTOPILOT_BROWNOUT:+Environment=KHAYMALI_AUTOPILOT_BROWNOUT=${AUTOPILOT_BROWNOUT}}
+${AUTOPILOT_ROTATE:+Environment=KHAYMALI_AUTOPILOT_ROTATE=${AUTOPILOT_ROTATE}}
 ${MORPH_MODE:+Environment=KHAYMALI_MORPH=${MORPH_MODE}}
 ${AUTOPILOT_SPARE:+Environment=KHAYMALI_AUTOPILOT_SPARE=${AUTOPILOT_SPARE}}
 ${PADDING:+Environment=KHAYMALI_PADDING=${PADDING}}
@@ -266,11 +274,14 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   exit_spec="$ep"
   if [ "$mode" = direct ] && [ -n "$sbsx_p" ]; then
     tr="auto"
-    [ -t 0 ] && tr=$(lc "$(ask "Carrier transport [auto|sbsx|tcp]" "auto")")
+    [ -t 0 ] && tr=$(lc "$(ask "Carrier transport [auto|zalzal|shabnam|sangar|sbsx|tcp]" "auto")")
     case "$tr" in
-      sbsx) exit_spec="sbsx://${ep%:*}:$sbsx_p" ;;
-      auto) exit_spec="auto://$ep" ;;
-      *)    exit_spec="$ep" ;;
+      zalzal)  exit_spec="zalzal://${ep%:*}:$sbsx_p" ;;
+      shabnam) exit_spec="shabnam://${ep%:*}:$sbsx_p?cloak=quic" ;;
+      sangar)  exit_spec="sangar://$ep" ;;
+      sbsx)    exit_spec="sbsx://${ep%:*}:$sbsx_p" ;;
+      auto)    exit_spec="auto://$ep" ;;
+      *)       exit_spec="$ep" ;;
     esac
   fi
   write_env entry "$priv"
@@ -852,8 +863,11 @@ show_catalog(){
       "$(printf " %-14s %-13s %-11s %s" "ktunnel+mux" "spoof-wg" "ssh-bagher" "xray-reality")" \
       "$(printf " %-15s %-15s %s" "autopilot-v5" "fleet-oracle" "hot-spares")"
     box_split_row "$lw" "$rw" \
-      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "simorgh://swm" "${c_0}" "sarab://sp" "polyframe" "uep-mux")" \
-      "$(printf " %-15s %-15s %s" "censor-radar" "bandit-disk" "cusum-drift")"
+      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "zalzal://rlnc" "${c_0}" "shabnam://0r" "sangar://443" "simorgh://sw")" \
+      "$(printf " %-15s %-15s %s" "vanguard-fsm" "6d-context" "burn-clock")"
+    box_split_row "$lw" "$rw" \
+      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "sarab://split" "${c_0}" "polyframe" "uep-mux" "entropy-clk")" \
+      "$(printf " %-15s %-15s %s" "thrash-guard" "brownout" "cusum-drift")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       " ${c_R}LINUX TUNNEL MANAGER (LTM L3 + L2) . 11${c_0}" \
@@ -1216,9 +1230,12 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
   item 8 "Toggle Hot Spares"      "probe standby carriers while tunnel is up"
   item 9 "Tactical Advice"        "live MTU, MORPH, CHIRP SF, DTN & top 5"
   item 10 "Autopilot v5 Status"   "win-rates, 6h blocks, heals & bandit"
+  section "VANGUARD & SENTINEL (v0.40)"
+  item 11 "Vanguard / Omega Live" "6-regime FSM, 6D contextual learner, Sentinel"
+  item 12 "Toggle Brownout/Rotate""opt-in voluntary failover on throttle/burn"
   item 0 "Back"                   ""
   footer
-  case $(choice "[0-10]") in
+  case $(choice "[0-12]") in
     1) has_role entry || { warn "Entry role required"; pause; continue; }
        local cur; cur=$(conf_get entry AUTOPILOT)
        [ "$(lc "${cur:-off}")" = on ] && conf_set entry AUTOPILOT "off" || conf_set entry AUTOPILOT "on"
@@ -1246,40 +1263,57 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
        apply_role entry ;;
     9) "$BIN" tactical || true ;;
     10) "$BIN" autopilot || true ;;
+    11) "$BIN" vanguard || true; echo; "$BIN" sentinel || true; echo; "$BIN" omega || true ;;
+    12) has_role entry || { warn "Entry role required"; pause; continue; }
+        local bo rt
+        bo=$(lc "$(ask "Brownout voluntary failover [off|act]" "$(conf_get entry AUTOPILOT_BROWNOUT)")")
+        rt=$(lc "$(ask "Burn-Clock pre-rotation [off|on]" "$(conf_get entry AUTOPILOT_ROTATE)")")
+        [ "$bo" = act ] && conf_set entry AUTOPILOT_BROWNOUT "act" || conf_set entry AUTOPILOT_BROWNOUT ""
+        [ "$rt" = on ] && conf_set entry AUTOPILOT_ROTATE "on" || conf_set entry AUTOPILOT_ROTATE ""
+        apply_role entry ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
-menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
+menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM / SANGAR)"
   section "SERVER & CLIENT PATHS"
-  item 1 "Exit SBS-X / Multi-Listen" "configure --sbsx-listen, udp, wss, ktunnel"
-  item 2 "Entry SBS-X / Auto URI"    "auto://, sbsx://P1:PORT, or sbsx://P1+P2"
+  item 1 "Exit Multi-Carrier Listen" "sbsx, zalzal, shabnam, sangar, udp, wss, ktunnel"
+  item 2 "Entry Carrier / Auto URI"  "zalzal://, shabnam://, sangar://, sbsx://, auto://"
   item 3 "Add Failover Exit URI"     "append backup carrier to Entry exit pool"
   section "RADIO & ANTI-DPI TUNING"
   item 4 "Switch SBS-X Profile"      "wisp | stealth | rf | blackout"
   item 5 "Side-by-Side Policy"       "parity (cross-path) | duplicate | single"
+  item 9 "Cloak & Auto-Vanguard"     "toggle entropy cloak & v0.40 auto:// dialing"
   section "LIVE TELEMETRY"
   item 6 "Live SBS-X & Rank Stats"   "RS-FEC, cross-path, roam, rank scores"
   item 7 "Registered Transports"     "carrier capabilities & learned bias"
   item 8 "Omega FEC & Radio Bench"   "BARAN + FNT + KAVIR + SIMORGH + MORPH + RADIO"
   item 0 "Back"                      ""
   footer
-  case $(choice "[0-8]") in
+  case $(choice "[0-9]") in
     1) has_role exit || { warn "Exit role not configured"; pause; continue; }
-       local sp up wp kp
+       local sp zp shp sgp up wp kp
        sp=$(ask "SBS-X UDP listen port (blank=off)" "$(conf_get exit SBSX_LISTEN | cut -d: -f2)")
+       zp=$(ask "ZALZAL (GF256 RLNC) UDP port (blank=off)" "$(conf_get exit ZALZAL_LISTEN | cut -d: -f2)")
+       shp=$(ask "SHABNAM (0-RTT asymmetric) UDP port (blank=off)" "$(conf_get exit SHABNAM_LISTEN | cut -d: -f2)")
+       sgp=$(ask "SANGAR (TCP-443 baton/Markov) TCP port (blank=off)" "$(conf_get exit SANGAR_LISTEN | cut -d: -f2)")
        up=$(ask "UDP+FEC listen port (blank=off)" "$(conf_get exit UDP_LISTEN | cut -d: -f2)")
        wp=$(ask "WSS listen port (blank=off)" "$(conf_get exit WSS_LISTEN | cut -d: -f2)")
        kp=$(ask "Ktunnel listen port (blank=off)" "$(conf_get exit KTUNNEL_LISTEN | cut -d: -f2)")
        [ -n "$sp" ] && { conf_set exit SBSX_LISTEN "0.0.0.0:$sp"; open_port "$sp/udp"; } || conf_set exit SBSX_LISTEN ""
+       [ -n "$zp" ] && { conf_set exit ZALZAL_LISTEN "0.0.0.0:$zp"; open_port "$zp/udp"; } || conf_set exit ZALZAL_LISTEN ""
+       [ -n "$shp" ] && { conf_set exit SHABNAM_LISTEN "0.0.0.0:$shp"; open_port "$shp/udp"; } || conf_set exit SHABNAM_LISTEN ""
+       [ -n "$sgp" ] && { conf_set exit SANGAR_LISTEN "0.0.0.0:$sgp"; open_port "$sgp/tcp"; } || conf_set exit SANGAR_LISTEN ""
        [ -n "$up" ] && { conf_set exit UDP_LISTEN "0.0.0.0:$up"; open_port "$up/udp"; } || conf_set exit UDP_LISTEN ""
        [ -n "$wp" ] && { conf_set exit WSS_LISTEN "0.0.0.0:$wp"; open_port "$wp/tcp"; } || conf_set exit WSS_LISTEN ""
        [ -n "$kp" ] && { conf_set exit KTUNNEL_LISTEN "0.0.0.0:$kp"; open_port "$kp/tcp"; } || conf_set exit KTUNNEL_LISTEN ""
        apply_role exit ;;
     2) has_role entry || { warn "Entry role not configured"; pause; continue; }
        echo "  Examples:"
-       echo "    auto://1.2.3.4:443                  (SBS-X + rank + fallback)"
-       echo "    sbsx://1.2.3.4:4443                 (direct SBS-X radio/stealth)"
-       echo "    sbsx://1.2.3.4:4443+5.6.7.8:4443    (Side-by-Side dual-path)"
+       echo "    zalzal://1.2.3.4:4444+5.6.7.8:4444  (GF256 multi-lane RLNC + cloak)"
+       echo "    shabnam://1.2.3.4:4445?cloak=rtp    (0-RTT stateless QUIC/RTP/DNS)"
+       echo "    sangar://1.2.3.4:8443               (TCP-443 anti-guillotine Markov)"
+       echo "    sbsx://1.2.3.4:4443+5.6.7.8:4443    (SBS-X Side-by-Side dual-path)"
+       echo "    auto://1.2.3.4:443                  (smart ranked auto-failover)"
        local ex; ex=$(ask "Entry EXIT URI" "$(conf_get entry EXIT)")
        [ -n "$ex" ] && { conf_set entry EXIT "$ex"; apply_role entry; } ;;
     3) has_role entry || { warn "Entry role not configured"; pause; continue; }
@@ -1308,6 +1342,14 @@ menu_sbsx(){ while true; do header "SBS-X Radio & Hostile-Network Transport"
        done ;;
     7) "$BIN" transports || true ;;
     8) "$BIN" fec-bench || true ;;
+    9) local r sc zc av; r=$(role_pick) || { pause; continue; }
+       sc=$(lc "$(ask "SBS-X entropy cover cloak [off|on]" "$(conf_get "$r" SBSX_CLOAK)")")
+       zc=$(lc "$(ask "ZALZAL entropy cover cloak [on|off]" "$(conf_get "$r" ZALZAL_CLOAK)")")
+       av=$(lc "$(ask "Enable Zalzal/Shabnam/Sangar in auto:// [off|on]" "$(conf_get "$r" AUTO_VANGUARD)")")
+       [ "$sc" = on ] && conf_set "$r" SBSX_CLOAK "on" || conf_set "$r" SBSX_CLOAK ""
+       [ "$zc" = off ] && conf_set "$r" ZALZAL_CLOAK "off" || conf_set "$r" ZALZAL_CLOAK "on"
+       [ "$av" = on ] && conf_set "$r" AUTO_VANGUARD "on" || conf_set "$r" AUTO_VANGUARD ""
+       apply_role "$r" ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 

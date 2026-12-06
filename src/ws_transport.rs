@@ -32,7 +32,29 @@ const WS_GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HTTP_HDR: usize = 8192;
 const MAX_WS_FRAME: usize = 64 * 1024;
 const WS_CHUNK: usize = 16 * 1024;
-const DEFAULT_WS_PATH: &str = "/ws/tunnel";
+const STEALTH_WS_PATHS: &[&str] = &[
+    "/api/v2/stream",
+    "/realtime/events",
+    "/socket.io/?EIO=4&transport=websocket",
+    "/v1/connect",
+    "/graphql",
+];
+
+fn pick_stealth_ws_path(nonce: &[u8; 16]) -> &'static str {
+    STEALTH_WS_PATHS[(nonce[0] as usize) % STEALTH_WS_PATHS.len()]
+}
+
+fn extract_ws_auth<'a>(req: &'a str) -> Option<&'a str> {
+    if let Some(proto) = find_header(req, "Sec-WebSocket-Protocol") {
+        for item in proto.split(',') {
+            let t = item.trim();
+            if let Some(tag) = t.strip_prefix("sync.") {
+                return Some(tag);
+            }
+        }
+    }
+    find_header(req, "X-Khaymali-Auth")
+}
 
 /// Pure-Rust SHA-1 (FIPS 180-4) strictly for RFC 6455 `Sec-WebSocket-Accept`.
 pub fn sha1_digest(input: &[u8]) -> [u8; 20] {
@@ -355,17 +377,22 @@ pub async fn client_upgrade(
     let ws_key = b64_encode(&nonce);
     let expected_accept = ws_accept_key(&ws_key);
 
+    let ws_path = pick_stealth_ws_path(&nonce);
     let mut req = format!(
-        "GET {DEFAULT_WS_PATH} HTTP/1.1\r\n\
+        "GET {ws_path} HTTP/1.1\r\n\
          Host: {host_hdr}\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
+         Origin: https://{host_hdr}\r\n\
+         User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n\
+         Pragma: no-cache\r\n\
+         Cache-Control: no-cache\r\n\
          Sec-WebSocket-Key: {ws_key}\r\n\
          Sec-WebSocket-Version: 13\r\n"
     );
     if !auth_key.is_empty() {
         let tag = compute_auth_tag(auth_key, &ws_key);
-        req.push_str(&format!("X-Khaymali-Auth: {tag}\r\n"));
+        req.push_str(&format!("Sec-WebSocket-Protocol: chat, sync.{tag}\r\n"));
     }
     req.push_str("\r\n");
 
@@ -394,8 +421,9 @@ pub async fn server_upgrade(
     let req = read_http_headers(&mut stream).await?;
     let ws_key = find_header(&req, "Sec-WebSocket-Key")
         .context("missing Sec-WebSocket-Key")?;
+    let used_subproto = find_header(&req, "Sec-WebSocket-Protocol").is_some();
     if !auth_key.is_empty() {
-        let provided = find_header(&req, "X-Khaymali-Auth").unwrap_or("");
+        let provided = extract_ws_auth(&req).unwrap_or("");
         let expected = compute_auth_tag(auth_key, ws_key);
         if !ct_eq(provided.as_bytes(), expected.as_bytes()) {
             let _ = stream
@@ -405,11 +433,17 @@ pub async fn server_upgrade(
         }
     }
     let accept = ws_accept_key(ws_key);
+    let proto_line = if used_subproto {
+        "Sec-WebSocket-Protocol: chat\r\n"
+    } else {
+        ""
+    };
     let resp = format!(
         "HTTP/1.1 101 Switching Protocols\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
-         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+         Sec-WebSocket-Accept: {accept}\r\n\
+         {proto_line}\r\n"
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.flush().await?;
@@ -422,7 +456,7 @@ pub async fn connect_ws(
     connect_timeout: Duration,
 ) -> Result<BoxRw> {
     let clean = addr.strip_prefix("ws://").unwrap_or(addr);
-    let tcp = timeout(connect_timeout, TcpStream::connect(clean)).await??;
+    let tcp = timeout(connect_timeout, crate::util::connect_race(clean, std::time::Duration::from_millis(250))).await??;
     link::tune(&tcp);
     timeout(connect_timeout, client_upgrade(Box::new(tcp), clean, auth_key, false)).await?
 }

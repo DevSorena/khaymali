@@ -1,11 +1,14 @@
 //! Brain (مغز): one place that owns what all adaptive learners know and where it is saved.
 //!
-//! v0.38.0 (Adaptive Omega) integrates:
+//! v0.39.0 (Adaptive Omega + Sentinel Wave) integrates:
 //!   * v0.35 Adaptive Core: Mayfly, Cartographer, Prism (`fragpolicy`), Ladder, Caravan.
 //!   * v0.36 Adaptive Apex: Phantom-Split, Ghost-TCP, Mirage-Edge, Siphon, Drop-Box, CUSUM +
 //!     ShadowCanary, Two-World Oracle, Contextual Bandit, Swarm-IQ, 8D Causality, Arbitrator.
 //!   * v0.38 Adaptive Omega: Chrono-Hop, Spectral-Shape, Deadman-Mesh, Active-Probe Decoy Guard,
 //!     Covert-Pulse (<96B control plane), and Autopilot Flight-Recorder + Zombie Watchdog.
+//!   * v0.39 Sentinel Wave: Burn-Clock (time-to-burn survival curves per destination range),
+//!     Thrash-Guard (per-carrier circuit breaker + switch ledger) and Brownout Sentinel
+//!     (detects an up-but-strangled tunnel). All three respect the blackout memory lock.
 //!
 //! Everything persists atomically into `<state>.brain` (mode 0600, `## section` format).
 //! Without `init` nothing is persisted and every bonus is zero, preserving backward compatibility.
@@ -47,6 +50,12 @@ struct Brain {
     decoy: crate::decoy_replay::ActiveProbeGuard,
     pulse: crate::covert_pulse::PulseEngine,
     flight: crate::blackbox_flight::FlightRecorder,
+    // v0.39 Sentinel Wave subsystems
+    burn: crate::burn_clock::BurnClock,
+    thrash: crate::thrash_guard::ThrashGuard,
+    brownout: crate::brownout::BrownoutSentinel,
+    // v0.40 Vanguard Wave intelligence core
+    vanguard: crate::regime_fsm::VanguardCore,
 }
 
 static BRAIN: OnceLock<Mutex<Brain>> = OnceLock::new();
@@ -76,6 +85,10 @@ fn brain() -> &'static Mutex<Brain> {
             decoy: crate::decoy_replay::ActiveProbeGuard::new(),
             pulse: crate::covert_pulse::PulseEngine::new(),
             flight: crate::blackbox_flight::FlightRecorder::new(),
+            burn: crate::burn_clock::BurnClock::new(),
+            thrash: crate::thrash_guard::ThrashGuard::new(),
+            brownout: crate::brownout::BrownoutSentinel::new(),
+            vanguard: crate::regime_fsm::VanguardCore::new(),
         })
     })
 }
@@ -136,6 +149,7 @@ fn snapshot_text() -> String {
             b.flight.to_text(),
         )
     });
+    let (bu, th, bo, vg) = with_brain(|b| (b.burn.to_text(), b.thrash.to_text(), b.brownout.to_text(), b.vanguard.to_text()));
     compose(&[
         ("mayfly", mayfly::export_text()),
         ("cartographer", cartographer::export_text()),
@@ -154,6 +168,10 @@ fn snapshot_text() -> String {
         ("deadman", dm),
         ("decoy", dc),
         ("flight", fl),
+        ("burn", bu),
+        ("thrash", th),
+        ("brownout", bo),
+        ("vanguard", vg),
     ])
 }
 
@@ -210,6 +228,18 @@ fn apply_text(text: &str) {
         }
         if let Some(t) = sec.get("flight") {
             b.flight = crate::blackbox_flight::FlightRecorder::from_text(t);
+        }
+        if let Some(t) = sec.get("burn") {
+            b.burn = crate::burn_clock::BurnClock::from_text(t);
+        }
+        if let Some(t) = sec.get("thrash") {
+            b.thrash = crate::thrash_guard::ThrashGuard::from_text(t);
+        }
+        if let Some(t) = sec.get("brownout") {
+            b.brownout = crate::brownout::BrownoutSentinel::from_text(t);
+        }
+        if let Some(t) = sec.get("vanguard") {
+            b.vanguard = crate::regime_fsm::VanguardCore::from_text(t);
         }
     });
 }
@@ -379,7 +409,8 @@ pub fn carrier_bonus(carrier: &str) -> i64 {
         }
         (ba, pa)
     });
-    belief + ladder::carrier_bonus(tier(), carrier) + bandit_adj + posture_adj
+    let breaker_adj = with_brain(|b| b.thrash.rank_penalty(carrier, crate::util::now_unix()));
+    belief + ladder::carrier_bonus(tier(), carrier) + bandit_adj + posture_adj + breaker_adj
 }
 
 pub fn observe_zones(
@@ -489,6 +520,156 @@ pub fn omega_tick(
         save_now();
     }
     alerts
+}
+
+// ---------------------------------------------------------------------------------------------
+// v0.39 Sentinel Wave: Burn-Clock, Thrash-Guard and Brownout Sentinel entry points for the autopilot.
+// Learning (never the read-only ranking nudges) is skipped while the blackout memory lock is on:
+// a session that ends because the whole network went dark says nothing about the endpoint.
+// ---------------------------------------------------------------------------------------------
+
+fn learning_frozen(b: &Brain) -> bool {
+    b.world.intl_memory_frozen() || b.deadman.intl_memory_locked
+}
+
+/// A session on `addr` started working: start its Burn-Clock.
+pub fn burn_start(addr: &str, now: u64) {
+    let (_, _, range) = probe_tuple(addr);
+    with_brain(|b| {
+        if learning_frozen(b) {
+            return;
+        }
+        b.burn.session_started(&range, now);
+    });
+}
+
+/// The session on `addr` ended at `at`. `burned` = the path was cut by the network (not by us);
+/// during a blackout it is recorded as a plain (censored) end. Returns the lifetime in seconds.
+pub fn burn_end(addr: &str, at: u64, burned: bool) -> Option<u64> {
+    let (_, _, range) = probe_tuple(addr);
+    with_brain(|b| {
+        let burned = burned && !learning_frozen(b);
+        let cause = if burned { crate::burn_clock::EndCause::Burned } else { crate::burn_clock::EndCause::Graceful };
+        let life = b.burn.session_ended(&range, at, cause);
+        if let Some(l) = life {
+            b.flight.record(
+                at,
+                "burn_clock",
+                if burned { "burned" } else { "ended" },
+                &format!("range={range} lived={l}s"),
+            );
+        }
+        life
+    })
+}
+
+/// Autopilot ranking nudge (`<= 0`) for an endpoint whose range tends to get burned.
+pub fn burn_bonus(addr: &str, now: u64) -> i64 {
+    let (_, _, range) = probe_tuple(addr);
+    with_brain(|b| b.burn.rank_bonus(&range, now))
+}
+
+/// True when the running session on `addr` is old enough that moving on early is wiser.
+pub fn burn_should_rotate(addr: &str, now: u64) -> bool {
+    let (_, _, range) = probe_tuple(addr);
+    with_brain(|b| b.burn.should_rotate(&range, now))
+}
+
+/// A use of `carrier` failed (Thrash-Guard). Returns a message when its breaker opens.
+pub fn thrash_failure(carrier: &str, now: u64) -> Option<String> {
+    with_brain(|b| {
+        if learning_frozen(b) {
+            return None;
+        }
+        let r = u32::from_be_bytes(crate::util::rand_bytes::<4>());
+        let msg = b.thrash.record_failure(carrier, now, r);
+        if let Some(m) = &msg {
+            b.flight.record(now, "thrash_guard", "breaker_open", m);
+        }
+        msg
+    })
+}
+
+/// A use of `carrier` worked (Thrash-Guard). Returns a message when its breaker closes.
+pub fn thrash_success(carrier: &str, now: u64) -> Option<String> {
+    with_brain(|b| {
+        let msg = b.thrash.record_success(carrier);
+        if let Some(m) = &msg {
+            b.flight.record(now, "thrash_guard", "breaker_closed", m);
+        }
+        msg
+    })
+}
+
+/// Remember that the autopilot switched carrier at `now`.
+pub fn thrash_note_switch(now: u64) {
+    with_brain(|b| b.thrash.note_switch(now));
+}
+
+/// May the autopilot make a *voluntary* switch now (hourly budget and dwell time)?
+pub fn thrash_switch_ok(now: u64, min_dwell_secs: u64) -> bool {
+    with_brain(|b| b.thrash.switch_budget_ok(now) && b.thrash.dwell_ok(now, min_dwell_secs))
+}
+
+/// Feed one tick of link telemetry to the Brownout Sentinel; returns a message on a state change.
+pub fn brownout_observe(t: crate::brownout::Tick, now: u64) -> Option<String> {
+    with_brain(|b| {
+        let msg = b.brownout.observe(&t, now);
+        if let Some(m) = &msg {
+            b.flight.record(now, "brownout", "transition", m);
+        }
+        msg
+    })
+}
+
+/// Seconds the tunnel has been `Strangled` (0 when it is not).
+pub fn brownout_strangled_secs(now: u64) -> u64 {
+    with_brain(|b| b.brownout.strangled_secs(now))
+}
+
+pub fn with_burn<R>(f: impl FnOnce(&mut crate::burn_clock::BurnClock) -> R) -> R {
+    with_brain(|b| f(&mut b.burn))
+}
+
+pub fn with_thrash<R>(f: impl FnOnce(&mut crate::thrash_guard::ThrashGuard) -> R) -> R {
+    with_brain(|b| f(&mut b.thrash))
+}
+
+pub fn with_brownout<R>(f: impl FnOnce(&mut crate::brownout::BrownoutSentinel) -> R) -> R {
+    with_brain(|b| f(&mut b.brownout))
+}
+
+// ---------- v0.40 Vanguard Wave (Regime FSM + 6D Contextual Learner) ----------
+
+pub fn vanguard_tick(snap: &crate::regime_fsm::TelemetrySnapshot, now: u64) -> Option<String> {
+    let msg = with_brain(|b| {
+        let m = b.vanguard.observe_tick(snap, now);
+        if let Some(ref s) = m {
+            b.flight.record(now, "vanguard", "regime_shift", s);
+        }
+        m
+    });
+    if msg.is_some() {
+        save_now();
+    }
+    msg
+}
+
+pub fn vanguard_outcome(carrier: &str, snap: &crate::regime_fsm::TelemetrySnapshot, reward: f64, now: u64) {
+    with_brain(|b| {
+        if !learning_frozen(b) {
+            b.vanguard.observe_outcome(carrier, snap, reward, now);
+        }
+    });
+    save_now();
+}
+
+pub fn vanguard_bonus(carrier: &str) -> i64 {
+    with_brain(|b| b.vanguard.carrier_bonus(carrier))
+}
+
+pub fn with_vanguard<R>(f: impl FnOnce(&mut crate::regime_fsm::VanguardCore) -> R) -> R {
+    with_brain(|b| f(&mut b.vanguard))
 }
 
 pub fn with_siphon<R>(f: impl FnOnce(&mut crate::siphon::SiphonStriper) -> R) -> R {
@@ -634,6 +815,25 @@ fn render(sec: &HashMap<String, String>, now: u64) -> String {
         let fl = crate::blackbox_flight::FlightRecorder::from_text(t);
         o.push_str(&format!("  {}\n", fl.status()));
     }
+    if let Some(t) = sec.get("burn") {
+        let bc = crate::burn_clock::BurnClock::from_text(t);
+        if !bc.is_empty() {
+            o.push_str(&format!("  {}\n", bc.status()));
+            o.push_str(&bc.report(now));
+        }
+    }
+    if let Some(t) = sec.get("thrash") {
+        let tg = crate::thrash_guard::ThrashGuard::from_text(t);
+        o.push_str(&format!("  {}\n", tg.status(now)));
+    }
+    if let Some(t) = sec.get("brownout") {
+        let bo = crate::brownout::BrownoutSentinel::from_text(t);
+        o.push_str(&format!("  {}\n", bo.status(now)));
+    }
+    if let Some(t) = sec.get("vanguard") {
+        let vg = crate::regime_fsm::VanguardCore::from_text(t);
+        o.push_str(&format!("  {}\n", vg.status()));
+    }
     o
 }
 
@@ -657,7 +857,7 @@ pub fn apex_status_text(state_path: Option<&str>) -> String {
         init(Some(sp));
     }
     let now = crate::util::now_unix();
-    let mut o = String::from("=== Khaymali v0.38.0 Adaptive Omega ===\n");
+    let mut o = String::from("=== Khaymali v0.40.0 Vanguard Wave + Sentinel + Adaptive Omega ===\n");
     if let Some(sp) = state_path {
         let saved = status_from_file(sp);
         if !saved.is_empty() {
@@ -681,6 +881,10 @@ pub fn apex_status_text(state_path: Option<&str>) -> String {
         o.push_str(&format!("  {}\n", b.decoy.status(now)));
         o.push_str(&format!("  {}\n", b.pulse.status()));
         o.push_str(&format!("  {}\n", b.dropbox.status()));
+        o.push_str(&format!("  {}\n", b.burn.status()));
+        o.push_str(&format!("  {}\n", b.thrash.status(now)));
+        o.push_str(&format!("  {}\n", b.brownout.status(now)));
+        o.push_str(&format!("  {}\n", b.vanguard.status()));
         o.push_str(&format!("  {}\n", b.flight.status()));
     });
     o
@@ -754,7 +958,8 @@ mod tests {
     #[test]
     fn omega_status_and_flight_report_include_v38_subsystems() {
         let st = omega_status_text(None);
-        assert!(st.contains("v0.38.0 Adaptive Omega"));
+        assert!(st.contains("v0.40.0 Vanguard Wave"));
+        assert!(st.contains("vanguard:"));
         assert!(st.contains("chrono_hop:"));
         assert!(st.contains("spectral:"));
         assert!(st.contains("deadman:"));
@@ -762,5 +967,8 @@ mod tests {
         assert!(st.contains("decoy_guard:"));
         assert!(st.contains("covert_pulse:"));
         assert!(st.contains("flight:"));
+        assert!(st.contains("burn_clock:"));
+        assert!(st.contains("thrash_guard:"));
+        assert!(st.contains("brownout:"));
     }
 }

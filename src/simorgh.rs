@@ -26,6 +26,8 @@ pub const TELEPORT_MAGIC: &[u8; 4] = b"KTP1";
 const TELEPORT_BODY_LEN: usize = 44; // 4 + 16 + 4 + 8 + 8 + 1 + 1 + 2
 const TELEPORT_TAG_LEN: usize = 16;
 pub const TELEPORT_WIRE_LEN: usize = TELEPORT_BODY_LEN + TELEPORT_TAG_LEN; // 60 bytes
+pub const TELEPORT_V2_NONCE_LEN: usize = 8;
+pub const TELEPORT_V2_WIRE_LEN: usize = TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN + TELEPORT_TAG_LEN; // 68 bytes
 
 const COVER_MARKER: &[u8] = b"POST /api/v2/sync HTTP/1.1\r\nHost: cdn.edge-static.net\r\nContent-Type: application/octet-stream\r\nX-Req: ";
 const COVER_SEP: &[u8] = b"\r\n\r\n";
@@ -313,6 +315,79 @@ impl TeleportSyncFrame {
             epoch,
             last_rx_seq,
             sack_bitmap,
+            target_family: body[40],
+            flags: body[41],
+            nonce: [body[42], body[43]],
+        })
+    }
+
+    fn v2_keystream(session_key: &[u8], nonce: &[u8; TELEPORT_V2_NONCE_LEN]) -> [u8; TELEPORT_BODY_LEN] {
+        let b0 = hmac_sha256(session_key, &[b"khaymali/simorgh/tp-v2-ks/0", nonce]);
+        let b1 = hmac_sha256(session_key, &[b"khaymali/simorgh/tp-v2-ks/1", nonce]);
+        let mut out = [0u8; TELEPORT_BODY_LEN];
+        out[..32].copy_from_slice(&b0);
+        out[32..].copy_from_slice(&b1[..TELEPORT_BODY_LEN - 32]);
+        out
+    }
+
+    /// v0.40 stealth encoding: encrypts entire body (including internal magic) under per-packet
+    /// 8-byte nonce so zero static `KTP1` bytes ever appear on the wire.
+    pub fn seal_v2(&self, session_key: &[u8]) -> [u8; TELEPORT_V2_WIRE_LEN] {
+        let nonce = rand_bytes::<TELEPORT_V2_NONCE_LEN>();
+        let mut body = [0u8; TELEPORT_BODY_LEN];
+        body[0..4].copy_from_slice(TELEPORT_MAGIC);
+        body[4..20].copy_from_slice(&self.session_id);
+        body[20..24].copy_from_slice(&self.epoch.to_be_bytes());
+        body[24..32].copy_from_slice(&self.last_rx_seq.to_be_bytes());
+        body[32..40].copy_from_slice(&self.sack_bitmap.to_be_bytes());
+        body[40] = self.target_family;
+        body[41] = self.flags;
+        body[42..44].copy_from_slice(&self.nonce);
+
+        let ks = Self::v2_keystream(session_key, &nonce);
+        for i in 0..TELEPORT_BODY_LEN {
+            body[i] ^= ks[i];
+        }
+        let tag = hmac_sha256(session_key, &[b"khaymali/simorgh/teleport/v2", &nonce, &body]);
+        let mut wire = [0u8; TELEPORT_V2_WIRE_LEN];
+        wire[..TELEPORT_V2_NONCE_LEN].copy_from_slice(&nonce);
+        wire[TELEPORT_V2_NONCE_LEN..TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN].copy_from_slice(&body);
+        wire[TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN..].copy_from_slice(&tag[..TELEPORT_TAG_LEN]);
+        wire
+    }
+
+    /// Verifies and decrypts a zero-magic 68-byte v2 teleport handoff frame.
+    pub fn open_v2(session_key: &[u8], wire: &[u8]) -> Option<Self> {
+        if wire.len() != TELEPORT_V2_WIRE_LEN {
+            return None;
+        }
+        let mut nonce = [0u8; TELEPORT_V2_NONCE_LEN];
+        nonce.copy_from_slice(&wire[..TELEPORT_V2_NONCE_LEN]);
+        let ct = &wire[TELEPORT_V2_NONCE_LEN..TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN];
+        let tag = &wire[TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN..];
+        let expected = hmac_sha256(session_key, &[b"khaymali/simorgh/teleport/v2", &nonce, ct]);
+        if !ct_eq(tag, &expected[..TELEPORT_TAG_LEN]) {
+            return None;
+        }
+        let ks = Self::v2_keystream(session_key, &nonce);
+        let mut body = [0u8; TELEPORT_BODY_LEN];
+        for i in 0..TELEPORT_BODY_LEN {
+            body[i] = ct[i] ^ ks[i];
+        }
+        if &body[0..4] != TELEPORT_MAGIC {
+            return None;
+        }
+        let mut session_id = [0u8; 16];
+        session_id.copy_from_slice(&body[4..20]);
+        Some(Self {
+            session_id,
+            epoch: u32::from_be_bytes([body[20], body[21], body[22], body[23]]),
+            last_rx_seq: u64::from_be_bytes([
+                body[24], body[25], body[26], body[27], body[28], body[29], body[30], body[31],
+            ]),
+            sack_bitmap: u64::from_be_bytes([
+                body[32], body[33], body[34], body[35], body[36], body[37], body[38], body[39],
+            ]),
             target_family: body[40],
             flags: body[41],
             nonce: [body[42], body[43]],

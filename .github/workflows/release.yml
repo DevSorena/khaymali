@@ -44,7 +44,7 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.linker }}
         run: |
           if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
-          cargo build --locked --release --target ${{ matrix.target }}
+          cargo build --locked --release --features full --target ${{ matrix.target }}
 
       - name: Smoke-test the binary (native amd64 only)
         if: matrix.name == 'linux-amd64'
@@ -54,6 +54,7 @@ jobs:
           "$B" version
           "$B" keygen | grep -q public
           "$B" transports | grep -q wss
+          "$B" transports | grep -q zalzal
 
       - name: Cross-build notice (arm64 not runtime smoke-tested on amd64 runner)
         if: matrix.name != 'linux-amd64'
@@ -109,6 +110,7 @@ jobs:
         with:
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
           generate_release_notes: true
+          make_latest: true
           files: |
             dist/*.tar.gz
             dist/*.sha256

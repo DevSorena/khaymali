@@ -1,8 +1,8 @@
 [package]
 name = "khaymali"
-version = "0.38.1"
+version = "0.40.0"
 edition = "2021"
-description = "Khaymali Tunnel v0.38.0 (Adaptive Omega) — high-performance, pure-Rust censorship-circumvention tunnel (Entry ↔ Bridge ↔ Exit) with Noise_IK, Adaptive Omega intelligence, Chrono-Hop, Spectral-Shape, Deadman-Mesh, Mirage-Edge, Siphon, session resume, adaptive FEC and cluster mesh."
+description = "Khaymali Tunnel v0.40.0 (Vanguard Wave) — high-performance, pure-Rust censorship-circumvention tunnel (Entry ↔ Bridge ↔ Exit) with Noise_IK, ZALZAL (GF256 multi-lane RLNC), SHABNAM (0-RTT stateless asymmetric cloak), SANGAR (anti-guillotine TCP-443 Markov baton relay), Vanguard Regime FSM + 6D contextual learner, Adaptive Omega, Sentinel Wave, session resume, adaptive FEC and cluster mesh."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/DevSorena/khaymali"
@@ -49,6 +49,7 @@ full = [
     "nlp",
     "autopilot",
     "session-resume",
+    "fountain-carrier",
     "experimental",
 ]
 

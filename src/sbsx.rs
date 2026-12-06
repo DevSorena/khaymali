@@ -807,9 +807,29 @@ pub fn open_frame(key: &[u8], raw: &[u8]) -> Option<(SbsxHeader, Vec<u8>)> {
 }
 
 
-/// `seal_frame` followed by the MORPH size shaping (a no-op unless `KHAYMALI_MORPH` is set).
+const SBSX_CLOAK_PREFIX_LEN: usize = 12;
+
+fn sbsx_cloak_enabled() -> bool {
+    matches!(
+        std::env::var("KHAYMALI_SBSX_CLOAK")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "on" | "true" | "yes"
+    )
+}
+
+/// `seal_frame` followed by MORPH size shaping and optional `entropy_guard` printable cover
+/// prefix (`KHAYMALI_SBSX_CLOAK=on`) to exempt first-flight datagrams from entropy firewalls.
 pub fn seal_wire(key: &[u8], hdr: &SbsxHeader, plaintext: &[u8], pad_max: usize) -> Vec<u8> {
-    crate::morph::wrap_frame(key, seal_frame(key, hdr, plaintext, pad_max))
+    let morphed = crate::morph::wrap_frame(key, seal_frame(key, hdr, plaintext, pad_max));
+    if sbsx_cloak_enabled() {
+        let salt_u64 = ((hdr.session_id as u64) << 32) ^ (hdr.burst_id as u64) ^ (hdr.shard_idx as u64);
+        crate::entropy_guard::with_cover_prefix(key, salt_u64, SBSX_CLOAK_PREFIX_LEN, &morphed)
+    } else {
+        morphed
+    }
 }
 
 /// Which form the last successfully opened datagram had. A peer that morphs keeps morphing, so
@@ -822,6 +842,17 @@ static LAST_OPEN_WAS_MORPH: std::sync::atomic::AtomicBool = std::sync::atomic::A
 /// Per-session `open_wire` variant avoiding global hint contention on multi-client Exits
 /// where some peers enable MORPH and others send plain SBS-X frames.
 pub fn open_wire_with_hint(key: &[u8], raw: &[u8], morph_hint: &mut bool) -> Option<(SbsxHeader, Vec<u8>)> {
+    // Transparently unwrap optional 12-byte printable entropy-guard cover prefix if present
+    if raw.len() > SBSX_CLOAK_PREFIX_LEN
+        && raw[..SBSX_CLOAK_PREFIX_LEN].iter().all(|&b| (0x20..=0x7E).contains(&b))
+    {
+        let stripped = &raw[SBSX_CLOAK_PREFIX_LEN..];
+        if let Some(r) = open_frame(key, stripped)
+            .or_else(|| crate::morph::unwrap(key, stripped).and_then(|inner| open_frame(key, inner)))
+        {
+            return Some(r);
+        }
+    }
     if *morph_hint {
         if let Some(r) = crate::morph::unwrap(key, raw).and_then(|inner| open_frame(key, inner)) {
             return Some(r);

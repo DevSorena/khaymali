@@ -1,5 +1,5 @@
 use khaymali::{
-    alerts, autopilot, backup, bootstrap, brain, bridge, covert_pulse, mirage_edge, siphon, spectral_shape, world_oracle, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
+    alerts, autopilot, backup, bootstrap, brain, bridge, covert_pulse, entropy_guard, mirage_edge, siphon, spectral_shape, world_oracle, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
     engines, entry, exit, fleet, forward, harsh_nlp, kani_nlp, l3, l3_wraps, link, ltm, node_cluster,
     ops_suite, pathtest, pool, rescue, revpath, setup_bundle, spoof_carrier, sshfwd, stats, sysrun,
     tgbot, transport, transport_engine, util, xray_engine,
@@ -176,7 +176,9 @@ fn usage() {
   khaymali backup run|list|verify|restore     encrypted config backups (--pass-file, --dir, --keep)
   khaymali pool status|drain|undrain|failback   multi-Exit pool control on running Entry
   khaymali autopilot [--state FILE]     show Autopilot history
-  khaymali omega | apex [--state FILE]  Adaptive Omega v0.38.0 full Brain telemetry
+  khaymali omega | apex [--state FILE]  Vanguard Wave v0.40.0 full Brain telemetry
+  khaymali vanguard [status|regime] [--state FILE]
+                                        Vanguard Regime FSM & 6D Contextual Learner (v0.40)
   khaymali flight-report [--limit N]    Autopilot Flight-Recorder Blackbox log
   khaymali chrono-slot [--epoch N]      derive current Chrono-Hop port/SNI/profile slot
   khaymali mirage status|add <URI>      manage Mirage-Edge (masque:// | media://) endpoints
@@ -185,6 +187,10 @@ fn usage() {
   khaymali siphon status|zone|add ...   configure Siphon DNS Resolver Striping pool
   khaymali ghost-plan [RANGE]           inspect Ghost-TCP post-handshake desync plan
   khaymali pulse-test [OP] [TEXT]       verify Covert-Pulse (<96B) control-plane frame
+  khaymali sentinel [status|reset-breakers] [--state FILE]
+                                        Burn-Clock / Thrash-Guard / Brownout Sentinel (v0.39)
+  khaymali entropy-check [--hex H | --file F]
+                                        lint a first flight against the fully-encrypted-traffic heuristic
   khaymali pathtest serve|run ...       end-to-end multi-carrier path test & benchmark (pt1_...)
   khaymali revpath check|fix ...        6-layer Reverse-Path Doctor & safe auto-fix
   khaymali carrier wrap|mtu|pair|swap|swap-bundle|swap-foreign-serve
@@ -530,6 +536,48 @@ sha256:     {}",
                 slot.profile_idx,
                 hex(&slot.token)
             );
+        }
+        "vanguard" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let st = brain::with_vanguard(|v| v.status());
+            println!("{st}");
+            let prio = brain::with_vanguard(|v| v.regime().carrier_priority().join(" > "));
+            println!("recommended order: {prio}");
+        }
+        "sentinel" => {
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            brain::init(Some(&path));
+            let now = util::now_unix();
+            if argv.get(1).map(|s| s.as_str()) == Some("reset-breakers") {
+                brain::with_thrash(|t| *t = khaymali::thrash_guard::ThrashGuard::new());
+                brain::with_flight(|f| f.record(now, "cli", "reset_breakers", "all carrier breakers closed"));
+                brain::save_now();
+                println!("all carrier circuit breakers reset");
+            }
+            println!("{}", brain::with_burn(|b| b.status()));
+            print!("{}", brain::with_burn(|b| b.report(now)));
+            println!("{}", brain::with_thrash(|t| t.status(now)));
+            println!("{}", brain::with_brownout(|s| s.status(now)));
+        }
+        "entropy-check" => {
+            let input: Option<Vec<u8>> = if let Some(h) = a.get("hex") {
+                Some(unhex(h.trim()).context("--hex must be valid hex")?)
+            } else if let Some(f) = a.get("file") {
+                Some(std::fs::read(&f).with_context(|| format!("cannot read {f}"))?)
+            } else {
+                None
+            };
+            match input {
+                Some(data) => println!("{}", entropy_guard::analyze(&data).explain()),
+                None => {
+                    // demo: a random first flight, and the same flight behind a printable cover prefix
+                    let rnd: Vec<u8> = (0..700).map(|_| util::rand_bytes::<1>()[0]).collect();
+                    println!("random first flight:        {}", entropy_guard::analyze(&rnd).explain());
+                    let cloaked = entropy_guard::with_cover_prefix(&util::rand_bytes::<32>(), 1, 12, &rnd);
+                    println!("with 12-byte cover prefix:  {}", entropy_guard::analyze(&cloaked).explain());
+                }
+            }
         }
         "mirage" => {
             let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
@@ -2011,6 +2059,9 @@ action:     {}",
                 listen: a.req("listen")?,
                 udp_listen: a.get("udp-listen"),
                 sbsx_listen: a.get("sbsx-listen"),
+                zalzal_listen: a.get("zalzal-listen"),
+                shabnam_listen: a.get("shabnam-listen"),
+                sangar_listen: a.get("sangar-listen"),
                 ktunnel_listen: a.get("ktunnel-listen"),
                 ws_listen: a.get("ws-listen"),
                 wss_listen: a.get("wss-listen"),

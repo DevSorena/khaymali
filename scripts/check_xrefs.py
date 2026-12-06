@@ -12,6 +12,8 @@ FILES = [
     "phantom_split", "ghost_tcp", "mirage_edge", "siphon", "dropbox",
     "cusum", "world_oracle", "bandit", "swarm_iq", "causality", "arbitrator",
     "chrono_hop", "spectral_shape", "deadman_mesh", "decoy_replay", "covert_pulse", "blackbox_flight",
+    "burn_clock", "thrash_guard", "brownout", "entropy_guard",
+    "zalzal", "shabnam", "sangar", "regime_fsm", "transport", "exit", "ws_transport", "simorgh", "sarab", "ktunnel", "sbsx",
     "ltm/menu", "main",
 ]
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")

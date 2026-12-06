@@ -12,7 +12,10 @@
 use crate::camo::{self, CamoCfg};
 use crate::ktunnel;
 use crate::link;
+use crate::sangar;
 use crate::sbsx;
+use crate::shabnam;
+use crate::zalzal;
 use crate::spoof_carrier;
 use crate::transport_engine::{CarrierKind, TransportRegistry};
 use crate::transport_rank::{self, Kind as TKind};
@@ -186,9 +189,54 @@ impl Transport for SbsxTransport {
     }
 }
 
+/// ZALZAL Multi-Lane GF(256) RLNC Transport (`zalzal://HOST:PORT[+SEC:PORT]`).
+pub struct ZalzalTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for ZalzalTransport {
+    fn name(&self) -> &'static str { "zalzal+rlnc" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        let clean = addr.to_string();
+        Box::pin(async move { zalzal::connect(&clean, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
+/// SHABNAM Zero-Handshake Stateless Asymmetric Transport (`shabnam://HOST:PORT[?cloak=quic|rtp|dns]`).
+pub struct ShabnamTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for ShabnamTransport {
+    fn name(&self) -> &'static str { "shabnam+0rtt" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        let clean = addr.to_string();
+        Box::pin(async move { shabnam::connect(&clean, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
+/// SANGAR Anti-Guillotine TCP-443 Baton-Relay Transport (`sangar://HOST:PORT`).
+pub struct SangarTransport {
+    pub cfg: CamoCfg,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for SangarTransport {
+    fn name(&self) -> &'static str { "sangar+markov" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        let clean = addr.to_string();
+        Box::pin(async move { sangar::connect(&clean, &self.cfg, self.connect_timeout).await })
+    }
+}
+
 pub fn needs_multi_transport(exits: &[String]) -> bool {
     exits.iter().any(|e| {
         e.starts_with("sbsx://")
+            || e.starts_with("zalzal://")
+            || e.starts_with("shabnam://")
+            || e.starts_with("sangar://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
@@ -203,6 +251,9 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
 pub fn requires_carrier_secret(exits: &[String]) -> bool {
     exits.iter().any(|e| {
         e.starts_with("sbsx://")
+            || e.starts_with("zalzal://")
+            || e.starts_with("shabnam://")
+            || e.starts_with("sangar://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
@@ -289,13 +340,28 @@ impl Transport for AutoTransport {
                 let stage_timeout = (self.connect_timeout / 4).max(Duration::from_secs(2));
                 // Carriers available for this configuration, in the static default order; the
                 // live ranking (`transport_rank`) only re-orders them, it never removes one.
-                let mut default: Vec<TKind> = Vec::with_capacity(5);
+                let vanguard_auto = matches!(
+                    std::env::var("KHAYMALI_AUTO_VANGUARD")
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "1" | "on" | "true" | "yes"
+                );
+                let mut default: Vec<TKind> = Vec::with_capacity(8);
                 if !self.udp_auth_key.is_empty() {
+                    if vanguard_auto {
+                        default.push(TKind::Zalzal);
+                        default.push(TKind::Shabnam);
+                    }
                     default.push(TKind::Sbsx);
                     default.push(TKind::Udp);
                     default.push(TKind::Ktunnel);
                 }
                 if self.camo.is_some() {
+                    if vanguard_auto {
+                        default.push(TKind::Sangar);
+                    }
                     default.push(TKind::Wss);
                 }
                 default.push(TKind::Tcp);
@@ -303,6 +369,12 @@ impl Transport for AutoTransport {
                 for kind in transport_rank::order(auto_addr, &default) {
                     let t0 = std::time::Instant::now();
                     let res: Result<BoxRw> = match kind {
+                        TKind::Zalzal => zalzal::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
+                        TKind::Shabnam => shabnam::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
+                        TKind::Sangar => match &self.camo {
+                            Some(cfg) => sangar::connect(auto_addr, cfg, stage_timeout).await,
+                            None => continue,
+                        },
                         TKind::Sbsx => sbsx::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
                         TKind::Udp => udp_transport::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
                         TKind::Ktunnel => {
@@ -321,6 +393,9 @@ impl Transport for AutoTransport {
                         TKind::Tcp => self.tcp_stage(auto_addr, stage_timeout).await,
                     };
                     let engine_kind = match kind {
+                        TKind::Zalzal => CarrierKind::Zalzal,
+                        TKind::Shabnam => CarrierKind::Shabnam,
+                        TKind::Sangar => CarrierKind::Sangar,
                         TKind::Sbsx => CarrierKind::Sbsx,
                         TKind::Udp => CarrierKind::UdpArq,
                         TKind::Ktunnel => CarrierKind::Ktunnel,
@@ -365,6 +440,19 @@ impl Transport for AutoTransport {
             }
             if let Some(ktun_addr) = addr.strip_prefix("ktunnel://") {
                 return ktunnel::connect(ktun_addr, &self.udp_auth_key, ktunnel::DEFAULT_KTUN_FLOWS, self.connect_timeout).await;
+            }
+            if addr.starts_with("zalzal://") {
+                return zalzal::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("shabnam://") {
+                return shabnam::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("sangar://") {
+                let cfg = self
+                    .camo
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("sangar:// requires --camo-secret and --camo-sni"))?;
+                return sangar::connect(addr, cfg, self.connect_timeout).await;
             }
             if let Some(sbsx_addr) = addr.strip_prefix("sbsx://") {
                 return sbsx::connect(sbsx_addr, &self.udp_auth_key, self.connect_timeout).await;

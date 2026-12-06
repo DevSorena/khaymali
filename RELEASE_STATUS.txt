@@ -1,25 +1,31 @@
-Khaymali Tunnel v0.38.0 — Adaptive Omega Release
+Khaymali Tunnel v0.40.0 — Vanguard Wave
 =====================================================================================
-Target tag: v0.38.0
-Dependencies: Zero new Cargo crates added (pure Rust, Rust 1.85+, offline-build safe).
+Target tag: v0.40.0
+Dependencies: Zero new Cargo crates (pure Rust, Rust 1.85+, offline-build safe).
 
-What's in v0.38.0:
-  - 6 new harsh-network modules: chrono_hop, spectral_shape, deadman_mesh,
-    decoy_replay, covert_pulse, blackbox_flight.
-  - Full wiring between autopilot::run and brain::omega_tick (CUSUM, Deadman-Mesh,
-    8D Causality, Arbitrator, ContextualBandit, EmissionBudget, Zombie Watchdog).
-  - Persistent MirageRegistry (masque:// and media://) wired into Brain & Arbitrator.
-  - Built-in v0.38 Control Center fallback for `khaymali menu` + interactive panels
-    for Autopilot/Playbooks, Blackout/Siphon/Mirage, Stealth/Chrono/Spectral, and
-    Flight-Recorder Blackbox.
-  - New CLI commands: omega, flight-report, chrono-slot, mirage, spectral, playbook,
-    world, pulse-test.
+What's in v0.40.0:
+  - 3 new full client/listener protocols:
+      * ZALZAL (`zalzal://`, `src/zalzal.rs`): Multi-lane GF(256) RLNC + entropy-exempt cloak.
+      * SHABNAM (`shabnam://`, `src/shabnam.rs`): 0-RTT stateless asymmetric cloak (QUIC/RTP/DNS) + Blind-Drop ReturnTicket.
+      * SANGAR (`sangar://`, `src/sangar.rs`): Anti-guillotine TCP-443 Web-Markov shaper + encrypted BatonToken.
+  - Protocol hardening across existing suite:
+      * ws_transport: removed /ws/tunnel & X-Khaymali-Auth DPI leaks (stealth web paths + Sec-WebSocket-Protocol auth + connect_race).
+      * camo: upgraded JA4 ClientHello to Chrome 131+ (X25519MLKEM768 + ALPS_NEW 0x44cd).
+      * simorgh: added zero-magic encrypted TeleportSyncFrame v2 (68B).
+      * sarab: randomized QuicShort flags, masked StunLike length + 4B align, added Dtls13AppData.
+      * ktunnel: parallel jittered subflow connect_race + dynamic random padding.
+      * sbsx: transparent optional entropy_guard cover prefix (KHAYMALI_SBSX_CLOAK=on).
+      * Cargo.toml: enabled fountain-carrier in `full` feature.
+  - Intelligence & Autopilot core (`src/regime_fsm.rs`, `brain.rs`, `autopilot.rs`):
+      * VanguardRegime 6-state hysteresis FSM + 6D discounted contextual learner (gamma=0.96) + NearBlackout memory freeze + MiniGoodputProbe scorer.
+      * CLI: `khaymali vanguard`, exit flags `--zalzal-listen`, `--shabnam-listen`, `--sangar-listen`, optional `KHAYMALI_AUTO_VANGUARD=on`.
 
-Offline static verification performed in build sandbox:
-  - scripts/check_balance.py across all src/*.rs files: PASS
-  - scripts/check_xrefs.py across all core + v0.35 + v0.36 + v0.38 modules: PASS
-  - scripts/check_logic_ports.py algorithmic replay suites: PASS
-
-Recommended host build & verification before publishing binary assets:
-  cargo test --lib
+STATUS: COMPILED & VERIFIED on Ubuntu 24.04 (Rust 1.85+) — 583 lib + 22 neg_security + 8 e2e tests PASSED (0 failed); release & full builds OK.
+Static checks that DID pass:
+  - scripts/check_balance.py over all 136 src/ and tests/ .rs files (0 problems)
+  - scripts/check_xrefs.py (0 unresolved crate::module::item references)
+  - scripts/check_logic_ports.py, check_logic_ports_v39.py, check_logic_ports_v40.py (all PASSED)
+Required before publishing a binary:
+  cargo test --locked --lib
+  cargo test --locked --test neg_security
   cargo build --release --features full

@@ -75,3 +75,11 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
   (2-server paired 15-protocol tester with mutual scoreboard delivery & 1-click Smart Auto-Setup).
 - Upgraded `scripts/khaymali-manager` (`conntest`, MORPH/Hot Spare toggles, 117-col dual-panel) and `scripts/khaymali-tui`.
 - Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.37.0`. Zero new crates.
+
+## v0.39.0 Sentinel Wave pass (2026-12-06)
+- Added `burn_clock.rs`, `thrash_guard.rs`, `brownout.rs`, `entropy_guard.rs` (std + existing hmac/sha2 only).
+- `autopilot.rs`: `rank_path_test_learned` (the old path-test ranking ignored all learned state), probe jitter,
+  Burn-Clock/Thrash-Guard bookkeeping in `run`, opt-in `voluntary_switch` (brownout `act`, burn-clock `ROTATE=on`).
+- `brain.rs`: sections `burn`, `thrash`, `brownout`; `carrier_bonus` includes breaker penalty.
+- NOT COMPILED (no toolchain): run `cargo test --locked --lib` first; `scripts/check_logic_ports_v39.py` replays the tests.
+- Open: tune thresholds on a real filtered path; wire Entropy-Guard's cover prefix into a carrier (needs both ends).
