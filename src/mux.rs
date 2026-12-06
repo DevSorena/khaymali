@@ -1441,6 +1441,64 @@ async fn run_exit_stream(
     stats::STREAMS_ACTIVE.fetch_sub(1, Relaxed);
 }
 
+/// Two-tier starvation-free outbound priority queue for mux frames.
+/// Uses `crate::pacer::classify_payload_uep` so DNS, TLS ClientHello, SSH, and small control
+/// frames leapfrog bulk downloads while guaranteeing 1 bulk frame per 4 interactive frames.
+#[derive(Debug)]
+pub struct PriorityTxQueue<T> {
+    interactive: std::collections::VecDeque<T>,
+    bulk: std::collections::VecDeque<T>,
+    interactive_streak: u8,
+    max_cap: usize,
+}
+
+impl<T> PriorityTxQueue<T> {
+    pub fn new(max_cap: usize) -> Self {
+        let cap = max_cap.max(16);
+        Self {
+            interactive: std::collections::VecDeque::with_capacity(cap / 2),
+            bulk: std::collections::VecDeque::with_capacity(cap / 2),
+            interactive_streak: 0,
+            max_cap: cap,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.interactive.len() + self.bulk.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.interactive.is_empty() && self.bulk.is_empty()
+    }
+
+    /// Enqueues `item` classified by `payload` bytes. Returns `false` if the queue is at hard cap.
+    pub fn push_classified(&mut self, payload: &[u8], item: T) -> bool {
+        if self.len() >= self.max_cap {
+            return false;
+        }
+        match crate::pacer::classify_payload_uep(payload) {
+            crate::pacer::FramePriority::CriticalInteractive => self.interactive.push_back(item),
+            crate::pacer::FramePriority::Bulk => self.bulk.push_back(item),
+        }
+        true
+    }
+
+    /// Pops the next frame: prefers interactive frames up to a 4:1 ratio before yielding one bulk
+    /// frame so bulk streams never starve.
+    pub fn pop_next(&mut self) -> Option<T> {
+        if !self.interactive.is_empty() && (self.bulk.is_empty() || self.interactive_streak < 4) {
+            self.interactive_streak = self.interactive_streak.saturating_add(1);
+            return self.interactive.pop_front();
+        }
+        if let Some(b) = self.bulk.pop_front() {
+            self.interactive_streak = 0;
+            return Some(b);
+        }
+        self.interactive_streak = 0;
+        self.interactive.pop_front()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1508,5 +1566,31 @@ mod tests {
         }
         drop(carrier);
         let _ = timeout(Duration::from_secs(2), exit_task).await;
+    }
+
+    #[test]
+    fn priority_tx_queue_prioritizes_interactive_without_starving_bulk() {
+        let mut q = PriorityTxQueue::new(32);
+        let bulk_pkt = vec![0xAAu8; 1200];
+        let small_pkt = vec![0x11u8; 64];
+        assert!(q.push_classified(&bulk_pkt, "bulk-1"));
+        assert!(q.push_classified(&bulk_pkt, "bulk-2"));
+        for i in 1..=5 {
+            assert!(q.push_classified(&small_pkt, match i {
+                1 => "int-1",
+                2 => "int-2",
+                3 => "int-3",
+                4 => "int-4",
+                _ => "int-5",
+            }));
+        }
+        let mut drained = Vec::new();
+        while let Some(x) = q.pop_next() {
+            drained.push(x);
+        }
+        // First 4 interactive frames leapfrog bulk, then 1 bulk frame is guaranteed (no starvation)
+        assert_eq!(&drained[0..5], &["int-1", "int-2", "int-3", "int-4", "bulk-1"]);
+        assert_eq!(drained[5], "int-5");
+        assert_eq!(drained[6], "bulk-2");
     }
 }

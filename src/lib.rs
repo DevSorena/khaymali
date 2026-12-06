@@ -1,4 +1,4 @@
-//! Khaymali Tunnel v0.38.0 (Adaptive Omega) — library root.
+//! Khaymali Tunnel v0.38.1 (Adaptive Omega + Omega Wave) — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
@@ -111,3 +111,11 @@ pub mod util;
 pub mod watchdog;
 pub mod ws_transport;
 pub mod xray_engine;
+pub mod baran;
+pub mod fleet_oracle;
+pub mod kavir;
+pub mod pacer;
+pub mod pair_test;
+pub mod radio_wave;
+pub mod sarab;
+pub mod simorgh;

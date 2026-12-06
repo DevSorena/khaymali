@@ -41,7 +41,16 @@ pub const ACK_REPEATS: u8 = 4;
 
 #[inline]
 fn xor_into(dst: &mut [u8], src: &[u8]) {
-    for (d, s) in dst.iter_mut().zip(src.iter()) {
+    let len = dst.len().min(src.len());
+    let (dst, src) = (&mut dst[..len], &src[..len]);
+    let mut dc = dst.chunks_exact_mut(8);
+    let mut sc = src.chunks_exact(8);
+    for (d, s) in (&mut dc).zip(&mut sc) {
+        let a = u64::from_ne_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]);
+        let b = u64::from_ne_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
+        d.copy_from_slice(&(a ^ b).to_ne_bytes());
+    }
+    for (d, s) in dc.into_remainder().iter_mut().zip(sc.remainder()) {
         *d ^= *s;
     }
 }
@@ -206,6 +215,24 @@ impl GenDecoder {
         self.received = self.received.saturating_add(1);
         self.span = self.span.max(idx.saturating_add(1));
         let mut mask = symbol_mask(gen, idx, self.k);
+        // Zero-alloc linear-independence pre-check before allocating or XORing payload.
+        let mut probe_mask = mask;
+        let mut has_pivot = false;
+        while probe_mask != 0 {
+            let p = probe_mask.trailing_zeros() as usize;
+            if p >= self.k {
+                break;
+            }
+            if let Some((pm, _)) = &self.rows[p] {
+                probe_mask ^= *pm;
+            } else {
+                has_pivot = true;
+                break;
+            }
+        }
+        if !has_pivot {
+            return false;
+        }
         let mut data = sym.to_vec();
         while mask != 0 {
             let p = mask.trailing_zeros() as usize;

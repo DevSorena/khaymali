@@ -29,7 +29,7 @@ const DEFAULT_AP_STATE: &str = "/var/lib/khaymali/autopilot.state";
 
 fn banner() {
     println!("\n======================================================");
-    println!("  Khaymali Control Center v0.38.0 (Adaptive Omega)");
+    println!("  Khaymali Control Center v0.38.1 (Adaptive Omega + Omega Wave)");
     println!("  Core + Autopilot + Harsh-Net Stealth + Blackout Ops");
     println!("======================================================");
     println!("  -- Kernel Tunnels & Light --");
@@ -51,6 +51,7 @@ fn banner() {
     println!("  15) Blackout & Allowlist Panel (Siphon / Mirage / World)");
     println!("  16) Stealth & Anti-ML Panel (Chrono / Spectral / Ghost / Pulse)");
     println!("  17) Flight-Recorder Blackbox & 8D Causality Report");
+    println!("  18) Tactical Advice (Omega Wave)");
     println!("   c) Clean temporary interfaces (root)");
     println!("   0) Exit");
     println!("------------------------------------------------------");
@@ -115,6 +116,7 @@ pub fn run_control_center() -> Result<()> {
             "15" => manage_blackout_and_allowlist(),
             "16" => manage_stealth_and_antiml(),
             "17" => show_flight_recorder(),
+            "18" => show_tactical_advice(),
             "c" | "C" => {
                 if let Err(e) = need_root() {
                     eprintln!("[!] {e}");
@@ -548,4 +550,27 @@ fn generate_bootstrap_ed25519() {
     println!("\nNew Ed25519 Bootstrap Keypair (kb2):");
     println!("  seed (KEEP SECRET on operator): {}", crate::util::hex(&seed));
     println!("  pubkey (embed in clients):      {}", crate::util::hex(&pk));
+}
+
+fn show_tactical_advice() {
+    let mode = match crate::stats::INTELLIGENCE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => crate::intelligence::NetworkMode::Watch,
+        2 => crate::intelligence::NetworkMode::Degraded,
+        3 => crate::intelligence::NetworkMode::Critical,
+        _ => crate::intelligence::NetworkMode::Normal,
+    };
+    let loss_pct = crate::stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
+    let advice = crate::intelligence::TacticalAdvice::compute(mode, loss_pct, 0, false);
+    let surv = crate::pacer::MicroSurvivalProfile::evaluate(mode, loss_pct, 0.0);
+    let top = crate::transport_engine::TransportRegistry::global().select_top_n(4);
+    let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
+    println!("\nTactical Intelligence Recommendation:");
+    println!("  mode:               {} (loss={:.1}%)", mode.as_str(), loss_pct);
+    println!("  top carriers:       {}", top_s.join(" > "));
+    println!("  FEC confidence:     {:.3}  (open_loop_rain={})", advice.fec_confidence, advice.force_open_loop_rain);
+    println!("  low-entropy cover:  {} (PolyFrame QUIC/STUN)", advice.enable_low_entropy_cover);
+    println!("  suggested wire MTU: {} B  |  KAVIR stride={}", advice.suggested_wire_mtu, advice.kavir_stride);
+    println!("  canary gate:        {}  |  micro-survival={} (chaff={})", advice.require_canary_probe, surv.active, surv.allow_chaff);
+    println!("  SIMORGH swarm:      microflow_rot={}  |  p90_hedge={}", advice.enable_microflow_rotation, advice.enable_speculative_hedge);
+    println!("  MORPH & RadioWave:  morph={}  |  chirp_sf={}  |  dtn_ark={}", advice.recommended_morph, advice.radio_spread_factor, advice.dtn_store_forward);
 }

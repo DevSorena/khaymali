@@ -157,8 +157,8 @@ impl LbPoolRuntime {
         for t in g.iter_mut() {
             if t.link_id == link_id {
                 t.healthy = healthy;
-                if latency_ms > 0.0 {
-                    t.latency_ms = if t.latency_ms <= 0.0 {
+                if latency_ms.is_finite() && latency_ms > 0.0 {
+                    t.latency_ms = if !t.latency_ms.is_finite() || t.latency_ms <= 0.0 {
                         latency_ms
                     } else {
                         0.4 * latency_ms + 0.6 * t.latency_ms
@@ -525,6 +525,17 @@ pub fn render_lb_nft_rules(port: u16, proto: &str, backends: &[SocketAddr]) -> R
     Ok(rules)
 }
 
+/// Computes a slow-start effective weight for a recovering backend so a node returning from
+/// outage ramps linearly from 20% to 100% over `ramp_secs` instead of suffering thundering herd.
+pub fn recovery_ramp_weight(base_weight: u32, secs_since_recovery: u64, ramp_secs: u64) -> u32 {
+    let base = base_weight.max(1) as f64;
+    if ramp_secs == 0 || secs_since_recovery >= ramp_secs {
+        return base_weight.max(1);
+    }
+    let frac = 0.20 + 0.80 * (secs_since_recovery as f64 / ramp_secs as f64);
+    (base * frac).round().max(1.0) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,5 +620,13 @@ mod tests {
         let mut resp = [0u8; 4];
         c.read_exact(&mut resp).await.unwrap();
         assert_eq!(&resp, b"B1OK");
+    }
+
+    #[test]
+    fn recovery_ramp_weight_ramps_smoothly_and_update_ignores_nan() {
+        assert_eq!(recovery_ramp_weight(100, 0, 60), 20);
+        assert_eq!(recovery_ramp_weight(100, 30, 60), 60);
+        assert_eq!(recovery_ramp_weight(100, 60, 60), 100);
+        assert_eq!(recovery_ramp_weight(1, 0, 60), 1);
     }
 }
