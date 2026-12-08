@@ -42,6 +42,7 @@ pub enum CarrierKind {
     Zalzal,
     Shabnam,
     Sangar,
+    Badsaba,
 }
 
 impl CarrierKind {
@@ -64,6 +65,7 @@ impl CarrierKind {
             CarrierKind::Baran => "baran",
             CarrierKind::Kavir => "kavir",
             CarrierKind::Sarab => "sarab",
+            CarrierKind::Badsaba => "badsaba",
             CarrierKind::Simorgh => "simorgh",
             CarrierKind::Fhss => "fhss",
             CarrierKind::Chirp => "chirp",
@@ -104,8 +106,36 @@ impl CarrierKind {
             "zalzal" | "rlnc" | "entangled" => Some(CarrierKind::Zalzal),
             "shabnam" | "0rtt" | "stateless" => Some(CarrierKind::Shabnam),
             "sangar" | "baton" | "markov" => Some(CarrierKind::Sangar),
+            "badsaba" | "dns" | "dns-lastresort" => Some(CarrierKind::Badsaba),
             _ => None,
         }
+    }
+
+    /// Whether `transport.rs` can really dial this carrier today. The scoring registry also
+    /// profiles carriers that exist only as primitives / design notes (BARAN, KAVIR, SIMORGH,
+    /// the radio-wave family, QUIC/KCP framers, the L3 GRE wraps); recommending one of those to an
+    /// operator ("top=…") would hand them something `dial()` cannot connect. SARAB used to be in
+    /// that list too until v0.41 gave it a real carrier. Keep this in step with
+    /// `transport::needs_multi_transport`.
+    pub fn is_dialable(self) -> bool {
+        matches!(
+            self,
+            CarrierKind::Tcp
+                | CarrierKind::TcpCamo
+                | CarrierKind::UdpArq
+                | CarrierKind::WsH2
+                | CarrierKind::WssCamo
+                | CarrierKind::Ktunnel
+                | CarrierKind::SshBagher
+                | CarrierKind::SpoofWg
+                | CarrierKind::Sbsx
+                | CarrierKind::Fountain
+                | CarrierKind::Zalzal
+                | CarrierKind::Shabnam
+                | CarrierKind::Sarab
+                | CarrierKind::Sangar
+                | CarrierKind::Badsaba
+        )
     }
 }
 
@@ -293,6 +323,7 @@ impl TransportRegistry {
             (CarrierKind::Zalzal,     true,  true,  true,    960, 96.5, 0.99, 0.18, 0.98),
             (CarrierKind::Shabnam,    true,  true,  false,  1040, 95.5, 0.80, 0.20, 0.99),
             (CarrierKind::Sangar,     true,  true,  false, 12288, 97.5, 0.35, 0.35, 0.99),
+            (CarrierKind::Badsaba,    true,  true,  false, 480,   38.0, 0.60, 0.85, 0.995),
         ];
 
         for &(kind, mux, mig, fec, mtu, pref, loss_r, rtt_s, cens) in profiles {
@@ -400,6 +431,13 @@ impl TransportRegistry {
                 if ctx.observed_rtt_ms > 180.0 {
                     s -= 8.0 * d.rtt_sensitivity;
                 }
+                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
+                    if *k == CarrierKind::Badsaba { s += 68.0; }
+                    else if *k == CarrierKind::Beacon { s += 55.0; }
+                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
+                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
+                    s -= 15.0;
+                }
                 s
             } else {
                 // Cold-start preference, still modulated by context
@@ -409,6 +447,13 @@ impl TransportRegistry {
                 }
                 if ctx.censor_pressure > 0.5 {
                     s += 7.0 * d.censor_resistance;
+                }
+                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
+                    if *k == CarrierKind::Badsaba { s += 68.0; }
+                    else if *k == CarrierKind::Beacon { s += 55.0; }
+                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
+                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
+                    s -= 15.0;
                 }
                 s
             };
@@ -487,6 +532,13 @@ impl TransportRegistry {
                 if ctx.observed_rtt_ms > 180.0 {
                     s -= 8.0 * d.rtt_sensitivity;
                 }
+                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
+                    if *k == CarrierKind::Badsaba { s += 68.0; }
+                    else if *k == CarrierKind::Beacon { s += 55.0; }
+                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
+                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
+                    s -= 15.0;
+                }
                 s
             } else {
                 let mut s = d.preference_base;
@@ -495,6 +547,13 @@ impl TransportRegistry {
                 }
                 if ctx.censor_pressure > 0.5 {
                     s += 7.0 * d.censor_resistance;
+                }
+                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
+                    if *k == CarrierKind::Badsaba { s += 68.0; }
+                    else if *k == CarrierKind::Beacon { s += 55.0; }
+                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
+                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
+                    s -= 15.0;
                 }
                 s
             };
@@ -507,6 +566,35 @@ impl TransportRegistry {
 
     /// Multi-path: return the top-N carriers ordered by adaptive score.
     /// Callers can open parallel tunnels or build a failover ordered list.
+    /// Like `select_top_n` but never returns a carrier `transport::dial` cannot connect.
+    pub fn select_top_n_dialable(&self, n: usize) -> Vec<CarrierKind> {
+        self.score_all()
+            .into_iter()
+            .map(|(k, _)| k)
+            .filter(|k| k.is_dialable())
+            .take(n.max(1))
+            .collect()
+    }
+
+    /// Ordered dialable carriers specifically ranked for wartime/blackout survival.
+    pub fn select_wartime_survivors(&self, n: usize) -> Vec<CarrierKind> {
+        let preferred = [
+            CarrierKind::Badsaba,
+            CarrierKind::Shabnam,
+            CarrierKind::Sangar,
+            CarrierKind::Sarab,
+            CarrierKind::Zalzal,
+            CarrierKind::WssCamo,
+            CarrierKind::Sbsx,
+        ];
+        let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
+        preferred
+            .into_iter()
+            .filter(|k| descs.get(k).is_some_and(|d| d.enabled) && k.is_dialable())
+            .take(n.max(1))
+            .collect()
+    }
+
     pub fn select_top_n(&self, n: usize) -> Vec<CarrierKind> {
         self.score_all()
             .into_iter()

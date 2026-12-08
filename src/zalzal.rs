@@ -556,6 +556,13 @@ fn spawn_zalzal_session(
         let mut tick = interval(Duration::from_millis(35));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut peer_cursor: usize = 0;
+        // RFC 6298 estimator instead of a fixed 160ms repair timer (see `sarab.rs`): scales the repair
+        // cadence to the real path RTT and backs off during blackouts, so a multi-second outage no
+        // longer exhausts all 24 retries in ~4 s and kills a session that would have recovered.
+        let mut rtt = crate::rtt_est::RttEstimator::new(80, 1_500);
+        // Seed with a plausible 120 ms sample: an unseeded estimator starts at a 1 s RTO, slower than
+        // the old fixed timer for the very first loss; the first real ACK replaces the seed.
+        rtt.on_sample(120.0);
 
         loop {
             let can_read_app = pending_tx.len() < 16;
@@ -633,6 +640,13 @@ fn spawn_zalzal_session(
                                 let ack_gen = u32::from_be_bytes([
                                     pkt.payload[1], pkt.payload[2], pkt.payload[3], pkt.payload[4],
                                 ]);
+                                let ack_now = Instant::now();
+                                for (&g, pg) in pending_tx.iter() {
+                                    // Karn's rule: only never-repaired generations give clean samples.
+                                    if g <= ack_gen && pg.retries == 0 {
+                                        rtt.on_sample(ack_now.saturating_duration_since(pg.last_sent).as_secs_f64() * 1000.0);
+                                    }
+                                }
                                 pending_tx.retain(|&g, _| g > ack_gen);
                             }
                             Some(CTRL_FIN) => break,
@@ -700,8 +714,10 @@ fn spawn_zalzal_session(
                     }
                     let now = Instant::now();
                     let mut dead = false;
+                    let mut any_timeout = false;
+                    let rto = Duration::from_millis(rtt.rto_ms());
                     for (&gen_id, pg) in pending_tx.iter_mut() {
-                        if now.duration_since(pg.last_sent) >= Duration::from_millis(160) {
+                        if now.duration_since(pg.last_sent) >= rto {
                             if pg.retries >= 24 {
                                 dead = true;
                                 break;
@@ -722,10 +738,14 @@ fn spawn_zalzal_session(
                             let _ = sock.send_to(&rwire, target).await;
                             pg.last_sent = now;
                             pg.retries += 1;
+                            any_timeout = true;
                         }
                     }
                     if dead {
                         break;
+                    }
+                    if any_timeout {
+                        rtt.on_timeout();
                     }
                     decoders.retain(|_, d| d.age() < Duration::from_secs(20));
                     if last_ka.elapsed() >= KEEPALIVE {

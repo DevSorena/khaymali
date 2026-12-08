@@ -45,8 +45,7 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
 1. Run `server_verify.sh` (+ `real_path_check.sh`) and paste results into `RELEASE_STATUS.txt`.
 2. Real PMTU blackhole test on a host with a controllable MTU path; decide on a keepalive-size probe fix.
 3. NLP: label a real replay dataset (`make_annotation_set.py`) before touching `harsh_nlp.rs` weights.
-4. Review `unwrap()` use on network paths (`mux.rs`, `session_resume.rs`, `health.rs`, `cluster_mesh.rs`);
-   most are probably poisoned-lock unwraps, confirm and convert hot-path ones.
+4. ~~Review `unwrap()` use on network paths~~ DONE in v0.41 (`scripts/audit_hot_paths.py`; every flagged site is guarded, see docs/AUDIT_v0.41_FA.md).
 5. Consider a multi-core-aware load generator (the Python origin and generator are the likely bottleneck).
 
 ## v0.35.0 Ultra Core pass (2026-12-03)
@@ -83,3 +82,9 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
 - `brain.rs`: sections `burn`, `thrash`, `brownout`; `carrier_bonus` includes breaker penalty.
 - NOT COMPILED (no toolchain): run `cargo test --locked --lib` first; `scripts/check_logic_ports_v39.py` replays the tests.
 - Open: tune thresholds on a real filtered path; wire Entropy-Guard's cover prefix into a carrier (needs both ends).
+
+## v0.41.0 Mirage Wave pass (2026-12-08) -- NOT COMPILED
+- SARAB made a real carrier; BADSABA (DNS last resort) added; `replay_guard.rs`; `RttEstimator` wired into shabnam/zalzal/sarab/badsaba.
+- Fixed: dup-ACK (shabnam), replay-cache clear(), fixed RTO/4 s death, registry recommending undialable carriers.
+- Known unfixed (docs/AUDIT_v0.41_FA.md): shabnam `&ret=` to a foreign socket, write_all stall inside select!, no congestion control, RTP SSRC rotation.
+- FIRST TODO next round: `cargo test --locked --lib` and fix whatever the compiler says; then real-path tests for sarab:// and badsaba:// (recursive mode needs NS delegation).

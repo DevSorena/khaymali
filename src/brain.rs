@@ -857,7 +857,7 @@ pub fn apex_status_text(state_path: Option<&str>) -> String {
         init(Some(sp));
     }
     let now = crate::util::now_unix();
-    let mut o = String::from("=== Khaymali v0.40.0 Vanguard Wave + Sentinel + Adaptive Omega ===\n");
+    let mut o = String::from("=== Khaymali v0.41.0 Mirage Wave + Vanguard + Sentinel + Adaptive Omega ===\n");
     if let Some(sp) = state_path {
         let saved = status_from_file(sp);
         if !saved.is_empty() {
@@ -958,7 +958,7 @@ mod tests {
     #[test]
     fn omega_status_and_flight_report_include_v38_subsystems() {
         let st = omega_status_text(None);
-        assert!(st.contains("v0.40.0 Vanguard Wave"));
+        assert!(st.contains("v0.41.0 Mirage Wave"));
         assert!(st.contains("vanguard:"));
         assert!(st.contains("chrono_hop:"));
         assert!(st.contains("spectral:"));

@@ -16,6 +16,8 @@ use crate::udp;
 use crate::transport::{AutoTransport, CamoTransport, TcpTransport, Transport};
 use crate::sangar::SangarCarrierListener;
 use crate::sbsx::SbsxCarrierListener;
+use crate::badsaba::BadsabaCarrierListener;
+use crate::sarab::SarabCarrierListener;
 use crate::shabnam::ShabnamCarrierListener;
 use crate::zalzal::ZalzalCarrierListener;
 use crate::udp_transport::UdpCarrierListener;
@@ -43,6 +45,9 @@ pub struct ExitCfg {
     pub sbsx_listen: Option<String>,
     pub zalzal_listen: Option<String>,
     pub shabnam_listen: Option<String>,
+    pub sarab_listen: Option<String>,
+    pub badsaba_listen: Option<String>,
+    pub badsaba_zone: Option<String>,
     pub sangar_listen: Option<String>,
     pub ktunnel_listen: Option<String>,
     pub ws_listen: Option<String>,
@@ -456,6 +461,72 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                             let _permit = permit;
                             if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
                                 stats::log_err_rl(&format!("[exit] shabnam {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(sarab_addr) = cfg.sarab_listen.clone() {
+        let sa_key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--sarab-listen requires --camo-secret"))?;
+        let mut sal = SarabCarrierListener::bind(&sarab_addr, sa_key).await?;
+        eprintln!("[exit] SARAB asymmetric mirage (rotating PolyFrame + dual-path + chaff) carrier listening on {sarab_addr}");
+        let (cfg_sa, conn_sem_sa, peer_quota_sa, ctl_sa, sreg_sa) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_sa.drain_notify.notified() => break,
+                    res = sal.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_sa.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_sa.clone(), peer_quota_sa.clone(), sreg_sa.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] sarab {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(bs_addr) = cfg.badsaba_listen.clone() {
+        let bs_key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--badsaba-listen requires --camo-secret"))?;
+        let bs_zone = cfg
+            .badsaba_zone
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("--badsaba-listen requires --badsaba-zone (e.g. t.example.com)"))?;
+        let mut bsl = BadsabaCarrierListener::bind(&bs_addr, bs_key, bs_zone.clone()).await?;
+        eprintln!("[exit] BADSABA DNS last-resort carrier listening on {bs_addr} for zone {bs_zone}");
+        let (cfg_bs, conn_sem_bs, peer_quota_bs, ctl_bs, sreg_bs) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_bs.drain_notify.notified() => break,
+                    res = bsl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_bs.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_bs.clone(), peer_quota_bs.clone(), sreg_bs.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] badsaba {peer}: {e}"));
                             }
                         });
                     }

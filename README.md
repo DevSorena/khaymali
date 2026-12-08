@@ -602,6 +602,8 @@ bash scripts/verify_build_and_tests.sh
 
 - **ZALZAL (`zalzal://P1:PORT+P2:PORT` · `--zalzal-listen`):** پخش شردهای سیستماتیک + کدشدهٔ `GF(256)` RLNC روی چند مسیر همزمان با پوشش پیش‌فرض ضد-آنتروپی (`KHAYMALI_ZALZAL_CLOAK`).
 - **SHABNAM (`shabnam://IP:PORT?cloak=quic|rtp|dns` · `--shabnam-listen`):** تانل بی‌هندشیک `0-RTT` با کلید ۳۰ ثانیه‌ای، سکوت مطلق در برابر پروب فعال و بلیت بازگشت نامتقارن (`&ret=IP:PORT`).
+- **SARAB (`sarab://UP:PORT[+DOWN:PORT]` · `--sarab-listen`) — v0.41:** کریر UDP با چرخش پوشش QUIC/STUN/DTLS در هر بسته، کلید مستقل برای هر جهت، مسیر جداشدهٔ uplink/downlink (بستهٔ pilot) و chaff. مشخصات: `docs/SARAB_BADSABA_FA.md`.
+- **BADSABA (`badsaba://TARGET:53/ZONE` · `--badsaba-listen --badsaba-zone`) — v0.41:** کریر آخرین‌راه‌حل شبیه DNS-TXT (مستقیم یا از طریق resolver)؛ کم‌سرعت ولی در بدترین شرایط. ⚠️ نسخهٔ 0.41 کامپایل نشده؛ قبل از استفاده `cargo test --locked --lib` را اجرا کنید.
 - **SANGAR (`sangar://IP:PORT` · `--sangar-listen`):** تانل TCP-443 مقاوم در برابر گیوتین جریان و تحلیل ML با شکل‌دهندهٔ مارکوف ۳حالتهٔ وب و چرخش باتون رمزنگاری‌شده.
 - **هستهٔ هوش Vanguard (`khaymali vanguard` · گزینهٔ ۲۰ در `khaymali menu`):** ماشین حالت ۶گانهٔ رژیم سانسور (`Normal`, `BurstLoss`, `UdpThrottle`, `FlowGuillotine`, `EntropyOrProbeWall`, `NearBlackout`)، یادگیرندهٔ زمینه‌ای ۶بعدی با فراموشی نمایی (`γ=0.96`) و قفل خودکار حافظه در بلک‌اوت.
 - **مستند کامل و تغییرات:** [IDEAS_v0.40_FA.md](IDEAS_v0.40_FA.md) · [CHANGELOG.md](CHANGELOG.md) · بیلد و **۶۱۳ تست خودکار** روی Ubuntu 24.04 (Rust 1.85+) با ۰ خطا تأیید شده‌اند.

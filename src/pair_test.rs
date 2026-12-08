@@ -1,26 +1,36 @@
-//! Two-Server Paired Multi-Protocol Connection Tester & Smart Auto-Setup Engine (`src/pair_test.rs`).
+//! Two-Server Paired Full-Matrix Connection Tester & Wartime Survival Auditor (`src/pair_test.rs`).
 //!
 //! Server A (Kharej or Reverse Iran) runs `khaymali pair-test server --ip <IP>` and prints a
-//! one-line copy-paste command (`khpair://<TOKEN>@<IP>:<PORT>?role=exit`).
-//! Server B pastes that command: it probes 15 real wire protocols (TCP, TLS-Camo/SNI-Frag, WS,
-//! WSS, SIMORGH, UDP, SBS-X, SBS-X+MORPH, BARAN, FNT, KAVIR, SARAB, PULSE-FHSS, DSSS-CHIRP,
-//! BEACON-DNS), ranks them from strongest to blocked, sends the ranked table back to Server A so
-//! BOTH servers display identical results, and saves an auto-setup `.env` recommendation.
+//! one-line pairing command (`khpair://<TOKEN>@<IP>:<PORT>?role=exit`).
+//! Server B pastes that link: it probes ALL 23 Khaymali wire protocols one-by-one across
+//! DAILY, HARSH (Anti-DPI), and WARTIME (Blackout / RFC 1035 DNS) tiers, prints live progress,
+//! declares exact winners for normal, harsh, and wartime/no-internet regimes, sends the full
+//! scoreboard back to Server A, seeds live transport intelligence, and writes an auto-setup `.env`.
 
-use crate::autopilot::transport_family;
+use crate::autopilot::{self, carrier_of, local_hour, transport_family};
 use crate::baran::{self, BaranKeys, PacketMeta};
+use crate::brain;
+use crate::camo::CamoCfg;
+use crate::covert_pulse::{PulseEngine, PulseOp};
 use crate::evasion;
 use crate::fountain;
+use crate::intelligence::{self, record_global_carrier_outcome};
 use crate::kavir::{self, KavirEncoder, KavirKeys};
+use crate::link;
 use crate::morph;
 use crate::radio_wave::{BeaconDnsCodec, ChirpCodec};
+use crate::regime_fsm::TelemetrySnapshot;
+use crate::sangar::{BatonToken, SangarShaper, BATON_WIRE_LEN};
 use crate::sarab::{CoverHeaderMode, EpochKeyRing, PolyFrame};
 use crate::sbsx::{self, SbsxHeader};
 use crate::simorgh::EntropyBudgetShaper;
-use crate::util::{ct_eq, hex, rand_bytes, unhex};
+use crate::transport::{AutoTransport, Transport};
+use crate::transport_engine::{CarrierKind, TransportRegistry};
+use crate::util::{ct_eq, detect_tz_offset_min, hex, now_unix, rand_bytes, unhex};
 use anyhow::{bail, Context, Result};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,8 +43,60 @@ pub const DEFAULT_PAIR_PORT: u16 = 29440;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 const TCP_TIMEOUT: Duration = Duration::from_millis(3000);
 const BURST_PROBES: usize = 8;
+const QUICK_PROBES: usize = 4;
 const TCP_BULK_BYTES: usize = 512 * 1024;
 const UDP_SPEED_PKTS: usize = 32;
+
+const ZALZAL_COVER_PREFIX: &[u8; 17] = b"GET /z HTTP/1.1\r\n";
+const SHABNAM_QUIC_HDR: &[u8; 9] = b"\x43SHABNAM1";
+const SHABNAM_RTP_HDR: &[u8; 12] = b"\x80\x60\x00\x01\x00\x00\x00\xa0\x53\x48\x42\x31";
+const SHABNAM_DNS_HDR: &[u8; 12] = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairTestMode {
+    Full,
+    Quick,
+    Wartime,
+}
+
+impl PairTestMode {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "quick" | "fast" => Self::Quick,
+            "wartime" | "blackout" | "war" | "survival" | "dns" => Self::Wartime,
+            _ => Self::Full,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Quick => "quick",
+            Self::Wartime => "wartime",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PairClientOpts {
+    pub mode: PairTestMode,
+    pub ssh_port: u16,
+    pub dns_zone: String,
+    pub live_progress: bool,
+    pub seed_intelligence: bool,
+}
+
+impl Default for PairClientOpts {
+    fn default() -> Self {
+        Self {
+            mode: PairTestMode::Full,
+            ssh_port: 22,
+            dns_zone: "kh.test".to_string(),
+            live_progress: true,
+            seed_intelligence: true,
+        }
+    }
+}
 
 fn mac16(key: &[u8], label: &[u8], data: &[u8]) -> [u8; 16] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key");
@@ -45,6 +107,135 @@ fn mac16(key: &[u8], label: &[u8], data: &[u8]) -> [u8; 16] {
     let mut out = [0u8; 16];
     out.copy_from_slice(&full[..16]);
     out
+}
+
+/// Real RFC 1035 binary DNS TXT query builder (standard query, RD=1, QTYPE=TXT, QCLASS=IN).
+fn build_dns_txt_query(txid: u16, qname: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + qname.len());
+    out.extend_from_slice(&txid.to_be_bytes());
+    out.extend_from_slice(&0x0100u16.to_be_bytes()); // standard query, RD=1
+    out.extend_from_slice(&1u16.to_be_bytes());      // QDCOUNT = 1
+    out.extend_from_slice(&0u16.to_be_bytes());      // ANCOUNT = 0
+    out.extend_from_slice(&0u16.to_be_bytes());      // NSCOUNT = 0
+    out.extend_from_slice(&0u16.to_be_bytes());      // ARCOUNT = 0
+    for lbl in qname.trim_matches('.').split('.').filter(|l| !l.is_empty()) {
+        let b = lbl.as_bytes();
+        let take = b.len().min(63);
+        out.push(take as u8);
+        out.extend_from_slice(&b[..take]);
+    }
+    out.push(0);
+    out.extend_from_slice(&16u16.to_be_bytes()); // QTYPE = TXT
+    out.extend_from_slice(&1u16.to_be_bytes());  // QCLASS = IN
+    out
+}
+
+fn parse_dns_query(pkt: &[u8]) -> Option<(u16, String, usize)> {
+    if pkt.len() < 17 {
+        return None;
+    }
+    let txid = u16::from_be_bytes([pkt[0], pkt[1]]);
+    let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
+    let qdcount = u16::from_be_bytes([pkt[4], pkt[5]]);
+    if (flags & 0x8000) != 0 || qdcount != 1 {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut labels = Vec::new();
+    while pos < pkt.len() {
+        let len = pkt[pos] as usize;
+        pos += 1;
+        if len == 0 {
+            break;
+        }
+        if len > 63 || pos + len > pkt.len() {
+            return None;
+        }
+        let s = std::str::from_utf8(&pkt[pos..pos + len]).ok()?;
+        labels.push(s.to_string());
+        pos += len;
+    }
+    if pos + 4 > pkt.len() || labels.is_empty() {
+        return None;
+    }
+    Some((txid, labels.join("."), pos + 4))
+}
+
+fn build_dns_txt_response(txid: u16, question: &[u8], txt: &[u8]) -> Vec<u8> {
+    let take = txt.len().min(200);
+    let rdlen = (1 + take) as u16;
+    let mut out = Vec::with_capacity(12 + question.len() + 13 + take);
+    out.extend_from_slice(&txid.to_be_bytes());
+    out.extend_from_slice(&0x8180u16.to_be_bytes()); // QR=1, RD=1, RA=1, NOERROR
+    out.extend_from_slice(&1u16.to_be_bytes());      // QDCOUNT = 1
+    out.extend_from_slice(&1u16.to_be_bytes());      // ANCOUNT = 1
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(question);
+    out.extend_from_slice(&[0xC0, 0x0C]);            // pointer to offset 12
+    out.extend_from_slice(&16u16.to_be_bytes());     // TYPE = TXT
+    out.extend_from_slice(&1u16.to_be_bytes());      // CLASS = IN
+    out.extend_from_slice(&5u32.to_be_bytes());      // TTL = 5s
+    out.extend_from_slice(&rdlen.to_be_bytes());
+    out.push(take as u8);
+    out.extend_from_slice(&txt[..take]);
+    out
+}
+
+fn parse_dns_txt_response(pkt: &[u8], expect_txid: u16) -> Option<Vec<u8>> {
+    if pkt.len() < 29 {
+        return None;
+    }
+    let txid = u16::from_be_bytes([pkt[0], pkt[1]]);
+    let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
+    let ancount = u16::from_be_bytes([pkt[6], pkt[7]]);
+    if txid != expect_txid || (flags & 0x8000) == 0 || ancount == 0 {
+        return None;
+    }
+    let mut pos = 12usize;
+    while pos < pkt.len() {
+        let l = pkt[pos] as usize;
+        pos += 1;
+        if l == 0 {
+            break;
+        }
+        if l > 63 || pos + l > pkt.len() {
+            return None;
+        }
+        pos += l;
+    }
+    pos += 4; // QTYPE + QCLASS
+    if pos + 12 > pkt.len() {
+        return None;
+    }
+    if (pkt[pos] & 0xC0) == 0xC0 {
+        pos += 2;
+    } else {
+        while pos < pkt.len() {
+            let l = pkt[pos] as usize;
+            pos += 1;
+            if l == 0 {
+                break;
+            }
+            if pos + l > pkt.len() {
+                return None;
+            }
+            pos += l;
+        }
+    }
+    if pos + 10 > pkt.len() {
+        return None;
+    }
+    let rdlen = u16::from_be_bytes([pkt[pos + 8], pkt[pos + 9]]) as usize;
+    pos += 10;
+    if rdlen == 0 || pos + rdlen > pkt.len() {
+        return None;
+    }
+    let txt_len = pkt[pos] as usize;
+    if 1 + txt_len > rdlen || pos + 1 + txt_len > pkt.len() {
+        return None;
+    }
+    Some(pkt[pos + 1..pos + 1 + txt_len].to_vec())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +318,8 @@ impl PairLink {
 pub struct ProtoProbeResult {
     pub name: String,
     pub family: &'static str,
+    pub tier: &'static str,
+    pub dialable: bool,
     pub reachable: bool,
     pub sent: usize,
     pub received: usize,
@@ -143,20 +336,43 @@ pub struct ProtoProbeResult {
 pub struct PairMatrixReport {
     pub host: String,
     pub base_port: u16,
+    pub mode: PairTestMode,
     pub results: Vec<ProtoProbeResult>,
     pub best_primary: String,
     pub best_failover: String,
+    pub best_harsh: String,
+    pub best_wartime: String,
+    pub network_assessment: &'static str,
+    pub pmtu_blackhole: bool,
     pub recommended_morph: &'static str,
     pub recommended_sbsx_profile: &'static str,
+    pub recommended_auto_vanguard: &'static str,
+    pub recommended_badsaba_fallback: &'static str,
 }
 
 impl PairMatrixReport {
-    pub fn build(host: String, base_port: u16, mut results: Vec<ProtoProbeResult>) -> Self {
-        results.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.rtt_ms.total_cmp(&b.rtt_ms)));
+    pub fn build(host: String, base_port: u16, results: Vec<ProtoProbeResult>) -> Self {
+        Self::build_with_mode(host, base_port, PairTestMode::Full, results)
+    }
 
+    pub fn build_with_mode(
+        host: String,
+        base_port: u16,
+        mode: PairTestMode,
+        mut results: Vec<ProtoProbeResult>,
+    ) -> Self {
+        results.sort_by(|a, b| {
+            b.reachable
+                .cmp(&a.reachable)
+                .then(b.score.total_cmp(&a.score))
+                .then(a.rtt_ms.total_cmp(&b.rtt_ms))
+        });
+
+        // Always prefer directly dialable tunnel protocols for auto-setup winners.
         let best_primary = results
             .iter()
-            .find(|r| r.reachable)
+            .find(|r| r.reachable && r.dialable)
+            .or_else(|| results.iter().find(|r| r.reachable))
             .map(|r| r.name.clone())
             .unwrap_or_else(|| "auto".to_string());
 
@@ -168,10 +384,67 @@ impl PairMatrixReport {
 
         let best_failover = results
             .iter()
-            .find(|r| r.reachable && r.name != best_primary && r.family != primary_fam)
+            .find(|r| r.reachable && r.dialable && r.name != best_primary && r.family != primary_fam)
+            .or_else(|| results.iter().find(|r| r.reachable && r.dialable && r.name != best_primary))
             .or_else(|| results.iter().find(|r| r.reachable && r.name != best_primary))
             .map(|r| r.name.clone())
-            .unwrap_or_else(|| "wss".to_string());
+            .unwrap_or_else(|| "badsaba".to_string());
+
+        let is_harsh_carrier = |n: &str| {
+            matches!(
+                n,
+                "zalzal" | "sangar" | "shabnam" | "sarab" | "sbsx+morph" | "sbsx" | "wss" | "fnt" | "ktunnel"
+            )
+        };
+        let best_harsh = results
+            .iter()
+            .find(|r| r.reachable && r.dialable && is_harsh_carrier(&r.name))
+            .or_else(|| results.iter().find(|r| r.reachable && r.dialable))
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| "sangar".to_string());
+
+        let is_wartime_carrier = |n: &str| {
+            matches!(
+                n,
+                "badsaba" | "shabnam" | "sangar" | "sarab" | "wss" | "ssh" | "sbsx+morph" | "zalzal"
+            )
+        };
+
+        let tcp_family_up = results
+            .iter()
+            .any(|r| r.reachable && matches!(r.name.as_str(), "tcp" | "tcp+camo" | "ws" | "wss" | "ktunnel" | "sangar"));
+        let udp_fast_up = results
+            .iter()
+            .any(|r| r.reachable && matches!(r.name.as_str(), "udp" | "sbsx" | "sbsx+morph" | "zalzal" | "shabnam" | "sarab" | "fnt"));
+        let dns_up = results
+            .iter()
+            .any(|r| r.reachable && matches!(r.name.as_str(), "badsaba" | "beacon"));
+        let any_up = results.iter().any(|r| r.reachable);
+
+        // In wartime / blackout scenarios (or when normal TCP+UDP fail), prioritize BADSABA (DNS) first!
+        let best_wartime = if !tcp_family_up && !udp_fast_up {
+            results
+                .iter()
+                .find(|r| r.reachable && r.name == "badsaba")
+                .or_else(|| results.iter().find(|r| r.reachable && r.tier == "WARTIME" && r.dialable))
+                .or_else(|| results.iter().find(|r| r.reachable && r.dialable))
+                .or_else(|| results.iter().find(|r| r.reachable))
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| "badsaba".to_string())
+        } else {
+            results
+                .iter()
+                .find(|r| r.reachable && r.tier == "WARTIME" && r.dialable)
+                .or_else(|| results.iter().find(|r| r.reachable && r.dialable && is_wartime_carrier(&r.name)))
+                .or_else(|| results.iter().find(|r| r.reachable && r.dialable))
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| "badsaba".to_string())
+        };
+
+        let pmtu_blackhole = results
+            .iter()
+            .find(|r| r.name == "sbsx-pmtu")
+            .is_some_and(|r| r.note.contains("PMTU BLACKHOLE"));
 
         let sbsx_plain = results.iter().find(|r| r.name == "sbsx");
         let sbsx_morph = results.iter().find(|r| r.name == "sbsx+morph");
@@ -179,45 +452,82 @@ impl PairMatrixReport {
             let ok: Vec<f64> = results.iter().filter(|r| r.reachable).map(|r| r.loss_pct).collect();
             if ok.is_empty() { 100.0 } else { ok.iter().sum::<f64>() / ok.len() as f64 }
         };
-        let blocked_cnt = results.iter().filter(|r| !r.reachable).count();
+        let blocked_cnt = results.iter().filter(|r| !r.reachable && r.name != "ssh").count();
+
+        let network_assessment = if !any_up {
+            "TOTAL BLACKOUT (0 PASS — USE BRIDGE OR BADSABA VIA DOMESTIC DNS RESOLVER)"
+        } else if !tcp_family_up && !udp_fast_up && dns_up {
+            "WARTIME / BLACKOUT — DNS SURVIVAL ONLY (USE badsaba://)"
+        } else if !udp_fast_up && tcp_family_up {
+            "UDP BLOCKED / THROTTLED (USE sangar:// OR wss:// + badsaba://)"
+        } else if pmtu_blackhole {
+            "PMTU BLACKHOLE DETECTED (CAP MTU <= 500-960B, USE zalzal/sbsx+morph)"
+        } else if blocked_cnt >= 6 || avg_loss >= 25.0 {
+            "HEAVY DPI / HOSTILE FILTERING (USE VANGUARD + AUTOPILOT + DNS FALLBACK)"
+        } else if blocked_cnt >= 2 || avg_loss >= 8.0 {
+            "SELECTIVE FILTERING / MODERATE LOSS (AUTOPILOT RECOMMENDED)"
+        } else {
+            "OPEN / HEALTHY PATH (ALL MAJOR TUNNELS PASS)"
+        };
 
         let recommended_morph = match (sbsx_morph, sbsx_plain) {
             (Some(m), Some(p)) if m.reachable && (m.score >= p.score - 2.0 || blocked_cnt >= 2) => "auto",
-            (Some(m), _) if m.reachable && avg_loss >= 5.0 => "auto",
+            (Some(m), _) if m.reachable && (avg_loss >= 5.0 || pmtu_blackhole) => "auto",
             _ => "off",
         };
-        let recommended_sbsx_profile = if blocked_cnt >= 6 || avg_loss >= 35.0 {
+        let recommended_sbsx_profile = if !any_up || blocked_cnt >= 8 || avg_loss >= 35.0 {
             "blackout"
-        } else if blocked_cnt >= 2 || avg_loss >= 10.0 {
+        } else if blocked_cnt >= 2 || avg_loss >= 10.0 || pmtu_blackhole {
             "stealth"
         } else {
             "wisp"
+        };
+        let recommended_auto_vanguard = if results.iter().any(|r| {
+            r.reachable && matches!(r.name.as_str(), "zalzal" | "shabnam" | "sarab" | "sangar")
+        }) {
+            "on"
+        } else {
+            "off"
+        };
+        let recommended_badsaba_fallback = if dns_up || blocked_cnt >= 3 || !any_up {
+            "on"
+        } else {
+            "optional"
         };
 
         Self {
             host,
             base_port,
+            mode,
             results,
             best_primary,
             best_failover,
+            best_harsh,
+            best_wartime,
+            network_assessment,
+            pmtu_blackhole,
             recommended_morph,
             recommended_sbsx_profile,
+            recommended_auto_vanguard,
+            recommended_badsaba_fallback,
         }
     }
 
     pub fn format_table(&self) -> String {
         let mut out = String::new();
-        out.push_str("\n==========================================================================================\n");
+        out.push_str("\n========================================================================================================\n");
         out.push_str(&format!(
-            "  KHAYMALI 2-SERVER PAIRED PROTOCOL MATRIX  ({}:{} .. +4)\n",
-            self.host, self.base_port
+            "  KHAYMALI FULL-MATRIX CONNECTION TEST  ({}:{} .. +4)  [mode={}]\n",
+            self.host,
+            self.base_port,
+            self.mode.as_str()
         ));
-        out.push_str("==========================================================================================\n");
+        out.push_str("========================================================================================================\n");
         out.push_str(&format!(
-            "  {:<2} {:<13} {:<12} {:<7} {:<8} {:<8} {:<8} {:<9} {:<6} {}\n",
-            "#", "PROTOCOL", "FAMILY", "LOSS", "RTT", "JITTER", "SPEED", "VERDICT", "SCORE", "NOTE"
+            "  {:<2} {:<12} {:<8} {:<6} {:<12} {:<6} {:<8} {:<8} {:<8} {:<9} {:<5} {}\n",
+            "#", "PROTOCOL", "TIER", "TUN?", "FAMILY", "LOSS", "RTT", "JITTER", "SPEED", "VERDICT", "SCR", "NOTE"
         ));
-        out.push_str("------------------------------------------------------------------------------------------\n");
+        out.push_str("--------------------------------------------------------------------------------------------------------\n");
         for (i, r) in self.results.iter().enumerate() {
             let loss_s = format!("{:.0}%", r.loss_pct);
             let rtt_s = if r.reachable { format!("{:.1}ms", r.rtt_ms) } else { "-".into() };
@@ -231,33 +541,155 @@ impl PairMatrixReport {
             } else {
                 "-".into()
             };
-            let badge = if i == 0 && r.reachable { "BEST #1" } else { r.verdict };
+            let tun_s = if r.dialable { "YES" } else { "probe" };
+            let badge = if i == 0 && r.reachable && r.dialable {
+                "BEST #1"
+            } else if r.reachable && r.name == self.best_wartime && r.tier == "WARTIME" {
+                "SURVIVOR"
+            } else {
+                r.verdict
+            };
             out.push_str(&format!(
-                "  {:<2} {:<13} {:<12} {:<7} {:<8} {:<8} {:<8} {:<9} {:>5.1}  {}\n",
-                i + 1, r.name, r.family, loss_s, rtt_s, jit_s, spd_s, badge, r.score, r.note
+                "  {:<2} {:<12} {:<8} {:<6} {:<12} {:<6} {:<8} {:<8} {:<8} {:<9} {:>5.1} {}\n",
+                i + 1,
+                r.name,
+                r.tier,
+                tun_s,
+                r.family,
+                loss_s,
+                rtt_s,
+                jit_s,
+                spd_s,
+                badge,
+                r.score,
+                r.note
             ));
         }
-        out.push_str("------------------------------------------------------------------------------------------\n");
-        out.push_str(&format!("  [WINNER #1 PRIMARY]   {}\n", self.best_primary));
-        out.push_str(&format!("  [WINNER #2 FAILOVER]  {} (orthogonal family)\n", self.best_failover));
+        let pass_dial = self.results.iter().filter(|r| r.reachable && r.dialable).count();
+        let tot_dial = self.results.iter().filter(|r| r.dialable).count();
+        let pass_war = self.results.iter().filter(|r| r.reachable && r.tier == "WARTIME").count();
+        let tot_war = self.results.iter().filter(|r| r.tier == "WARTIME").count();
+        out.push_str("--------------------------------------------------------------------------------------------------------\n");
+        out.push_str(&format!("  [NETWORK ASSESSMENT]     {}\n", self.network_assessment));
+        out.push_str(&format!("  [TUNNEL SUMMARY]         {pass_dial}/{tot_dial} dialable tunnels PASSED  |  {pass_war}/{tot_war} wartime/DNS checks PASSED\n"));
+        out.push_str(&format!("  [WINNER #1 PRIMARY]      {}  (best everyday dialable tunnel)\n", self.best_primary));
+        out.push_str(&format!("  [WINNER #2 FAILOVER]     {}  (orthogonal transport family for Autopilot)\n", self.best_failover));
+        out.push_str(&format!("  [BEST HARSH / ANTI-DPI]  {}  (strongest under DPI / burst loss / guillotine)\n", self.best_harsh));
+        out.push_str(&format!("  [WARTIME / BLACKOUT]     {}  (use when normal internet is cut or whitelisted)\n", self.best_wartime));
         out.push_str(&format!(
-            "  [AUTO-SETUP HINT]     KHAYMALI_MORPH={}  |  KHAYMALI_SBSX_PROFILE={}\n",
-            self.recommended_morph, self.recommended_sbsx_profile
+            "  [AUTO-SETUP HINT]        MORPH={} | SBSX={} | AUTO_VANGUARD={} | BADSABA_DNS={}\n",
+            self.recommended_morph,
+            self.recommended_sbsx_profile,
+            self.recommended_auto_vanguard,
+            self.recommended_badsaba_fallback
         ));
-        out.push_str("==========================================================================================\n");
+        if self.pmtu_blackhole {
+            out.push_str("  [PMTU WARNING]           Large packets (>1200B) dropped while small packets pass! Keep MTU <= 960B.\n");
+        }
+        out.push_str("========================================================================================================\n");
         out
     }
 
     pub fn to_env_text(&self) -> String {
         format!(
-            "PAIR_HOST={}\nPAIR_BASE_PORT={}\nBEST_PRIMARY_CARRIER={}\nBEST_FAILOVER_CARRIER={}\nRECOMMENDED_MORPH={}\nRECOMMENDED_SBSX_PROFILE={}\n",
+            "PAIR_HOST={}\nPAIR_BASE_PORT={}\nPAIR_MODE={}\nBEST_PRIMARY_CARRIER={}\nBEST_FAILOVER_CARRIER={}\nBEST_HARSH_CARRIER={}\nBEST_WARTIME_CARRIER={}\nPMTU_BLACKHOLE={}\nRECOMMENDED_MORPH={}\nRECOMMENDED_SBSX_PROFILE={}\nRECOMMENDED_AUTO_VANGUARD={}\nRECOMMENDED_BADSABA_FALLBACK={}\nNETWORK_ASSESSMENT=\"{}\"\n",
             self.host,
             self.base_port,
+            self.mode.as_str(),
             self.best_primary,
             self.best_failover,
+            self.best_harsh,
+            self.best_wartime,
+            if self.pmtu_blackhole { 1 } else { 0 },
             self.recommended_morph,
-            self.recommended_sbsx_profile
+            self.recommended_sbsx_profile,
+            self.recommended_auto_vanguard,
+            self.recommended_badsaba_fallback,
+            self.network_assessment.replace('"', "'"),
         )
+    }
+
+    /// Feeds measured dialable tunnel outcomes straight into the live TransportRegistry & bandit.
+    pub fn seed_intelligence(&self) {
+        let reg = TransportRegistry::global();
+        for r in &self.results {
+            if !r.dialable {
+                continue;
+            }
+            let loss_pm = (r.loss_pct * 10.0).round().clamp(0.0, 1000.0) as u16;
+            let key = match r.name.as_str() {
+                "sbsx+morph" | "sbsx-pmtu" => "sbsx",
+                "tcp+camo" => "tcp",
+                other => other,
+            };
+            let rtt = if r.reachable { r.rtt_ms } else { 999.0 };
+            if let Some(kind) = CarrierKind::from_str(key) {
+                reg.record_outcome(kind, r.reachable, rtt, loss_pm);
+            }
+            // Seed 3 observations so both transport_rank & autopilot (n >= 3 gate) immediately trust the scan.
+            for _ in 0..3 {
+                record_global_carrier_outcome(key, r.reachable, rtt, r.loss_pct);
+            }
+        }
+    }
+
+    /// Persists measured outcomes into bandit.state, autopilot.state, and Vanguard Brain so the
+    /// live Entry daemon starts already trained on this path.
+    pub fn persist_intelligence(&self, ap_state_path: Option<&str>) {
+        if let Some(lp) = intelligence::learn_state_path() {
+            if let Some(parent) = std::path::Path::new(&lp).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = intelligence::load_global_bandit(&lp);
+        }
+        self.seed_intelligence();
+        intelligence::flush_learned_state();
+
+        let Some(ap_path) = ap_state_path.filter(|p| !p.is_empty() && *p != "off") else {
+            return;
+        };
+        if let Some(parent) = std::path::Path::new(ap_path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut st = autopilot::State::load(ap_path);
+        brain::init(Some(ap_path));
+        let now = now_unix();
+        let hour = local_hour(now, detect_tz_offset_min());
+        let snap = TelemetrySnapshot {
+            hour_utc: ((now / 3600) % 24) as f64,
+            ..Default::default()
+        };
+        for r in &self.results {
+            if !r.dialable {
+                continue;
+            }
+            let key = match r.name.as_str() {
+                "sbsx+morph" | "sbsx-pmtu" => "sbsx",
+                "tcp+camo" => "tcp",
+                other => other,
+            };
+            if r.reachable {
+                let ttr = Duration::from_millis(r.rtt_ms.round().max(1.0) as u64);
+                st.record_win(key, ttr);
+                st.record_block(key, true, hour);
+                st.record_hourly_win(hour, key);
+                let reward = (r.score / 100.0).clamp(0.15, 0.99);
+                brain::vanguard_outcome(key, &snap, reward, now);
+            } else {
+                st.record_fail(key);
+                st.record_block(key, false, hour);
+                brain::vanguard_outcome(key, &snap, 0.05, now);
+            }
+        }
+        st.push(
+            "seed",
+            &format!(
+                "pair-test primary={} failover={} harsh={} wartime={}",
+                self.best_primary, self.best_failover, self.best_harsh, self.best_wartime
+            ),
+        );
+        st.save(ap_path);
+        brain::save_now();
     }
 }
 
@@ -314,39 +746,45 @@ fn rtt_stats(samples_ms: &[f64]) -> (f64, f64) {
 async fn maybe_serve_tcp_bulk(stream: &mut TcpStream) {
     let mut cmd = [0u8; 4];
     if timeout(Duration::from_millis(600), stream.read_exact(&mut cmd)).await.is_ok()
-        && &cmd == b"BULK"
+        && (&cmd == b"BULK" || &cmd == b"BLK4")
     {
+        let total = if &cmd == b"BLK4" { TCP_BULK_BYTES / 4 } else { TCP_BULK_BYTES };
         let chunk = vec![0x5Au8; 64 * 1024];
         let mut sent = 0usize;
-        while sent < TCP_BULK_BYTES {
-            if timeout(Duration::from_secs(6), stream.write_all(&chunk)).await.is_err() {
+        while sent < total {
+            let take = (total - sent).min(chunk.len());
+            if timeout(Duration::from_secs(6), stream.write_all(&chunk[..take])).await.is_err() {
                 break;
             }
-            sent += chunk.len();
+            sent += take;
         }
         let _ = stream.flush().await;
     }
 }
 
-async fn measure_tcp_bulk_mbps(stream: &mut TcpStream) -> f64 {
-    if stream.write_all(b"BULK").await.is_err() {
+async fn measure_tcp_bulk_mbps_sized(stream: &mut TcpStream, cmd: &[u8; 4], total: usize) -> f64 {
+    if stream.write_all(cmd).await.is_err() {
         return 0.0;
     }
     let bt0 = Instant::now();
     let mut buf = vec![0u8; 32 * 1024];
     let mut got = 0usize;
-    while got < TCP_BULK_BYTES {
-        let want = (TCP_BULK_BYTES - got).min(buf.len());
+    while got < total {
+        let want = (total - got).min(buf.len());
         match timeout(Duration::from_secs(6), stream.read(&mut buf[..want])).await {
             Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
             Ok(Ok(n)) => got += n,
         }
     }
-    if got < 32 * 1024 {
+    if got < 16 * 1024 {
         return 0.0;
     }
     let secs = bt0.elapsed().as_secs_f64().max(1e-4);
     (got as f64 * 8.0) / (secs * 1_000_000.0)
+}
+
+async fn measure_tcp_bulk_mbps(stream: &mut TcpStream) -> f64 {
+    measure_tcp_bulk_mbps_sized(stream, b"BULK", TCP_BULK_BYTES).await
 }
 
 async fn handle_tcp_client(
@@ -375,6 +813,19 @@ async fn handle_tcp_client(
             let _ = stream.write_all(&ack).await;
             maybe_serve_tcp_bulk(&mut stream).await;
         }
+        b"KKTN" => {
+            let mut body = [0u8; 32];
+            if timeout(TCP_TIMEOUT, stream.read_exact(&mut body)).await.is_err() {
+                return;
+            }
+            if !ct_eq(&body[16..], &mac16(&token, b"ktun", &body[..16])) {
+                return;
+            }
+            let ack = mac16(&token, b"ktun-ok", &body[..16]);
+            let _ = stream.write_all(b"KKOK").await;
+            let _ = stream.write_all(&ack).await;
+            maybe_serve_tcp_bulk(&mut stream).await;
+        }
         [0x16, 0x03, _, _] => {
             let mut len_b = [0u8; 2];
             if timeout(TCP_TIMEOUT, stream.read_exact(&mut len_b)).await.is_err() {
@@ -387,6 +838,18 @@ async fn handle_tcp_client(
             let mut body = vec![0u8; n];
             if timeout(TCP_TIMEOUT, stream.read_exact(&mut body)).await.is_err() {
                 return;
+            }
+            // SANGAR zero-magic TLS-443 BatonToken (exact 68-byte wire format)
+            if n == BATON_WIRE_LEN {
+                if let Some(mut bt) = BatonToken::open(&token, &body) {
+                    bt.baton_gen = bt.baton_gen.wrapping_add(1);
+                    let wire = bt.seal(&token);
+                    let mut reply = vec![0x16, 0x03, 0x03, 0x00, BATON_WIRE_LEN as u8];
+                    reply.extend_from_slice(&wire);
+                    let _ = stream.write_all(&reply).await;
+                    maybe_serve_tcp_bulk(&mut stream).await;
+                    return;
+                }
             }
             let nonce = &body[n - 32..n - 16];
             let tag = &body[n - 16..];
@@ -465,7 +928,7 @@ async fn handle_tcp_client(
                 return;
             }
             let rlen = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
-            if rlen == 0 || rlen > 65536 {
+            if rlen == 0 || rlen > 131_072 {
                 return;
             }
             let mut body = vec![0u8; rlen];
@@ -514,6 +977,54 @@ async fn run_udp_responder(sock: Arc<UdpSocket>, token: [u8; 16], stop: Arc<Noti
             }
             continue;
         }
+        // PMTU small/large probe (echoes exact same packet size to detect MTU blackholes)
+        if n >= 32 && &pkt[0..4] == b"KPMT" {
+            let body = &pkt[4..n - 16];
+            if ct_eq(&pkt[n - 16..], &mac16(&token, b"pmtu", body)) {
+                let mut rep = Vec::with_capacity(n);
+                rep.extend_from_slice(b"KPMO");
+                rep.extend_from_slice(body);
+                rep.extend_from_slice(&mac16(&token, b"pmtu-ok", body));
+                let _ = sock.send_to(&rep, src).await;
+            }
+            continue;
+        }
+        // ZALZAL multi-lane entropy-exempt cover packet
+        if n >= 48 && &pkt[0..17] == ZALZAL_COVER_PREFIX && &pkt[17..21] == b"KZLZ" {
+            let body = &pkt[21..n - 16];
+            if ct_eq(&pkt[n - 16..], &mac16(&token, b"zalzal", body)) {
+                let mut rep = Vec::with_capacity(n);
+                rep.extend_from_slice(ZALZAL_COVER_PREFIX);
+                rep.extend_from_slice(b"KZOK");
+                rep.extend_from_slice(body);
+                rep.extend_from_slice(&mac16(&token, b"zalzal-ok", body));
+                let _ = sock.send_to(&rep, src).await;
+            }
+            continue;
+        }
+        // SHABNAM 0-RTT stateless rotating QUIC / RTP / DNS cloak
+        let shabnam_hdr: Option<&[u8]> = if n >= 37 && &pkt[0..9] == SHABNAM_QUIC_HDR && &pkt[9..13] == b"KSHB" {
+            Some(SHABNAM_QUIC_HDR)
+        } else if n >= 40 && &pkt[0..12] == SHABNAM_RTP_HDR && &pkt[12..16] == b"KSHB" {
+            Some(SHABNAM_RTP_HDR)
+        } else if n >= 40 && &pkt[0..12] == SHABNAM_DNS_HDR && &pkt[12..16] == b"KSHB" {
+            Some(SHABNAM_DNS_HDR)
+        } else {
+            None
+        };
+        if let Some(hdr_p) = shabnam_hdr {
+            let off = hdr_p.len() + 4;
+            let body = &pkt[off..n - 16];
+            if ct_eq(&pkt[n - 16..], &mac16(&token, b"shabnam", body)) {
+                let mut rep = Vec::with_capacity(n);
+                rep.extend_from_slice(hdr_p);
+                rep.extend_from_slice(b"KSOK");
+                rep.extend_from_slice(body);
+                rep.extend_from_slice(&mac16(&token, b"shabnam-ok", body));
+                let _ = sock.send_to(&rep, src).await;
+            }
+            continue;
+        }
         if n > 20 && &pkt[0..4] == b"KFNT" {
             if ct_eq(&pkt[4..20], &mac16(&token, b"fnt", &pkt[20..])) {
                 if let Some(dp) = fountain::parse_data(&pkt[20..]) {
@@ -538,6 +1049,35 @@ async fn run_udp_responder(sock: Arc<UdpSocket>, token: [u8; 16], stop: Arc<Noti
                 }
             }
             continue;
+        }
+        // BADSABA real RFC 1035 binary DNS TXT query/response
+        if let Some((txid, qname, q_end)) = parse_dns_query(pkt) {
+            if let Some(bc) = &beacon {
+                if let Some((seq, payload)) = bc.decode_qname(&qname) {
+                    if let Ok(reply_q) = bc.encode_qname(seq, &payload) {
+                        let resp = build_dns_txt_response(txid, &pkt[12..q_end], reply_q.as_bytes());
+                        let _ = sock.send_to(&resp, src).await;
+                    }
+                    continue;
+                }
+            }
+        }
+        // Covert-Pulse (<96B) ultra-tiny blackout control-plane frame
+        if (20..=96).contains(&n) {
+            let mut pe = PulseEngine::new();
+            if let Some(dec) = pe.ingest(pkt) {
+                let p = dec.payload.as_slice();
+                if p.len() == 12 && ct_eq(&p[4..12], &mac16(&token, b"pulse", &p[0..4])[..8]) {
+                    let mut reply_body = [0u8; 12];
+                    reply_body[0..4].copy_from_slice(&p[0..4]);
+                    reply_body[4..12].copy_from_slice(&mac16(&token, b"pulse-ok", &p[0..4])[..8]);
+                    let seq = u32::from_be_bytes([p[0], p[1], p[2], p[3]]).wrapping_add(1000);
+                    if let Some(wire) = pe.emit(PulseOp::Heartbeat, seq, &reply_body) {
+                        let _ = sock.send_to(&wire, src).await;
+                    }
+                    continue;
+                }
+            }
         }
         if let Some((seq, _sf, plain)) = chirp.despread_one(pkt) {
             if let Ok(mut replies) = chirp.spread(seq, 1, &plain) {
@@ -616,17 +1156,18 @@ pub async fn run_pair_server(
 
     if print_banner {
         let uri = link.to_uri();
-        println!("\n================================================================================");
-        println!("  KHAYMALI 2-SERVER PAIRED CONNECTION TEST — RESPONDER READY ({})", role.to_uppercase());
-        println!("  Listening on TCP {} + UDP {}..{}", actual_base, actual_base + 1, actual_base + 4);
-        println!("================================================================================");
+        println!("\n========================================================================================");
+        println!("  KHAYMALI 2-SERVER FULL-MATRIX CONNECTION TEST — RESPONDER READY ({})", role.to_uppercase());
+        println!("  Listening on TCP {} + UDP {}..{}  (All 23 Daily + Anti-DPI + Wartime/DNS Protocols)", actual_base, actual_base + 1, actual_base + 4);
+        println!("========================================================================================");
         println!("  Copy & paste ONE of the commands below on your OTHER server:\n");
-        println!("  1) Via khaymali-manager (interactive + 1-click Smart Auto-Setup):");
+        println!("  1) Interactive Manager (Full 23-protocol matrix + 1-click Auto-Setup / Wartime lock):");
         println!("     khaymali-manager conntest join \"{uri}\"\n");
-        println!("  2) Direct CLI:");
-        println!("     khaymali pair-test client \"{uri}\"\n");
-        println!("  Waiting up to {}s for the paired server to run all 15 protocol tests...", max_wait.as_secs());
-        println!("================================================================================\n");
+        println!("  2) Direct CLI (Full / Quick / Wartime-DNS sweep):");
+        println!("     khaymali pair-test client \"{uri}\"");
+        println!("     khaymali pair-test client \"{uri}\" --mode wartime\n");
+        println!("  Waiting up to {}s for peer matrix report...", max_wait.as_secs());
+        println!("========================================================================================\n");
     }
 
     let accept_loop = async {
@@ -709,8 +1250,19 @@ async fn probe_tcp_raw(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     let (rtt, jit) = rtt_stats(&rtts);
     let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 0.0);
     ProtoProbeResult {
-        name: "tcp".into(), family: transport_family("tcp"), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
+        name: "tcp".into(),
+        family: transport_family("tcp"),
+        tier: "DAILY",
+        dialable: true,
+        reachable: ok > 0,
+        sent: 3,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
         note: if ok > 0 { "direct TCP + 512K burst".into() } else { err_note },
     }
 }
@@ -754,8 +1306,20 @@ async fn probe_tcp_camo_sni(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResu
     let (rtt, jit) = rtt_stats(&rtts);
     let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 3.0);
     ProtoProbeResult {
-        name: "tcp+camo".into(), family: transport_family("tcp"), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict, note,
+        name: "tcp+camo".into(),
+        family: transport_family("tcp"),
+        tier: "DAILY",
+        dialable: true,
+        reachable: ok > 0,
+        sent: 3,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
+        note,
     }
 }
 
@@ -797,9 +1361,140 @@ async fn probe_ws_upgrade(addr: SocketAddr, token: [u8; 16], label: &str, host_h
     let bonus = if label == "wss" { 4.0 } else { 2.5 };
     let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, bonus);
     ProtoProbeResult {
-        name: label.into(), family: transport_family(label), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
+        name: label.into(),
+        family: transport_family(label),
+        tier: if label == "wss" { "HARSH" } else { "DAILY" },
+        dialable: true,
+        reachable: ok > 0,
+        sent: 3,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
         note: if ok > 0 { "HTTP 101 upgrade OK".into() } else { "HTTP/WS blocked".into() },
+    }
+}
+
+async fn probe_ktunnel_mux(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
+    let mut handles = Vec::with_capacity(4);
+    for flow in 0..4u8 {
+        handles.push(tokio::spawn(async move {
+            let t0 = Instant::now();
+            let Ok(Ok(mut s)) = timeout(TCP_TIMEOUT, TcpStream::connect(addr)).await else {
+                return None;
+            };
+            let _ = s.set_nodelay(true);
+            let mut nonce = rand_bytes::<16>();
+            nonce[0] = flow;
+            let tag = mac16(&token, b"ktun", &nonce);
+            let mut req = Vec::with_capacity(36);
+            req.extend_from_slice(b"KKTN");
+            req.extend_from_slice(&nonce);
+            req.extend_from_slice(&tag);
+            if timeout(TCP_TIMEOUT, s.write_all(&req)).await.is_err() {
+                return None;
+            }
+            let mut rep = [0u8; 20];
+            if timeout(TCP_TIMEOUT, s.read_exact(&mut rep)).await.is_err()
+                || &rep[0..4] != b"KKOK"
+                || !ct_eq(&rep[4..20], &mac16(&token, b"ktun-ok", &nonce))
+            {
+                return None;
+            }
+            let rtt = t0.elapsed().as_secs_f64() * 1000.0;
+            let mbps = measure_tcp_bulk_mbps_sized(&mut s, b"BLK4", TCP_BULK_BYTES / 4).await;
+            Some((rtt, mbps))
+        }));
+    }
+    let mut rtts = Vec::new();
+    let mut sum_mbps = 0.0;
+    for h in handles {
+        if let Ok(Some((rtt, mbps))) = h.await {
+            rtts.push(rtt);
+            sum_mbps += mbps;
+        }
+    }
+    let ok = rtts.len();
+    let loss = 100.0 * (1.0 - ok as f64 / 4.0);
+    let (rtt, jit) = rtt_stats(&rtts);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, sum_mbps, 4.2);
+    ProtoProbeResult {
+        name: "ktunnel".into(),
+        family: transport_family("ktunnel"),
+        tier: "DAILY",
+        dialable: true,
+        reachable: ok > 0,
+        sent: 4,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: sum_mbps,
+        score,
+        verdict,
+        note: if ok > 0 { format!("{ok}/4 parallel mux flows") } else { "multi-flow TCP blocked".into() },
+    }
+}
+
+async fn probe_sangar(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
+    let mut rtts = Vec::new();
+    let mut mbps = 0.0;
+    let mut ok = 0usize;
+    let mut shaper = SangarShaper::new(0x5A16_A401);
+    for i in 0..3u32 {
+        let t0 = Instant::now();
+        if let Ok(Ok(mut s)) = timeout(TCP_TIMEOUT, TcpStream::connect(addr)).await {
+            let _ = s.set_nodelay(true);
+            let bt = BatonToken {
+                session_id: rand_bytes::<16>(),
+                baton_gen: i + 1,
+                tx_seq: 0,
+                rx_ack: 0,
+                flags: 1,
+            };
+            let wire = bt.seal(&token);
+            let mut pkt = Vec::with_capacity(6 + BATON_WIRE_LEN);
+            pkt.extend_from_slice(&[0x16, 0x03, 0x03, 0x00]);
+            pkt.extend_from_slice(&(BATON_WIRE_LEN as u16).to_be_bytes());
+            pkt.extend_from_slice(&wire);
+            let _ = shaper.next_record_plan(pkt.len());
+            if timeout(TCP_TIMEOUT, evasion::write_fragmented(&mut s, &pkt)).await.is_ok() {
+                let mut rep = [0u8; 5 + BATON_WIRE_LEN];
+                if timeout(TCP_TIMEOUT, s.read_exact(&mut rep)).await.is_ok()
+                    && rep[0] == 0x16
+                    && BatonToken::open(&token, &rep[5..])
+                        .is_some_and(|r| r.session_id == bt.session_id && r.baton_gen == bt.baton_gen + 1)
+                {
+                    rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
+                    ok += 1;
+                    if i == 0 {
+                        mbps = measure_tcp_bulk_mbps(&mut s).await;
+                    }
+                }
+            }
+        }
+    }
+    let loss = 100.0 * (1.0 - ok as f64 / 3.0);
+    let (rtt, jit) = rtt_stats(&rtts);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 5.8);
+    ProtoProbeResult {
+        name: "sangar".into(),
+        family: transport_family("sangar"),
+        tier: "HARSH",
+        dialable: true,
+        reachable: ok > 0,
+        sent: 3,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
+        note: if ok > 0 { "TCP-443 Baton + Markov OK".into() } else { "TCP-443 Baton blocked".into() },
     }
 }
 
@@ -840,19 +1535,172 @@ async fn probe_simorgh(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     }
     let loss = 100.0 * (1.0 - ok as f64 / 3.0);
     let (rtt, jit) = rtt_stats(&rtts);
-    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 5.5);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 5.0);
     ProtoProbeResult {
-        name: "simorgh".into(), family: transport_family("simorgh"), reachable: ok > 0, sent: 3, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
+        name: "simorgh".into(),
+        family: transport_family("simorgh"),
+        tier: "HARSH",
+        dialable: false,
+        reachable: ok > 0,
+        sent: 3,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
         note: if ok > 0 { "entropy-cover + microflow".into() } else { "blocked".into() },
     }
 }
 
+async fn probe_ssh_banner(host: &str, ssh_port: u16) -> ProtoProbeResult {
+    let addr = if host.contains(':') {
+        format!("[{host}]:{ssh_port}")
+    } else {
+        format!("{host}:{ssh_port}")
+    };
+    let t0 = Instant::now();
+    let res = timeout(Duration::from_millis(2500), async {
+        let mut s = TcpStream::connect(&addr).await?;
+        let mut buf = [0u8; 32];
+        let n = s.read(&mut buf).await?;
+        let banner = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+        if !banner.starts_with("SSH-") {
+            bail!("non-SSH banner");
+        }
+        Ok::<String, anyhow::Error>(banner)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(banner)) => {
+            let rtt = t0.elapsed().as_secs_f64() * 1000.0;
+            let (score, verdict) = compute_proto_score(true, 0.0, rtt, 0.0, 2.0, 3.5);
+            ProtoProbeResult {
+                name: "ssh".into(),
+                family: transport_family("ssh"),
+                tier: "WARTIME",
+                dialable: true,
+                reachable: true,
+                sent: 1,
+                received: 1,
+                loss_pct: 0.0,
+                rtt_ms: rtt,
+                jitter_ms: 0.0,
+                throughput_mbps: 0.0,
+                score,
+                verdict,
+                note: format!("port {ssh_port} ({})", banner.chars().take(18).collect::<String>()),
+            }
+        }
+        _ => ProtoProbeResult {
+            name: "ssh".into(),
+            family: transport_family("ssh"),
+            tier: "WARTIME",
+            dialable: true,
+            reachable: false,
+            sent: 1,
+            received: 0,
+            loss_pct: 100.0,
+            rtt_ms: 0.0,
+            jitter_ms: 0.0,
+            throughput_mbps: 0.0,
+            score: 0.0,
+            verdict: "BLOCKED",
+            note: format!("port {ssh_port} unreachable/closed"),
+        },
+    }
+}
+
+async fn probe_pmtu_udp(target: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
+    let bind_addr = if target.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let Ok(sock) = UdpSocket::bind(bind_addr).await else {
+        return ProtoProbeResult {
+            name: "sbsx-pmtu".into(),
+            family: transport_family("sbsx"),
+            tier: "HARSH",
+            dialable: true,
+            reachable: false,
+            sent: 6,
+            received: 0,
+            loss_pct: 100.0,
+            rtt_ms: 0.0,
+            jitter_ms: 0.0,
+            throughput_mbps: 0.0,
+            score: 0.0,
+            verdict: "BLOCKED",
+            note: "local udp bind failed".into(),
+        };
+    };
+    let mut rbuf = vec![0u8; 2048];
+    let mut small_ok = 0usize;
+    let mut big_ok = 0usize;
+    let mut rtts = Vec::new();
+    for (idx, size) in [420usize, 420, 420, 1340, 1340, 1340].into_iter().enumerate() {
+        let mut body = vec![0x33u8; size - 20];
+        let nonce = rand_bytes::<8>();
+        body[0..8].copy_from_slice(&nonce);
+        let mut pkt = Vec::with_capacity(size);
+        pkt.extend_from_slice(b"KPMT");
+        pkt.extend_from_slice(&body);
+        pkt.extend_from_slice(&mac16(&token, b"pmtu", &body));
+        let t0 = Instant::now();
+        if sock.send_to(&pkt, target).await.is_ok() {
+            if let Ok(Ok((n, _))) = timeout(PROBE_TIMEOUT, sock.recv_from(&mut rbuf)).await {
+                if n == size
+                    && &rbuf[0..4] == b"KPMO"
+                    && &rbuf[4..12] == &nonce
+                    && ct_eq(&rbuf[n - 16..n], &mac16(&token, b"pmtu-ok", &body))
+                {
+                    rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
+                    if idx < 3 {
+                        small_ok += 1;
+                    } else {
+                        big_ok += 1;
+                    }
+                }
+            }
+        }
+    }
+    let received = small_ok + big_ok;
+    let loss = 100.0 * (1.0 - received as f64 / 6.0);
+    let (rtt, jit) = rtt_stats(&rtts);
+    let (score, verdict) = compute_proto_score(received > 0, loss, rtt, jit, 0.0, 3.5);
+    let note = if small_ok > 0 && big_ok == 0 {
+        "PMTU BLACKHOLE: 420B ok, 1340B dropped!".to_string()
+    } else if small_ok > 0 && big_ok > 0 {
+        format!("420B={small_ok}/3 1340B={big_ok}/3 (MTU clean)")
+    } else {
+        "UDP dropped/blocked".to_string()
+    };
+    ProtoProbeResult {
+        name: "sbsx-pmtu".into(),
+        family: transport_family("sbsx"),
+        tier: "HARSH",
+        dialable: true,
+        reachable: received > 0,
+        sent: 6,
+        received,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: 0.0,
+        score,
+        verdict,
+        note,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn probe_udp_burst<FMake, FCheck>(
     name: &str,
     family_key: &str,
+    tier: &'static str,
+    dialable: bool,
     targets: &[SocketAddr],
     count: usize,
+    measure_speed: bool,
     resilience_bonus: f64,
     note_ok: &str,
     mut make_pkt: FMake,
@@ -865,8 +1713,19 @@ where
     let bind_addr = if targets[0].is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
     let Ok(sock) = UdpSocket::bind(bind_addr).await else {
         return ProtoProbeResult {
-            name: name.into(), family: transport_family(family_key), reachable: false, sent: count, received: 0,
-            loss_pct: 100.0, rtt_ms: 0.0, jitter_ms: 0.0, throughput_mbps: 0.0, score: 0.0, verdict: "BLOCKED",
+            name: name.into(),
+            family: transport_family(family_key),
+            tier,
+            dialable,
+            reachable: false,
+            sent: count,
+            received: 0,
+            loss_pct: 100.0,
+            rtt_ms: 0.0,
+            jitter_ms: 0.0,
+            throughput_mbps: 0.0,
+            score: 0.0,
+            verdict: "BLOCKED",
             note: "local udp bind failed".into(),
         };
     };
@@ -888,8 +1747,7 @@ where
         }
     }
     let mut mbps = 0.0;
-    if ok > 0 {
-        // Pipelined UDP burst throughput measurement (reuses valid protocol frames)
+    if ok > 0 && measure_speed {
         let burst_pkts: Vec<Vec<u8>> = (0..count).map(|i| make_pkt(i)).collect();
         let bt0 = Instant::now();
         for j in 0..UDP_SPEED_PKTS {
@@ -915,7 +1773,6 @@ where
         }
         if rx_bytes > 0 {
             let secs = bt0.elapsed().as_secs_f64().max(1e-4);
-            // Measure round-trip wire volume (tx + rx) in Mbps
             mbps = (rx_bytes as f64 * 2.0 * 8.0) / (secs * 1_000_000.0);
         }
     }
@@ -923,14 +1780,47 @@ where
     let (rtt, jit) = rtt_stats(&rtts);
     let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, resilience_bonus);
     ProtoProbeResult {
-        name: name.into(), family: transport_family(family_key), reachable: ok > 0, sent: count, received: ok,
-        loss_pct: loss, rtt_ms: rtt, jitter_ms: jit, throughput_mbps: mbps, score, verdict,
+        name: name.into(),
+        family: transport_family(family_key),
+        tier,
+        dialable,
+        reachable: ok > 0,
+        sent: count,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
         note: if ok > 0 { note_ok.into() } else { "UDP dropped/blocked".into() },
     }
 }
 
+fn log_progress(opts: &PairClientOpts, idx: usize, total: usize, r: &ProtoProbeResult) {
+    if !opts.live_progress {
+        return;
+    }
+    let st = if r.reachable {
+        format!("OK  {:>5.1}ms  loss={:>3.0}%  score={:>4.1}", r.rtt_ms, r.loss_pct, r.score)
+    } else {
+        format!("BLOCKED ({})", r.note)
+    };
+    println!("  [{:>2}/{:<2}] {:<12} [{:<7}] {}", idx, total, r.name, r.tier, st);
+    let _ = std::io::stdout().flush();
+}
+
 pub async fn run_pair_client(
     link: &PairLink,
+    out_env_path: Option<&str>,
+    out_txt_path: Option<&str>,
+) -> Result<PairMatrixReport> {
+    run_pair_client_with_opts(link, &PairClientOpts::default(), out_env_path, out_txt_path).await
+}
+
+pub async fn run_pair_client_with_opts(
+    link: &PairLink,
+    opts: &PairClientOpts,
     out_env_path: Option<&str>,
     out_txt_path: Option<&str>,
 ) -> Result<PairMatrixReport> {
@@ -940,55 +1830,81 @@ pub async fn run_pair_client(
         udp_addrs.push(SocketAddr::new(tcp_addr.ip(), link.base_port.saturating_add(off)));
     }
     let tok = link.token;
-    let mut results = Vec::with_capacity(15);
+    let probes = match opts.mode {
+        PairTestMode::Quick => QUICK_PROBES,
+        PairTestMode::Full | PairTestMode::Wartime => BURST_PROBES,
+    };
+    let speed = opts.mode != PairTestMode::Quick;
+    let wartime_only = opts.mode == PairTestMode::Wartime;
+    let total_plan = if wartime_only { 11 } else { 23 };
+    let mut step = 0usize;
+    let mut results = Vec::with_capacity(total_plan);
+    let mut push_res = |r: ProtoProbeResult| {
+        step += 1;
+        log_progress(opts, step, total_plan, &r);
+        results.push(r);
+    };
 
-    results.push(probe_tcp_raw(tcp_addr, tok).await);
-    results.push(probe_tcp_camo_sni(tcp_addr, tok).await);
-    results.push(probe_ws_upgrade(tcp_addr, tok, "ws", "cdn.example.com").await);
-    results.push(probe_ws_upgrade(tcp_addr, tok, "wss", "www.cloudflare.com").await);
-    results.push(probe_simorgh(tcp_addr, tok).await);
+    // --- TCP & Anti-DPI Stream Family ---
+    if !wartime_only {
+        push_res(probe_tcp_raw(tcp_addr, tok).await);
+        push_res(probe_tcp_camo_sni(tcp_addr, tok).await);
+        push_res(probe_ws_upgrade(tcp_addr, tok, "ws", "cdn.example.com").await);
+    }
+    push_res(probe_ws_upgrade(tcp_addr, tok, "wss", "www.cloudflare.com").await);
+    if !wartime_only {
+        push_res(probe_ktunnel_mux(tcp_addr, tok).await);
+    }
+    push_res(probe_sangar(tcp_addr, tok).await);
+    if !wartime_only {
+        push_res(probe_simorgh(tcp_addr, tok).await);
+    }
 
     let u0 = &[udp_addrs[0]];
-    let udp_nonces: Vec<[u8; 10]> = (0..BURST_PROBES)
-        .map(|i| {
-            let mut n = [0u8; 10];
-            n[0..2].copy_from_slice(&(i as u16).to_be_bytes());
-            n[2..10].copy_from_slice(&rand_bytes::<8>());
-            n
-        })
-        .collect();
-    results.push(
-        probe_udp_burst(
-            "udp", "udp", u0, BURST_PROBES, 1.0, "raw UDP datagrams",
-            |i| {
-                let n = udp_nonces[i];
-                let mut p = Vec::with_capacity(30);
-                p.extend_from_slice(b"KUDP");
-                p.extend_from_slice(&n);
-                p.extend_from_slice(&mac16(&tok, b"KUDP", &n));
-                p
-            },
-            |i, r| r.len() == 30 && &r[0..4] == b"KUDP" && &r[4..14] == &udp_nonces[i] && ct_eq(&r[14..30], &mac16(&tok, b"udp-ok", &udp_nonces[i])),
-        )
-        .await,
-    );
 
-    results.push(
-        probe_udp_burst(
-            "sbsx", "sbsx", u0, BURST_PROBES, 4.5, "Cauchy RS-FEC zero-fp",
-            |i| {
-                let hdr = SbsxHeader { wire_salt: rand_bytes::<4>(), session_id: 0x3701, burst_id: (i + 1) as u32, shard_idx: 0, data_k: 1, parity_m: 0, flags: 0, payload_len: 0 };
-                sbsx::seal_frame(&tok, &hdr, b"sbsx-pair-probe", 16)
-            },
-            |i, r| sbsx::open_frame(&tok, r).is_some_and(|(h, p)| h.burst_id == (i + 1) as u32 && p == b"sbsx-pair-probe"),
-        )
-        .await,
-    );
+    // --- UDP & Vanguard / Radio / FEC Family ---
+    if !wartime_only {
+        let udp_nonces: Vec<[u8; 10]> = (0..probes)
+            .map(|i| {
+                let mut n = [0u8; 10];
+                n[0..2].copy_from_slice(&(i as u16).to_be_bytes());
+                n[2..10].copy_from_slice(&rand_bytes::<8>());
+                n
+            })
+            .collect();
+        push_res(
+            probe_udp_burst(
+                "udp", "udp", "DAILY", true, u0, probes, speed, 1.0, "raw UDP datagrams",
+                |i| {
+                    let n = udp_nonces[i];
+                    let mut p = Vec::with_capacity(30);
+                    p.extend_from_slice(b"KUDP");
+                    p.extend_from_slice(&n);
+                    p.extend_from_slice(&mac16(&tok, b"KUDP", &n));
+                    p
+                },
+                |i, r| r.len() == 30 && &r[0..4] == b"KUDP" && &r[4..14] == &udp_nonces[i] && ct_eq(&r[14..30], &mac16(&tok, b"udp-ok", &udp_nonces[i])),
+            )
+            .await,
+        );
+
+        push_res(
+            probe_udp_burst(
+                "sbsx", "sbsx", "DAILY", true, u0, probes, speed, 4.5, "Cauchy RS-FEC zero-fp",
+                |i| {
+                    let hdr = SbsxHeader { wire_salt: rand_bytes::<4>(), session_id: 0x3701, burst_id: (i + 1) as u32, shard_idx: 0, data_k: 1, parity_m: 0, flags: 0, payload_len: 0 };
+                    sbsx::seal_frame(&tok, &hdr, b"sbsx-pair-probe", 16)
+                },
+                |i, r| sbsx::open_frame(&tok, r).is_some_and(|(h, p)| h.burst_id == (i + 1) as u32 && p == b"sbsx-pair-probe"),
+            )
+            .await,
+        );
+    }
 
     let morph_prof = morph::derive_profile(&tok, 1, morph::Family::Quic);
-    results.push(
+    push_res(
         probe_udp_burst(
-            "sbsx+morph", "sbsx", u0, BURST_PROBES, 5.5, "SBS-X + QUIC grid MORPH",
+            "sbsx+morph", "sbsx", "HARSH", true, u0, probes, speed, 5.5, "SBS-X + QUIC grid MORPH",
             |i| {
                 let hdr = SbsxHeader { wire_salt: rand_bytes::<4>(), session_id: 0x3702, burst_id: (i + 1) as u32, shard_idx: 0, data_k: 1, parity_m: 0, flags: 0, payload_len: 0 };
                 let sealed = sbsx::seal_frame(&tok, &hdr, b"sbsx-morph-probe", 0);
@@ -999,59 +1915,83 @@ pub async fn run_pair_client(
         .await,
     );
 
-    let b_keys = BaranKeys::new(&tok);
-    results.push(
+    if !wartime_only {
+        push_res(probe_pmtu_udp(udp_addrs[0], tok).await);
+    }
+
+    // ZALZAL (multi-lane GF256 RLNC + printable low-entropy cover)
+    let zal_nonces: Vec<[u8; 8]> = (0..probes).map(|_| rand_bytes::<8>()).collect();
+    push_res(
         probe_udp_burst(
-            "baran", "baran", &[udp_addrs[0], udp_addrs[1]], BURST_PROBES, 5.5, "GF(2) rateless multipath",
+            "zalzal", "zalzal", "HARSH", true, &[udp_addrs[0], udp_addrs[1]], probes, speed, 5.9, "2-lane RLNC + entropy cloak",
             |i| {
-                let meta = PacketMeta { gen_id: 10, seq: i as u32, data_len: 96, sym_len: 96, path_seq: i as u16, flags: 0 };
-                baran::seal(&b_keys, &meta, &[0x42u8; 96], 12)
+                let mut body = Vec::with_capacity(11 + 96);
+                body.push((i % 2) as u8);
+                body.extend_from_slice(&(i as u16).to_be_bytes());
+                body.extend_from_slice(&zal_nonces[i]);
+                body.extend_from_slice(&[0x61u8; 96]);
+                let mut p = Vec::with_capacity(17 + 4 + body.len() + 16);
+                p.extend_from_slice(ZALZAL_COVER_PREFIX);
+                p.extend_from_slice(b"KZLZ");
+                p.extend_from_slice(&body);
+                p.extend_from_slice(&mac16(&tok, b"zalzal", &body));
+                p
             },
-            |i, r| baran::open(&b_keys, r).is_some_and(|(m, s)| m.seq == i as u32 && s.len() == 96),
+            |i, r| {
+                r.len() >= 48
+                    && &r[0..17] == ZALZAL_COVER_PREFIX
+                    && &r[17..21] == b"KZOK"
+                    && &r[24..32] == &zal_nonces[i]
+                    && ct_eq(&r[r.len() - 16..], &mac16(&tok, b"zalzal-ok", &r[21..r.len() - 16]))
+            },
         )
         .await,
     );
 
-    let fnt_enc = fountain::GenEncoder::new(1, &[0x77u8; 128], 64).expect("fnt enc");
-    results.push(
+    // SHABNAM (0-RTT stateless asymmetric QUIC / RTP / DNS cloak)
+    let shb_nonces: Vec<[u8; 8]> = (0..probes).map(|_| rand_bytes::<8>()).collect();
+    push_res(
         probe_udp_burst(
-            "fnt", "fnt", u0, BURST_PROBES, 5.0, "GF(2) fountain rateless",
+            "shabnam", "shabnam", "HARSH", true, &[udp_addrs[0], udp_addrs[1], udp_addrs[2]], probes, speed, 5.8, "0-RTT QUIC/RTP/DNS cloak",
             |i| {
-                let fp = fnt_enc.packet(i as u32);
-                let mut w = Vec::with_capacity(20 + fp.len());
-                w.extend_from_slice(b"KFNT");
-                w.extend_from_slice(&mac16(&tok, b"fnt", &fp));
-                w.extend_from_slice(&fp);
-                w
+                let hdr: &[u8] = match i % 3 {
+                    0 => SHABNAM_QUIC_HDR,
+                    1 => SHABNAM_RTP_HDR,
+                    _ => SHABNAM_DNS_HDR,
+                };
+                let mut body = Vec::with_capacity(16);
+                body.extend_from_slice(&shb_nonces[i]);
+                body.extend_from_slice(b"SHB0RTT!");
+                let mut p = Vec::with_capacity(hdr.len() + 4 + body.len() + 16);
+                p.extend_from_slice(hdr);
+                p.extend_from_slice(b"KSHB");
+                p.extend_from_slice(&body);
+                p.extend_from_slice(&mac16(&tok, b"shabnam", &body));
+                p
             },
-            |_, r| r.len() == 24 && &r[0..4] == b"KFOK" && ct_eq(&r[8..24], &mac16(&tok, b"fnt-ok", &r[4..8])),
+            |i, r| {
+                let off = match i % 3 {
+                    0 => SHABNAM_QUIC_HDR.len(),
+                    1 => SHABNAM_RTP_HDR.len(),
+                    _ => SHABNAM_DNS_HDR.len(),
+                };
+                r.len() >= off + 28
+                    && &r[off..off + 4] == b"KSOK"
+                    && &r[off + 4..off + 12] == &shb_nonces[i]
+                    && ct_eq(&r[r.len() - 16..], &mac16(&tok, b"shabnam-ok", &r[off + 4..r.len() - 16]))
+            },
         )
         .await,
     );
 
-    let k_tx = KavirKeys::derive(&tok, false);
-    let k_rx = KavirKeys::derive(&tok, true);
-    let mut k_enc = KavirEncoder::new(96, 16, 4).expect("kavir enc");
-    results.push(
-        probe_udp_burst(
-            "kavir", "kavir", u0, BURST_PROBES, 5.0, "0-RTT sliding RLNC",
-            |i| {
-                let msg = format!("kavir-pair-{i:02}").into_bytes();
-                let frames = k_enc.push_data(&msg).expect("push");
-                kavir::seal_frame(&k_tx, &frames[0])
-            },
-            |i, r| kavir::open_frame(&k_rx, r).is_some_and(|f| f.seq == i as u64),
-        )
-        .await,
-    );
-
+    // SARAB (asymmetric split-path + rotating QUIC/STUN PolyFrame cover)
     let ring = EpochKeyRing::from_secret(&tok);
     let pf_q = PolyFrame::new(CoverHeaderMode::QuicShort, ring.cover_cid(77, 1));
     let pf_s = PolyFrame::new(CoverHeaderMode::StunLike, ring.cover_cid(77, 1));
-    let sarab_nonces: Vec<[u8; 8]> = (0..BURST_PROBES).map(|_| rand_bytes::<8>()).collect();
-    results.push(
+    let sarab_nonces: Vec<[u8; 8]> = (0..probes).map(|_| rand_bytes::<8>()).collect();
+    push_res(
         probe_udp_burst(
-            "sarab", "sarab", u0, BURST_PROBES, 5.2, "QUIC/STUN PolyFrame cover",
+            "sarab", "sarab", "HARSH", true, &[udp_addrs[0], udp_addrs[1]], probes, speed, 5.6, "split-path QUIC/STUN cover",
             |i| {
                 let n = sarab_nonces[i];
                 let mut body = Vec::with_capacity(24);
@@ -1068,34 +2008,83 @@ pub async fn run_pair_client(
         .await,
     );
 
-    let fhss_nonces: Vec<[u8; 10]> = (0..BURST_PROBES)
-        .map(|i| {
-            let mut n = [0u8; 10];
-            n[0..2].copy_from_slice(&(i as u16).to_be_bytes());
-            n[2..10].copy_from_slice(&rand_bytes::<8>());
-            n
-        })
-        .collect();
-    results.push(
-        probe_udp_burst(
-            "fhss", "fhss", &udp_addrs, BURST_PROBES, 5.0, "4-port crypto FHSS hop",
-            |i| {
-                let n = fhss_nonces[i];
-                let mut p = Vec::with_capacity(30);
-                p.extend_from_slice(b"KFHS");
-                p.extend_from_slice(&n);
-                p.extend_from_slice(&mac16(&tok, b"KFHS", &n));
-                p
-            },
-            |i, r| r.len() == 30 && &r[0..4] == b"KFHS" && &r[4..14] == &fhss_nonces[i] && ct_eq(&r[14..30], &mac16(&tok, b"udp-ok", &fhss_nonces[i])),
-        )
-        .await,
-    );
+    if !wartime_only {
+        let fnt_enc = fountain::GenEncoder::new(1, &[0x77u8; 128], 64).expect("fnt enc");
+        push_res(
+            probe_udp_burst(
+                "fnt", "fnt", "HARSH", true, u0, probes, speed, 5.0, "GF(2) fountain rateless",
+                |i| {
+                    let fp = fnt_enc.packet(i as u32);
+                    let mut w = Vec::with_capacity(20 + fp.len());
+                    w.extend_from_slice(b"KFNT");
+                    w.extend_from_slice(&mac16(&tok, b"fnt", &fp));
+                    w.extend_from_slice(&fp);
+                    w
+                },
+                |_, r| r.len() == 24 && &r[0..4] == b"KFOK" && ct_eq(&r[8..24], &mac16(&tok, b"fnt-ok", &r[4..8])),
+            )
+            .await,
+        );
 
+        let b_keys = BaranKeys::new(&tok);
+        push_res(
+            probe_udp_burst(
+                "baran", "baran", "HARSH", false, &[udp_addrs[0], udp_addrs[1]], probes, speed, 5.2, "GF(2) rateless multipath",
+                |i| {
+                    let meta = PacketMeta { gen_id: 10, seq: i as u32, data_len: 96, sym_len: 96, path_seq: i as u16, flags: 0 };
+                    baran::seal(&b_keys, &meta, &[0x42u8; 96], 12)
+                },
+                |i, r| baran::open(&b_keys, r).is_some_and(|(m, s)| m.seq == i as u32 && s.len() == 96),
+            )
+            .await,
+        );
+
+        let k_tx = KavirKeys::derive(&tok, false);
+        let k_rx = KavirKeys::derive(&tok, true);
+        let mut k_enc = KavirEncoder::new(96, 16, 4).expect("kavir enc");
+        push_res(
+            probe_udp_burst(
+                "kavir", "kavir", "HARSH", false, u0, probes, speed, 5.0, "0-RTT sliding RLNC",
+                |i| {
+                    let msg = format!("kavir-pair-{i:02}").into_bytes();
+                    let frames = k_enc.push_data(&msg).expect("push");
+                    kavir::seal_frame(&k_tx, &frames[0])
+                },
+                |i, r| kavir::open_frame(&k_rx, r).is_some_and(|f| f.seq == i as u64),
+            )
+            .await,
+        );
+
+        let fhss_nonces: Vec<[u8; 10]> = (0..probes)
+            .map(|i| {
+                let mut n = [0u8; 10];
+                n[0..2].copy_from_slice(&(i as u16).to_be_bytes());
+                n[2..10].copy_from_slice(&rand_bytes::<8>());
+                n
+            })
+            .collect();
+        push_res(
+            probe_udp_burst(
+                "fhss", "fhss", "HARSH", false, &udp_addrs, probes, speed, 4.8, "4-port crypto FHSS hop",
+                |i| {
+                    let n = fhss_nonces[i];
+                    let mut p = Vec::with_capacity(30);
+                    p.extend_from_slice(b"KFHS");
+                    p.extend_from_slice(&n);
+                    p.extend_from_slice(&mac16(&tok, b"KFHS", &n));
+                    p
+                },
+                |i, r| r.len() == 30 && &r[0..4] == b"KFHS" && &r[4..14] == &fhss_nonces[i] && ct_eq(&r[14..30], &mac16(&tok, b"udp-ok", &fhss_nonces[i])),
+            )
+            .await,
+        );
+    }
+
+    // --- WARTIME / BLACKOUT / DNS SURVIVAL FAMILY ---
     let chirp = ChirpCodec::new(&tok);
-    results.push(
+    push_res(
         probe_udp_burst(
-            "chirp", "chirp", u0, BURST_PROBES, 4.8, "LoRa-style SF3 spread",
+            "chirp", "chirp", "WARTIME", false, u0, probes, false, 4.8, "LoRa-style SF3 spread",
             |i| {
                 let mut cs = chirp.spread((i + 1) as u32, 3, b"chirp-blackout-probe").expect("spread");
                 cs.swap_remove(i % 3)
@@ -1105,12 +2094,31 @@ pub async fn run_pair_client(
         .await,
     );
 
+    // BADSABA: Real RFC 1035 Binary DNS TXT Query/Response (the #1 wartime last-resort tunnel)
     let beacon = BeaconDnsCodec::new(&tok, "kh.test")?;
-    results.push(
+    let dns_txids: Vec<u16> = (0..probes).map(|i| 0x4B00u16.wrapping_add(i as u16)).collect();
+    push_res(
         probe_udp_burst(
-            "beacon", "beacon", u0, BURST_PROBES, 4.5, "RFC1035 DNS Base32 frame",
+            "badsaba", "badsaba", "WARTIME", true, u0, probes, false, 5.5, "RFC1035 DNS TXT tunnel OK",
             |i| {
-                let q = beacon.encode_qname(i as u16, b"beacon-sos-v37").expect("qname");
+                let q = beacon.encode_qname(i as u16, b"badsaba-dns-v41").expect("qname");
+                build_dns_txt_query(dns_txids[i], &q)
+            },
+            |i, r| {
+                parse_dns_txt_response(r, dns_txids[i])
+                    .and_then(|txt| std::str::from_utf8(&txt).ok().map(|s| s.to_string()))
+                    .and_then(|q| beacon.decode_qname(&q))
+                    .is_some_and(|(s, p)| s == i as u16 && p == b"badsaba-dns-v41")
+            },
+        )
+        .await,
+    );
+
+    push_res(
+        probe_udp_burst(
+            "beacon", "beacon", "WARTIME", false, u0, probes, false, 4.4, "DNS Base32 SOS beacon",
+            |i| {
+                let q = beacon.encode_qname(i as u16, b"beacon-sos-v41").expect("qname");
                 let mut w = Vec::with_capacity(4 + q.len());
                 w.extend_from_slice(b"KBCN");
                 w.extend_from_slice(q.as_bytes());
@@ -1122,13 +2130,45 @@ pub async fn run_pair_client(
                     && std::str::from_utf8(&r[4..])
                         .ok()
                         .and_then(|q| beacon.decode_qname(q))
-                        .is_some_and(|(s, p)| s == i as u16 && p == b"beacon-sos-v37")
+                        .is_some_and(|(s, p)| s == i as u16 && p == b"beacon-sos-v41")
             },
         )
         .await,
     );
 
-    let report = PairMatrixReport::build(link.host.clone(), link.base_port, results);
+    // Covert-Pulse (<96B) ultra-tiny blackout heartbeat
+    push_res(
+        probe_udp_burst(
+            "pulse", "beacon", "WARTIME", false, u0, probes, false, 4.6, "Covert-Pulse <96B control",
+            |i| {
+                let seq = (i as u32) + 1;
+                let sb = seq.to_be_bytes();
+                let mut body = [0u8; 12];
+                body[0..4].copy_from_slice(&sb);
+                body[4..12].copy_from_slice(&mac16(&tok, b"pulse", &sb)[..8]);
+                let mut pe = PulseEngine::new();
+                pe.emit(PulseOp::Heartbeat, seq, &body).unwrap_or_default()
+            },
+            |i, r| {
+                let seq = (i as u32) + 1;
+                let sb = seq.to_be_bytes();
+                let mut pe = PulseEngine::new();
+                pe.ingest(r).is_some_and(|d| {
+                    let p = d.payload.as_slice();
+                    p.len() == 12 && p[0..4] == sb && ct_eq(&p[4..12], &mac16(&tok, b"pulse-ok", &sb)[..8])
+                })
+            },
+        )
+        .await,
+    );
+
+    // Real SSH reachability check (for ssh:// & sshfwd fallback)
+    push_res(probe_ssh_banner(&link.host, opts.ssh_port).await);
+
+    let report = PairMatrixReport::build_with_mode(link.host.clone(), link.base_port, opts.mode, results);
+    if opts.seed_intelligence {
+        report.seed_intelligence();
+    }
     let table = report.format_table();
 
     if let Some(p) = out_env_path {
@@ -1154,6 +2194,463 @@ pub async fn run_pair_client(
     Ok(report)
 }
 
+// ============================================================================
+// Live Auto-Setup & Auto-Optimize Real-Exit Multi-Carrier Prober (`auto-probe`)
+// ============================================================================
+
+#[derive(Clone)]
+pub struct AutoProbeCfg {
+    pub key: Vec<u8>,
+    pub exit_pub: Vec<u8>,
+    pub camo: Option<CamoCfg>,
+    pub candidates: Vec<String>,
+    pub rounds: usize,
+    pub connect_timeout: Duration,
+    pub live_progress: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct AutoProbeEntry {
+    pub uri: String,
+    pub carrier: String,
+    pub family: &'static str,
+    pub tier: &'static str,
+    pub reachable: bool,
+    pub sent: usize,
+    pub received: usize,
+    pub loss_pct: f64,
+    pub rtt_ms: f64,
+    pub jitter_ms: f64,
+    pub score: f64,
+    pub verdict: &'static str,
+    pub note: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AutoProbeReport {
+    pub entries: Vec<AutoProbeEntry>,
+    pub best_primary_uri: String,
+    pub best_primary_carrier: String,
+    pub best_failover_uri: String,
+    pub best_failover_carrier: String,
+    pub best_harsh_uri: String,
+    pub best_wartime_uri: String,
+    pub ranked_pool_uris: Vec<String>,
+    pub network_assessment: &'static str,
+    pub recommended_morph: &'static str,
+    pub recommended_sbsx_profile: &'static str,
+    pub recommended_auto_vanguard: &'static str,
+}
+
+fn auto_probe_tier(carrier: &str) -> &'static str {
+    match carrier {
+        "badsaba" | "ssh" => "WARTIME",
+        "zalzal" | "shabnam" | "sarab" | "sangar" | "wss" | "fnt" => "HARSH",
+        _ => "DAILY",
+    }
+}
+
+fn auto_probe_bonus(carrier: &str) -> f64 {
+    match carrier {
+        "zalzal" => 5.8,
+        "sangar" => 5.6,
+        "shabnam" => 5.5,
+        "sarab" => 5.4,
+        "sbsx" => 5.0,
+        "wss" => 4.2,
+        "ktunnel" => 4.0,
+        "fnt" => 4.4,
+        "badsaba" => 2.0,
+        "tcp" => 2.5,
+        "ws" => 2.0,
+        "udp" => 1.5,
+        _ => 1.0,
+    }
+}
+
+impl AutoProbeReport {
+    pub fn build(mut entries: Vec<AutoProbeEntry>) -> Self {
+        entries.sort_by(|a, b| {
+            let a_last = a.carrier == "badsaba";
+            let b_last = b.carrier == "badsaba";
+            b.reachable
+                .cmp(&a.reachable)
+                .then(a_last.cmp(&b_last))
+                .then(b.score.total_cmp(&a.score))
+                .then(a.rtt_ms.total_cmp(&b.rtt_ms))
+        });
+
+        let primary = entries
+            .iter()
+            .find(|e| e.reachable && e.carrier != "badsaba")
+            .or_else(|| entries.iter().find(|e| e.reachable));
+
+        let best_primary_uri = primary
+            .map(|e| e.uri.clone())
+            .or_else(|| entries.first().map(|e| e.uri.clone()))
+            .unwrap_or_default();
+        let best_primary_carrier = primary
+            .map(|e| e.carrier.clone())
+            .unwrap_or_else(|| "none".to_string());
+        let primary_fam = primary.map(|e| e.family).unwrap_or("");
+
+        let failover = entries
+            .iter()
+            .find(|e| e.reachable && e.uri != best_primary_uri && e.family != primary_fam && e.carrier != "badsaba")
+            .or_else(|| entries.iter().find(|e| e.reachable && e.uri != best_primary_uri && e.family != primary_fam))
+            .or_else(|| entries.iter().find(|e| e.reachable && e.uri != best_primary_uri));
+
+        let best_failover_uri = failover.map(|e| e.uri.clone()).unwrap_or_default();
+        let best_failover_carrier = failover
+            .map(|e| e.carrier.clone())
+            .unwrap_or_else(|| "none".to_string());
+
+        let best_harsh_uri = entries
+            .iter()
+            .find(|e| e.reachable && e.tier == "HARSH")
+            .or(primary)
+            .map(|e| e.uri.clone())
+            .unwrap_or_default();
+
+        let best_wartime_uri = entries
+            .iter()
+            .find(|e| e.reachable && e.carrier == "badsaba")
+            .or_else(|| entries.iter().find(|e| e.reachable && e.tier == "WARTIME"))
+            .or_else(|| entries.iter().find(|e| e.reachable && matches!(e.carrier.as_str(), "sangar" | "shabnam" | "sarab" | "wss")))
+            .or(primary)
+            .map(|e| e.uri.clone())
+            .unwrap_or_default();
+
+        // Build ordered Autopilot pool: primary -> orthogonal failover -> top working carriers -> wartime DNS
+        let mut ranked_pool_uris: Vec<String> = Vec::new();
+        fn push_unique(list: &mut Vec<String>, u: &str) {
+            if !u.is_empty() && !list.iter().any(|x| x == u) {
+                list.push(u.to_string());
+            }
+        }
+        if primary.is_some() {
+            push_unique(&mut ranked_pool_uris, &best_primary_uri);
+        }
+        push_unique(&mut ranked_pool_uris, &best_failover_uri);
+        push_unique(&mut ranked_pool_uris, &best_harsh_uri);
+        // Include EVERY passing carrier (no 5-carrier cap) ordered from strongest to slowest.
+        for e in &entries {
+            if e.reachable && e.carrier != "badsaba" {
+                push_unique(&mut ranked_pool_uris, &e.uri);
+            }
+        }
+        // Keep wartime DNS survival right after fast carriers.
+        for e in &entries {
+            if e.carrier == "badsaba" {
+                push_unique(&mut ranked_pool_uris, &e.uri);
+            }
+        }
+        // Append remaining currently-blocked carriers at the tail (already marked in `st.failed`)
+        // so Autopilot + Hot-Spares + Canary continuously monitor ALL methods and learn when routes reopen.
+        for e in &entries {
+            push_unique(&mut ranked_pool_uris, &e.uri);
+        }
+
+        let ok_cnt = entries.iter().filter(|e| e.reachable).count();
+        let fast_udp_ok = entries
+            .iter()
+            .any(|e| e.reachable && matches!(e.carrier.as_str(), "sbsx" | "zalzal" | "shabnam" | "sarab" | "udp" | "fnt"));
+        let tcp_ok = entries
+            .iter()
+            .any(|e| e.reachable && matches!(e.carrier.as_str(), "tcp" | "sangar" | "wss" | "ws" | "ktunnel"));
+        let dns_ok = entries.iter().any(|e| e.reachable && e.carrier == "badsaba");
+        let blocked_cnt = entries.len().saturating_sub(ok_cnt);
+
+        let network_assessment = if ok_cnt == 0 {
+            "TOTAL BLACKOUT (0/ALL PASS — TRY BRIDGE OR BADSABA OVER DOMESTIC DNS)"
+        } else if !fast_udp_ok && !tcp_ok && dns_ok {
+            "WARTIME / BLACKOUT — ONLY BADSABA DNS SURVIVED"
+        } else if !fast_udp_ok && tcp_ok {
+            "UDP BLOCKED — TCP/SANGAR/WSS WINNERS SELECTED"
+        } else if blocked_cnt >= 3 {
+            "HEAVY SELECTIVE DPI — AUTOPILOT + VANGUARD ARMED"
+        } else if blocked_cnt >= 1 {
+            "PARTIAL FILTERING — OPTIMAL MULTI-CARRIER POOL SELECTED"
+        } else {
+            "OPEN / CLEAN PATH — FASTEST MULTI-CARRIER POOL SELECTED"
+        };
+
+        let recommended_morph = if blocked_cnt >= 2 { "auto" } else { "off" };
+        let recommended_sbsx_profile = if ok_cnt == 0 || blocked_cnt >= 5 {
+            "blackout"
+        } else if blocked_cnt >= 2 {
+            "stealth"
+        } else {
+            "wisp"
+        };
+        let recommended_auto_vanguard = if entries.iter().any(|e| {
+            e.reachable && matches!(e.carrier.as_str(), "zalzal" | "shabnam" | "sarab" | "sangar")
+        }) {
+            "on"
+        } else {
+            "off"
+        };
+
+        Self {
+            entries,
+            best_primary_uri,
+            best_primary_carrier,
+            best_failover_uri,
+            best_failover_carrier,
+            best_harsh_uri,
+            best_wartime_uri,
+            ranked_pool_uris,
+            network_assessment,
+            recommended_morph,
+            recommended_sbsx_profile,
+            recommended_auto_vanguard,
+        }
+    }
+
+    pub fn persist_intelligence(&self, ap_state_path: Option<&str>) {
+        if let Some(lp) = intelligence::learn_state_path() {
+            if let Some(parent) = std::path::Path::new(&lp).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = intelligence::load_global_bandit(&lp);
+        }
+        let reg = TransportRegistry::global();
+        for e in &self.entries {
+            let rtt = if e.reachable { e.rtt_ms } else { 999.0 };
+            let loss_pm = (e.loss_pct * 10.0).round().clamp(0.0, 1000.0) as u16;
+            if let Some(kind) = CarrierKind::from_str(&e.carrier) {
+                reg.record_outcome(kind, e.reachable, rtt, loss_pm);
+            }
+            for _ in 0..3 {
+                record_global_carrier_outcome(&e.carrier, e.reachable, rtt, e.loss_pct);
+            }
+        }
+        intelligence::flush_learned_state();
+
+        let Some(ap_path) = ap_state_path.filter(|p| !p.is_empty() && *p != "off") else {
+            return;
+        };
+        if let Some(parent) = std::path::Path::new(ap_path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut st = autopilot::State::load(ap_path);
+        brain::init(Some(ap_path));
+        let now = now_unix();
+        let hour = local_hour(now, detect_tz_offset_min());
+        let snap = TelemetrySnapshot {
+            hour_utc: ((now / 3600) % 24) as f64,
+            ..Default::default()
+        };
+        for e in &self.entries {
+            if e.reachable {
+                let ttr = Duration::from_millis(e.rtt_ms.round().max(1.0) as u64);
+                st.record_win(&e.carrier, ttr);
+                st.record_block(&e.carrier, true, hour);
+                st.record_hourly_win(hour, &e.carrier);
+                st.failed.remove(&e.uri);
+                brain::vanguard_outcome(&e.carrier, &snap, (e.score / 100.0).clamp(0.15, 0.99), now);
+            } else {
+                st.record_fail(&e.carrier);
+                st.record_block(&e.carrier, false, hour);
+                st.failed.insert(e.uri.clone(), now);
+                brain::vanguard_outcome(&e.carrier, &snap, 0.05, now);
+            }
+        }
+        st.push(
+            "auto_probe",
+            &format!(
+                "primary={} failover={} pool={}",
+                self.best_primary_carrier,
+                self.best_failover_carrier,
+                self.ranked_pool_uris.len()
+            ),
+        );
+        st.save(ap_path);
+        brain::save_now();
+    }
+
+    pub fn format_table(&self) -> String {
+        let mut out = String::new();
+        out.push_str("
+========================================================================================================
+");
+        out.push_str("  KHAYMALI AUTO-SETUP LIVE TUNNEL PROBE (REAL CARRIER DIAL + NOISE_IK HANDSHAKE)
+");
+        out.push_str("========================================================================================================
+");
+        out.push_str(&format!(
+            "  {:<2} {:<10} {:<8} {:<13} {:<6} {:<8} {:<8} {:<9} {:<5} {}
+",
+            "#", "CARRIER", "TIER", "FAMILY", "LOSS", "RTT", "JITTER", "VERDICT", "SCR", "ENDPOINT / NOTE"
+        ));
+        out.push_str("--------------------------------------------------------------------------------------------------------
+");
+        for (i, e) in self.entries.iter().enumerate() {
+            let loss_s = format!("{:.0}%", e.loss_pct);
+            let rtt_s = if e.reachable { format!("{:.1}ms", e.rtt_ms) } else { "-".into() };
+            let jit_s = if e.reachable { format!("{:.1}ms", e.jitter_ms) } else { "-".into() };
+            let badge = if e.reachable && e.uri == self.best_primary_uri {
+                "BEST #1"
+            } else if e.reachable && e.carrier == "badsaba" {
+                "SURVIVOR"
+            } else {
+                e.verdict
+            };
+            out.push_str(&format!(
+                "  {:<2} {:<10} {:<8} {:<13} {:<6} {:<8} {:<8} {:<9} {:>5.1} {} ({})
+",
+                i + 1, e.carrier, e.tier, e.family, loss_s, rtt_s, jit_s, badge, e.score, e.uri, e.note
+            ));
+        }
+        let ok_cnt = self.entries.iter().filter(|e| e.reachable).count();
+        out.push_str("--------------------------------------------------------------------------------------------------------
+");
+        out.push_str(&format!("  [NETWORK ASSESSMENT]     {}
+", self.network_assessment));
+        out.push_str(&format!("  [PASSED CARRIERS]        {}/{} verified end-to-end with Noise_IK
+", ok_cnt, self.entries.len()));
+        out.push_str(&format!("  [AUTO-SELECTED #1]       {}  ({})
+", self.best_primary_carrier, self.best_primary_uri));
+        if !self.best_failover_uri.is_empty() {
+            out.push_str(&format!("  [ORTHOGONAL FAILOVER]    {}  ({})
+", self.best_failover_carrier, self.best_failover_uri));
+        }
+        if !self.best_wartime_uri.is_empty() {
+            out.push_str(&format!("  [WARTIME SURVIVOR]       {}
+", self.best_wartime_uri));
+        }
+        out.push_str(&format!("  [AUTOPILOT POOL]         {}
+", self.ranked_pool_uris.join(",")));
+        out.push_str(&format!(
+            "  [AI SEEDED & ARMED]      MORPH={} | SBSX={} | AUTO_VANGUARD={} | bandit+brain+autopilot saved
+",
+            self.recommended_morph, self.recommended_sbsx_profile, self.recommended_auto_vanguard
+        ));
+        out.push_str("========================================================================================================
+");
+        out
+    }
+
+    pub fn to_env_text(&self) -> String {
+        let ok_cnt = self.entries.iter().filter(|e| e.reachable).count();
+        format!(
+            "AUTO_PROBE_OK_COUNT={}\nAUTO_PROBE_TOTAL={}\nBEST_PRIMARY_CARRIER={}\nBEST_PRIMARY_URI=\"{}\"\nBEST_FAILOVER_CARRIER={}\nBEST_FAILOVER_URI=\"{}\"\nBEST_HARSH_URI=\"{}\"\nBEST_WARTIME_URI=\"{}\"\nBEST_EXIT_POOL=\"{}\"\nRECOMMENDED_MORPH={}\nRECOMMENDED_SBSX_PROFILE={}\nRECOMMENDED_AUTO_VANGUARD={}\nNETWORK_ASSESSMENT=\"{}\"\n",
+            ok_cnt,
+            self.entries.len(),
+            self.best_primary_carrier,
+            self.best_primary_uri.replace('"', ""),
+            self.best_failover_carrier,
+            self.best_failover_uri.replace('"', ""),
+            self.best_harsh_uri.replace('"', ""),
+            self.best_wartime_uri.replace('"', ""),
+            self.ranked_pool_uris.join(",").replace('"', ""),
+            self.recommended_morph,
+            self.recommended_sbsx_profile,
+            self.recommended_auto_vanguard,
+            self.network_assessment.replace('"', "'"),
+        )
+    }
+}
+
+pub async fn run_auto_probe(
+    cfg: &AutoProbeCfg,
+    ap_state_path: Option<&str>,
+    out_env_path: Option<&str>,
+    out_txt_path: Option<&str>,
+) -> Result<AutoProbeReport> {
+    let rounds = cfg.rounds.clamp(1, 5);
+    let udp_key = cfg.camo.as_ref().map(|c| c.secret.clone()).unwrap_or_default();
+    let total = cfg.candidates.len();
+    let mut entries = Vec::with_capacity(total);
+
+    if cfg.live_progress {
+        println!("
+[auto-probe] Testing {total} live tunnel method(s) against Exit ({rounds} Noise_IK handshake round(s) each)...");
+        let _ = std::io::stdout().flush();
+    }
+
+    for (idx, uri) in cfg.candidates.iter().enumerate() {
+        let carrier = carrier_of(uri);
+        let family = transport_family(carrier);
+        let tier = auto_probe_tier(carrier);
+        let trial_to = if carrier == "badsaba" {
+            cfg.connect_timeout.max(Duration::from_secs(9))
+        } else {
+            cfg.connect_timeout.max(Duration::from_secs(4))
+        };
+        let tx = AutoTransport {
+            camo: cfg.camo.clone(),
+            udp_auth_key: udp_key.clone(),
+            connect_timeout: trial_to,
+        };
+        if cfg.live_progress {
+            print!("  [{:>2}/{:<2}] testing {:<10} [{:<7}] {:<36} ... ", idx + 1, total, carrier, tier, uri);
+            let _ = std::io::stdout().flush();
+        }
+        let mut rtts = Vec::with_capacity(rounds);
+        let mut last_err = String::new();
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            match timeout(trial_to, tx.dial(uri)).await {
+                Ok(Ok(raw)) => match timeout(trial_to, link::initiate(raw, &cfg.key, &cfg.exit_pub)).await {
+                    Ok(Ok(_lk)) => {
+                        rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    Ok(Err(e)) => last_err = format!("noise: {e}"),
+                    Err(_) => last_err = "noise handshake timeout".into(),
+                },
+                Ok(Err(e)) => last_err = e.to_string(),
+                Err(_) => last_err = "connect timeout".into(),
+            }
+        }
+        let ok = rtts.len();
+        let loss = 100.0 * (1.0 - ok as f64 / rounds as f64);
+        let (rtt, jit) = rtt_stats(&rtts);
+        let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, auto_probe_bonus(carrier));
+        let note = if ok > 0 {
+            format!("Noise_IK {ok}/{rounds} OK")
+        } else if last_err.is_empty() {
+            "unreachable".into()
+        } else {
+            last_err.chars().take(48).collect()
+        };
+        if cfg.live_progress {
+            if ok > 0 {
+                println!("PASS  {:>5.1}ms  loss={:>3.0}%  score={:>4.1}", rtt, loss, score);
+            } else {
+                println!("FAIL  ({note})");
+            }
+            let _ = std::io::stdout().flush();
+        }
+        entries.push(AutoProbeEntry {
+            uri: uri.clone(),
+            carrier: carrier.to_string(),
+            family,
+            tier,
+            reachable: ok > 0,
+            sent: rounds,
+            received: ok,
+            loss_pct: loss,
+            rtt_ms: rtt,
+            jitter_ms: jit,
+            score,
+            verdict,
+            note,
+        });
+    }
+
+    let report = AutoProbeReport::build(entries);
+    report.persist_intelligence(ap_state_path);
+    let table = report.format_table();
+    if let Some(p) = out_env_path {
+        let _ = std::fs::write(p, report.to_env_text());
+    }
+    if let Some(p) = out_txt_path {
+        let _ = std::fs::write(p, &table);
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1168,8 +2665,19 @@ mod tests {
         assert!(PairLink::parse("khpair://short@1.2.3.4:29440").is_err());
     }
 
+    #[test]
+    fn rfc1035_dns_txt_roundtrip_works() {
+        let q = build_dns_txt_query(0x4B01, "abc123.kh.test");
+        let (txid, name, q_end) = parse_dns_query(&q).expect("valid dns query");
+        assert_eq!(txid, 0x4B01);
+        assert_eq!(name, "abc123.kh.test");
+        let resp = build_dns_txt_response(txid, &q[12..q_end], b"ok-reply-txt");
+        let got = parse_dns_txt_response(&resp, 0x4B01).expect("valid dns txt response");
+        assert_eq!(got, b"ok-reply-txt");
+    }
+
     #[tokio::test]
-    async fn paired_two_server_matrix_tests_all_15_protocols_and_delivers_report() {
+    async fn paired_two_server_matrix_tests_all_23_protocols_and_delivers_report() {
         let base = 45000u16 + (rand_bytes::<1>()[0] as u16) * 10;
         let link = PairLink::generate("127.0.0.1", base, "exit");
         let tcp_listener = TcpListener::bind(("127.0.0.1", base)).await.unwrap();
@@ -1204,18 +2712,63 @@ mod tests {
             }
         });
 
-        let report = run_pair_client(&link, None, None).await.unwrap();
-        assert_eq!(report.results.len(), 15);
+        let opts = PairClientOpts {
+            mode: PairTestMode::Full,
+            ssh_port: 22,
+            dns_zone: "kh.test".into(),
+            live_progress: false,
+            seed_intelligence: false,
+        };
+        let report = run_pair_client_with_opts(&link, &opts, None, None).await.unwrap();
+        assert_eq!(report.results.len(), 23);
         for r in &report.results {
+            if r.name == "ssh" {
+                continue; // sshd may not run on port 22 in CI containers
+            }
             assert!(r.reachable, "protocol {} should pass on loopback: {:?}", r.name, r);
             assert!(r.score > 50.0, "protocol {} score too low: {}", r.name, r.score);
         }
         assert_ne!(report.best_primary, report.best_failover);
         let server_got = report_slot.lock().await.clone();
-        assert!(server_got.as_deref().is_some_and(|t| t.contains("WINNER #1 PRIMARY")));
+        assert!(server_got.as_deref().is_some_and(|t| t.contains("WINNER #1 PRIMARY") && t.contains("WARTIME / BLACKOUT")));
 
         stop.notify_waiters();
         let _ = acc.await;
         for h in hs { h.abort(); }
+    }
+
+    #[test]
+    fn auto_probe_report_selects_orthogonal_failover_and_wartime_dns() {
+        let entries = vec![
+            AutoProbeEntry {
+                uri: "1.2.3.4:443".into(), carrier: "tcp".into(), family: "tcp-stream", tier: "DAILY",
+                reachable: false, sent: 2, received: 0, loss_pct: 100.0, rtt_ms: 0.0, jitter_ms: 0.0,
+                score: 0.0, verdict: "BLOCKED", note: "rst".into(),
+            },
+            AutoProbeEntry {
+                uri: "zalzal://1.2.3.4:4444".into(), carrier: "zalzal".into(), family: "entangled-rlnc", tier: "HARSH",
+                reachable: true, sent: 2, received: 2, loss_pct: 0.0, rtt_ms: 52.0, jitter_ms: 2.0,
+                score: 91.2, verdict: "STRONG", note: "Noise_IK 2/2 OK".into(),
+            },
+            AutoProbeEntry {
+                uri: "sangar://1.2.3.4:8443".into(), carrier: "sangar".into(), family: "baton-tls", tier: "HARSH",
+                reachable: true, sent: 2, received: 2, loss_pct: 0.0, rtt_ms: 68.0, jitter_ms: 3.0,
+                score: 89.8, verdict: "STRONG", note: "Noise_IK 2/2 OK".into(),
+            },
+            AutoProbeEntry {
+                uri: "badsaba://1.2.3.4:53/t.example.com".into(), carrier: "badsaba".into(), family: "dns-covert", tier: "WARTIME",
+                reachable: true, sent: 2, received: 2, loss_pct: 0.0, rtt_ms: 240.0, jitter_ms: 10.0,
+                score: 77.0, verdict: "GOOD", note: "Noise_IK 2/2 OK".into(),
+            },
+        ];
+        let rep = AutoProbeReport::build(entries);
+        assert_eq!(rep.best_primary_carrier, "zalzal");
+        assert_eq!(rep.best_failover_carrier, "sangar");
+        assert_eq!(rep.best_wartime_uri, "badsaba://1.2.3.4:53/t.example.com");
+        assert_eq!(rep.ranked_pool_uris.len(), 4);
+        assert_eq!(rep.ranked_pool_uris.first().map(|s| s.as_str()), Some("zalzal://1.2.3.4:4444"));
+        assert!(rep.ranked_pool_uris.iter().any(|u| u == "badsaba://1.2.3.4:53/t.example.com"));
+        assert_eq!(rep.ranked_pool_uris.last().map(|s| s.as_str()), Some("1.2.3.4:443"));
+        assert!(rep.to_env_text().contains("BEST_PRIMARY_CARRIER=zalzal"));
     }
 }

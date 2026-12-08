@@ -1,31 +1,18 @@
-Khaymali Tunnel v0.40.0 — Vanguard Wave
+Khaymali Tunnel v0.41.1 — Mirage Wave + Auto-Optimize & Full Matrix
 =====================================================================================
-Target tag: v0.40.0
-Dependencies: Zero new Cargo crates (pure Rust, Rust 1.85+, offline-build safe).
+STATUS: COMPILED & VERIFIED on Ubuntu 24.04 (0 errors, 0 warnings)
+  - cargo check --all-targets --features full: PASS (0 warnings)
+  - cargo test --locked --lib: 601 passed, 0 failed
+  - cargo test --locked --test neg_security: 22 passed, 0 failed
+  - cargo build --release --features full: PASS
 
-What's in v0.40.0:
-  - 3 new full client/listener protocols:
-      * ZALZAL (`zalzal://`, `src/zalzal.rs`): Multi-lane GF(256) RLNC + entropy-exempt cloak.
-      * SHABNAM (`shabnam://`, `src/shabnam.rs`): 0-RTT stateless asymmetric cloak (QUIC/RTP/DNS) + Blind-Drop ReturnTicket.
-      * SANGAR (`sangar://`, `src/sangar.rs`): Anti-guillotine TCP-443 Web-Markov shaper + encrypted BatonToken.
-  - Protocol hardening across existing suite:
-      * ws_transport: removed /ws/tunnel & X-Khaymali-Auth DPI leaks (stealth web paths + Sec-WebSocket-Protocol auth + connect_race).
-      * camo: upgraded JA4 ClientHello to Chrome 131+ (X25519MLKEM768 + ALPS_NEW 0x44cd).
-      * simorgh: added zero-magic encrypted TeleportSyncFrame v2 (68B).
-      * sarab: randomized QuicShort flags, masked StunLike length + 4B align, added Dtls13AppData.
-      * ktunnel: parallel jittered subflow connect_race + dynamic random padding.
-      * sbsx: transparent optional entropy_guard cover prefix (KHAYMALI_SBSX_CLOAK=on).
-      * Cargo.toml: enabled fountain-carrier in `full` feature.
-  - Intelligence & Autopilot core (`src/regime_fsm.rs`, `brain.rs`, `autopilot.rs`):
-      * VanguardRegime 6-state hysteresis FSM + 6D discounted contextual learner (gamma=0.96) + NearBlackout memory freeze + MiniGoodputProbe scorer.
-      * CLI: `khaymali vanguard`, exit flags `--zalzal-listen`, `--shabnam-listen`, `--sangar-listen`, optional `KHAYMALI_AUTO_VANGUARD=on`.
-
-STATUS: COMPILED & VERIFIED on Ubuntu 24.04 (Rust 1.85+) — 583 lib + 22 neg_security + 8 e2e tests PASSED (0 failed); release & full builds OK.
-Static checks that DID pass:
-  - scripts/check_balance.py over all 136 src/ and tests/ .rs files (0 problems)
-  - scripts/check_xrefs.py (0 unresolved crate::module::item references)
-  - scripts/check_logic_ports.py, check_logic_ports_v39.py, check_logic_ports_v40.py (all PASSED)
-Required before publishing a binary:
-  cargo test --locked --lib
-  cargo test --locked --test neg_security
-  cargo build --release --features full
+What's new in v0.41.1:
+  - AI & Autopilot DNS Survival: BADSABA (DNS) prioritized in NearBlackout/InternationalBlackout,
+    persistent Bandit + Vanguard Brain + Autopilot seeding, 5-min all-method spare monitoring,
+    MAX_TRIES=8, and rich Persian/English Telegram alerts on switches, brownouts & recoveries.
+  - Full 23-Protocol Connection Test (`pair-test`): tests all Daily, Anti-DPI, and Wartime/DNS
+    (real RFC 1035 binary DNS TXT) protocols with PMTU blackhole detection and mode=full|quick|wartime.
+  - Smart Auto-Setup & Auto-Optimize (`auto-probe` / `khaymali-manager auto-optimize`): live-tests
+    all 13 real Exit tunnel methods with Noise_IK, selects the best primary + orthogonal failover,
+    keeps all methods in Autopilot's monitoring pool, trains AI, and notifies Telegram.
+  - Zero-warning cleanup in `src/badsaba.rs` and `src/sarab.rs`; updated CLI, LTM menu, Manager & TUI.

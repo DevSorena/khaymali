@@ -1,3 +1,30 @@
+## v0.41.1 (2026-12-08) — Auto-Optimize, 23-Protocol Matrix & Wartime DNS AI
+
+- **AI & Autopilot DNS Survival:** Prioritized `badsaba://` (DNS) in `NearBlackout` / `InternationalBlackout`, added persistent AI seeding (`bandit.state`, `autopilot.state`, Vanguard Brain), expanded Autopilot `MAX_TRIES_PER_RUN` to 8 and spare monitoring to 5 minutes across all methods, and added rich Persian+English Telegram alerts for switches, brownouts, flaps, and recoveries.
+- **Full 23-Protocol Connection Test (`pair-test`):** Probes all Daily, Anti-DPI (`zalzal`, `shabnam`, `sarab`, `sangar`, `sbsx+morph`, `sbsx-pmtu`, `ktunnel`, `fnt`, `baran`, `kavir`, `simorgh`, `fhss`), and Wartime (`badsaba` real RFC 1035 DNS TXT, `beacon`, `chirp`, `pulse`, `ssh`) protocols with `--mode full|quick|wartime`.
+- **Smart Auto-Setup & Auto-Optimize (`auto-probe`):** `setup-exit` enables all 11 listeners; `join` / `auto-optimize` live-tests all 13 dialable methods with Noise_IK, selects the best primary + orthogonal failover, enrolls every method into continuous Autopilot monitoring, applies BBR/FQ tuning, and reports to Telegram.
+- **Clean Build:** Fixed remaining compiler warnings in `src/badsaba.rs` and `src/sarab.rs` (0 warnings across all targets; 601 lib + 22 security tests passed).
+
+## [0.41.0] — Mirage Wave (2026-12-08)
+
+**NOT COMPILED.** No Rust toolchain was available. Run `cargo test --locked --lib && cargo build --release --features full` before use.
+What did run: `check_balance` (138 files), `check_xrefs`, `check_logic_ports{,_v39,_v40,_v41}.py`, `bash -n`, python parse of the TUI.
+
+### Added
+- **SARAB is now a real carrier** (`sarab://UP[+DOWN]`, `--sarab-listen`): per-packet PolyFrame rotation, direction-separated shared epoch keys, optional split uplink/downlink path via pilot frames, chaff. (It was only primitives before; `transport_engine`/`autopilot` advertised it but nothing could dial it.)
+- **BADSABA** (`badsaba://TARGET:PORT/ZONE`, `--badsaba-listen/--badsaba-zone`, `KHAYMALI_BADSABA_ZONE`): authenticated DNS-TXT last-resort carrier (direct or via a recursive resolver), NXDOMAIN for anything unauthenticated, case-insensitive base32, AIMD window, parked long-poll. Own family `dns-covert`; last in `NearBlackout`/`UdpThrottle` priority and in `auto://` (only when a zone is configured).
+- `src/replay_guard.rs` (epoch-aware replay cache), `scripts/audit_hot_paths.py`, `scripts/check_logic_ports_v41.py`, `docs/SARAB_BADSABA_FA.md`, `docs/AUDIT_v0.41_FA.md`.
+- Menus: `khaymali-manager` (exit listen prompts, entry URI examples/choice, BADSABA zone for auto://) and `khaymali-tui` catalog/family table.
+
+### Fixed / Hardened
+- SHABNAM/SARAB: DATA duplicates are now always ACKed (lost-ACK + full window used to kill the session).
+- SHABNAM: replay cache no longer `clear()`s (replay window after 16k packets).
+- SHABNAM/ZALZAL/SARAB: fixed retransmit timers replaced by the (previously unused) RFC 6298 `RttEstimator` with Karn's rule and exponential backoff; silence tolerance ≈4 s → ≈25–35 s.
+- `transport_engine`: `CarrierKind::is_dialable()`; user-facing `top=` list no longer recommends carriers `dial()` cannot connect.
+- `censor.rs`: `InternationalBlackout` now has a countermeasure prior (BADSABA).
+
+---
+
 ## [0.40.0] — Vanguard Wave (2026-12-06)
 
 ### Added

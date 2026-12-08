@@ -332,10 +332,10 @@ pub fn classify_filtering(ev: &CensorEvidence) -> CensorAssessment {
                 "تمام خروجی‌های بین‌الملل ({}/{}) همزمان از دسترس خارج شدند (خطای اتصال {:.0}%). احتمال قطع اینترنت بین‌الملل یا فعال شدن محدودیت سراسری بالاست.",
                 ev.exits_up, ev.exits_total, ev.connect_fail_pct
             ),
-            "bridge",
+            "badsaba",
             SbsxProfile::BlackoutHybrid,
-            "تغییر پروفایل SBS-X به BlackoutHybrid، آماده نگه‌داشتن Bootstrap و انتظار برای بازیابی/سوییچ اتوپایلت",
-            "اگر سرور داخلی (Bridge) با دسترسی بین‌الملل دارید به حالت Bridge سوییچ کنید یا کانال Bootstrap را چک کنید.",
+            "فعال‌سازی اولویت بقا روی تانل DNS (BADSABA)، تغییر SBS-X به BlackoutHybrid و آماده‌سازی سوییچ اتوپایلت",
+            "در قطع سراسری، تانل DNS (badsaba://) یا حالت Bridge را فعال کنید؛ پس از برگشت نت، اتوپایلت خودکار به پروتکل سریع برمی‌گردد.",
         ),
         CensorRegime::TcpRstInjection => (
             format!(
@@ -455,6 +455,16 @@ pub fn apply_countermeasures(a: &CensorAssessment) {
             reg.record_outcome(CarrierKind::Fhss, true, a.evidence.rtt_ms.min(125.0), 20);
             reg.record_outcome(CarrierKind::Chirp, true, a.evidence.rtt_ms.min(130.0), 15);
             reg.record_outcome(CarrierKind::KcpFec, true, a.evidence.rtt_ms.min(140.0), 40);
+        }
+        // The harshest regime had no countermeasure at all. Name resolution is the one service a
+        // national blackout/whitelist usually has to leave alive, so the DNS-shaped carrier is the
+        // only one worth nudging here. It is a *prior*, not proof: `transport_rank` (live dial
+        // outcomes) still decides, and BADSABA only joins `auto://` when a zone is configured.
+        CensorRegime::InternationalBlackout => {
+            reg.ingest_intelligence_context(950, a.evidence.rtt_ms.clamp(150.0, 800.0), 0.99);
+            reg.record_outcome(CarrierKind::Badsaba, true, a.evidence.rtt_ms.clamp(150.0, 600.0), 80);
+            reg.record_outcome(CarrierKind::Shabnam, true, a.evidence.rtt_ms.clamp(120.0, 500.0), 120);
+            reg.record_outcome(CarrierKind::Sangar, true, a.evidence.rtt_ms.clamp(120.0, 500.0), 120);
         }
         CensorRegime::BandwidthThrottle => {
             reg.record_outcome(CarrierKind::Ktunnel, true, a.evidence.rtt_ms.min(150.0), 15);

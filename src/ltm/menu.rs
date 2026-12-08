@@ -29,7 +29,7 @@ const DEFAULT_AP_STATE: &str = "/var/lib/khaymali/autopilot.state";
 
 fn banner() {
     println!("\n======================================================");
-    println!("  Khaymali Control Center v0.40.0 (Vanguard Wave + Sentinel + Omega)");
+    println!("  Khaymali Control Center v0.41.1 (Vanguard Wave + Sentinel + Omega)");
     println!("  Core + Autopilot + Harsh-Net Stealth + Blackout Ops");
     println!("======================================================");
     println!("  -- Kernel Tunnels & Light --");
@@ -46,14 +46,15 @@ fn banner() {
     println!("  10) Registered carriers (SBS-X / ZALZAL / SHABNAM / SANGAR)");
     println!("  11) Network Forensics & Censorship status");
     println!("  12) Generate Ed25519 Bootstrap keypair (kb2)");
-    println!("  13) Vanguard + Omega Brain live status (v0.40.0)");
+    println!("  13) Vanguard + Omega Brain live status (v0.41.1)");
     println!("  14) Autopilot, Playbook Arbitrator & Tabu Sandbox");
     println!("  15) Blackout & Allowlist Panel (Siphon / Mirage / World)");
     println!("  16) Stealth & Anti-ML Panel (Chrono / Spectral / Ghost / Pulse)");
     println!("  17) Flight-Recorder Blackbox & 8D Causality Report");
     println!("  18) Tactical Advice (Vanguard + Omega Wave)");
     println!("  19) Sentinel Panel (Burn-Clock / Thrash-Guard / Brownout)");
-    println!("  20) Vanguard Wave Panel (Regime FSM / ZALZAL / SHABNAM / SANGAR)");
+    println!("  20) Vanguard & Mirage Panel (ZALZAL / SHABNAM / SARAB / SANGAR / BADSABA DNS)");
+    println!("  21) Full Connection Test & Wartime Audit (All 23 Tunnels)");
     println!("   c) Clean temporary interfaces (root)");
     println!("   0) Exit");
     println!("------------------------------------------------------");
@@ -121,6 +122,7 @@ pub fn run_control_center() -> Result<()> {
             "18" => show_tactical_advice(),
             "19" => show_sentinel_panel(),
             "20" => show_vanguard_panel(),
+            "21" => run_pair_matrix_interactive(),
             "c" | "C" => {
                 if let Err(e) = need_root() {
                     eprintln!("[!] {e}");
@@ -543,7 +545,7 @@ fn show_flight_recorder() {
 
 fn show_sentinel_panel() {
     let now = crate::util::now_unix();
-    println!("\n--- Sentinel Panel (v0.40.0) ---");
+    println!("\n--- Sentinel Panel (v0.41.1) ---");
     println!("  {}", crate::brain::with_burn(|b| b.status()));
     print!("{}", crate::brain::with_burn(|b| b.report(now)));
     println!("  {}", crate::brain::with_thrash(|t| t.status(now)));
@@ -554,16 +556,61 @@ fn show_sentinel_panel() {
 }
 
 fn show_vanguard_panel() {
-    println!("\n--- Vanguard Wave Panel (v0.40.0) ---");
+    println!("\n--- Vanguard & Mirage Wave Panel (v0.41.1) ---");
     println!("  {}", crate::brain::with_vanguard(|v| v.status()));
     let order = crate::brain::with_vanguard(|v| v.regime().carrier_priority().join(" > "));
     println!("  Regime carrier priority: {order}");
-    println!("  New v0.40 Carriers:");
-    println!("    * ZALZAL  (zalzal://P1:PORT+P2:PORT)    --zalzal-listen   (GF256 RLNC + entropy cloak)");
-    println!("    * SHABNAM (shabnam://IP:PORT?cloak=rtp) --shabnam-listen  (0-RTT stateless QUIC/RTP/DNS)");
-    println!("    * SANGAR  (sangar://IP:PORT)            --sangar-listen   (TCP-443 Web-Markov + Baton)");
-    println!("  Env toggles: KHAYMALI_AUTO_VANGUARD=on | KHAYMALI_SBSX_CLOAK=on | KHAYMALI_ZALZAL_CLOAK=on");
-    println!("  CLI: khaymali vanguard | khaymali omega | khaymali entropy-check");
+    println!("  v0.40 / v0.41 Carriers:");
+    println!("    * ZALZAL  (zalzal://P1:PORT+P2:PORT)       --zalzal-listen   (GF256 RLNC + entropy cloak)");
+    println!("    * SHABNAM (shabnam://IP:PORT?cloak=rtp)    --shabnam-listen  (0-RTT stateless QUIC/RTP/DNS)");
+    println!("    * SARAB   (sarab://UP:PORT+DOWN:PORT)      --sarab-listen    (rotating PolyFrame + split path)");
+    println!("    * SANGAR  (sangar://IP:PORT)               --sangar-listen   (TCP-443 Web-Markov + Baton)");
+    println!("    * BADSABA (badsaba://IP:53/t.example.com)  --badsaba-listen --badsaba-zone (DNS Wartime Survival)");
+    println!("  Env toggles: KHAYMALI_AUTO_VANGUARD=on | KHAYMALI_BADSABA_ZONE=<zone> | KHAYMALI_BADSABA_TARGET=<ip:53>");
+    println!("  CLI: khaymali vanguard | khaymali omega | khaymali pair-test | khaymali entropy-check");
+}
+
+fn run_pair_matrix_interactive() {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("khaymali"));
+    println!("\n--- Full Connection Test & Wartime Audit (All 23 Protocols) ---");
+    println!("  1) Start Responder on this server (Kharej / Server A)");
+    println!("  2) Full 23-Protocol Matrix Test (paste khpair:// link)");
+    println!("  3) Wartime / Blackout DNS Survival Sweep (paste khpair:// link)");
+    println!("  4) Quick Matrix Test (paste khpair:// link)");
+    println!("  5) View Last Saved Matrix Report");
+    println!("  0) Back");
+    match read_line("ConnTest> ").as_str() {
+        "1" => {
+            let ip = read_line("Public IP of this server: ");
+            let port = {
+                let p = read_line("Base port [29440]: ");
+                if p.is_empty() { "29440".into() } else { p }
+            };
+            let _ = std::process::Command::new(&exe)
+                .args(["pair-test", "server", "--ip", &ip, "--port", &port, "--wait", "600"])
+                .status();
+        }
+        "2" | "3" | "4" => {
+            let mode = match read_line("Confirm mode [full|wartime|quick]: ").as_str() {
+                "wartime" | "war" => "wartime",
+                "quick" | "fast" => "quick",
+                _ => "full",
+            };
+            let uri = read_line("Paste khpair:// link: ");
+            if !uri.is_empty() {
+                let _ = std::process::Command::new(&exe)
+                    .args(["pair-test", "client", &uri, "--mode", mode])
+                    .status();
+            }
+        }
+        "5" => {
+            match std::fs::read_to_string("/tmp/khaymali-pair-last.txt") {
+                Ok(txt) => println!("{txt}"),
+                Err(_) => println!("No saved matrix report at /tmp/khaymali-pair-last.txt"),
+            }
+        }
+        _ => {}
+    }
 }
 
 fn show_censor_status() {
@@ -591,7 +638,7 @@ fn show_tactical_advice() {
     let loss_pct = crate::stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
     let advice = crate::intelligence::TacticalAdvice::compute(mode, loss_pct, 0, false);
     let surv = crate::pacer::MicroSurvivalProfile::evaluate(mode, loss_pct, 0.0);
-    let top = crate::transport_engine::TransportRegistry::global().select_top_n(4);
+    let top = crate::transport_engine::TransportRegistry::global().select_top_n_dialable(5);
     let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
     println!("\nTactical Intelligence Recommendation:");
     println!("  mode:               {} (loss={:.1}%)", mode.as_str(), loss_pct);

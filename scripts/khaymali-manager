@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.40.0"
+VERSION_MGR="0.41.1"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
@@ -113,9 +113,9 @@ ensure_clock(){ # called by every setup
 write_unit(){ (
   local role=$1 args="" mp
   conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; return 1; }
-  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SANGAR_LISTEN UDP_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB
+  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SARAB_LISTEN BADSABA_LISTEN BADSABA_ZONE BADSABA_TARGET SANGAR_LISTEN UDP_LISTEN WS_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB NLP_MODE PATH_INTEL
   # shellcheck disable=SC1090
-  set -a; . "$ETC/$role.conf"; set +a
+  set -f; set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
   case $role in
     exit)
@@ -123,8 +123,11 @@ write_unit(){ (
       [ -n "${SBSX_LISTEN:-}" ] && args+=" --sbsx-listen ${SBSX_LISTEN}"
       [ -n "${ZALZAL_LISTEN:-}" ] && args+=" --zalzal-listen ${ZALZAL_LISTEN}"
       [ -n "${SHABNAM_LISTEN:-}" ] && args+=" --shabnam-listen ${SHABNAM_LISTEN}"
+      [ -n "${SARAB_LISTEN:-}" ] && args+=" --sarab-listen ${SARAB_LISTEN}"
+      [ -n "${BADSABA_LISTEN:-}" ] && [ -n "${BADSABA_ZONE:-}" ] && args+=" --badsaba-listen ${BADSABA_LISTEN} --badsaba-zone ${BADSABA_ZONE}"
       [ -n "${SANGAR_LISTEN:-}" ] && args+=" --sangar-listen ${SANGAR_LISTEN}"
       [ -n "${UDP_LISTEN:-}" ] && args+=" --udp-listen ${UDP_LISTEN}"
+      [ -n "${WS_LISTEN:-}" ] && args+=" --ws-listen ${WS_LISTEN}"
       [ -n "${WSS_LISTEN:-}" ] && args+=" --wss-listen ${WSS_LISTEN}"
       [ -n "${KTUNNEL_LISTEN:-}" ] && args+=" --ktunnel-listen ${KTUNNEL_LISTEN}"
       for k in $(list_dedup "${ALLOW:-}"); do args+=" --allow $k"; done
@@ -140,7 +143,7 @@ write_unit(){ (
         [ -n "${CAMO:-}" ] && args+=" --camo-secret ${CAMO} --camo-sni ${SNI:-www.microsoft.com}"
       fi
       if [ -n "${FORWARDS:-}" ]; then local f; for f in ${FORWARDS//;/ }; do args+=" --forward $f"; done; fi
-      [ "$(lc "${AUTOPILOT:-off}")" = on ] && args+=" --autopilot"
+      [ "$(lc "${AUTOPILOT:-off}")" = on ] && args+=" --autopilot --ap-down 2 --ap-cooldown 10 --ap-per-day 24 --ap-state /var/lib/khaymali/autopilot.state"
       [ -n "${ALERT_TELEGRAM:-}" ] && args+=" --alert-telegram ${ALERT_TELEGRAM}"
       [ -n "${ALERT_PROXY:-}" ] && args+=" --alert-proxy ${ALERT_PROXY}" ;;
     bridge)
@@ -148,7 +151,7 @@ write_unit(){ (
       for x in ${EXIT//,/ }; do args+=" --exit $x"; done ;;
   esac
   args+=" --metrics 127.0.0.1:$mp --control /run/khaymali/$role.sock --adapt-state /var/lib/khaymali-$role/adapt.state"
-  mkdir -p "$UNIT"
+  mkdir -p "$UNIT" /var/lib/khaymali
   cat >"$UNIT/khaymali-$role.service" <<EOF
 [Unit]
 Description=Khaymali $role (managed by khaymali-manager)
@@ -163,6 +166,8 @@ ${SBSX_POLICY:+Environment=KHAYMALI_SBSX_POLICY=${SBSX_POLICY}}
 ${SBSX_CLOAK:+Environment=KHAYMALI_SBSX_CLOAK=${SBSX_CLOAK}}
 ${ZALZAL_CLOAK:+Environment=KHAYMALI_ZALZAL_CLOAK=${ZALZAL_CLOAK}}
 ${AUTO_VANGUARD:+Environment=KHAYMALI_AUTO_VANGUARD=${AUTO_VANGUARD}}
+${BADSABA_ZONE:+Environment=KHAYMALI_BADSABA_ZONE=${BADSABA_ZONE}}
+${BADSABA_TARGET:+Environment=KHAYMALI_BADSABA_TARGET=${BADSABA_TARGET}}
 ${AUTOPILOT_BROWNOUT:+Environment=KHAYMALI_AUTOPILOT_BROWNOUT=${AUTOPILOT_BROWNOUT}}
 ${AUTOPILOT_ROTATE:+Environment=KHAYMALI_AUTOPILOT_ROTATE=${AUTOPILOT_ROTATE}}
 ${MORPH_MODE:+Environment=KHAYMALI_MORPH=${MORPH_MODE}}
@@ -173,10 +178,12 @@ ${PREDICT:+Environment=KHAYMALI_PREDICTIVE_RECONNECT=${PREDICT}}
 ${BOOTSTRAP_PUBKEY:+Environment=KHAYMALI_BOOTSTRAP_PUBKEY=${BOOTSTRAP_PUBKEY}}
 ${BOOTSTRAP_CHANNELS:+Environment=KHAYMALI_BOOTSTRAP_CHANNELS=${BOOTSTRAP_CHANNELS}}
 ${CENSOR_COOLDOWN:+Environment=KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS=${CENSOR_COOLDOWN}}
+${NLP_MODE:+Environment=KHAYMALI_NLP_MODE=${NLP_MODE}}
+${PATH_INTEL:+Environment=KHAYMALI_PATH_INTEL=${PATH_INTEL}}
 ExecStart=$BIN $args
 RuntimeDirectory=khaymali
 RuntimeDirectoryPreserve=yes
-StateDirectory=khaymali-$role
+StateDirectory=khaymali khaymali-$role
 Restart=always
 RestartSec=3
 LimitNOFILE=1048576
@@ -208,27 +215,81 @@ write_env(){ ( umask 077; printf 'KHAYMALI_KEY=%s\nKHAYMALI_NLP_MODE=%s\n' "$2" 
 open_port(){ command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active' && ufw allow "$1" >/dev/null 2>&1; true; }
 path_ok(){ local okc=0; for _ in 1 2 3; do timeout 4 bash -c "echo > /dev/tcp/$1/$2" 2>/dev/null && okc=$((okc+1)); done; [ $okc -ge 2 ]; }
 
-# ---------- 1. EXIT (abroad) ----------
-# The Exit pre-generates the Entry keypair and a Bridge keypair and allows both at once,
-# so the Iran side needs ONE paste and nothing has to be copied back.
+# ---------- Telegram Notification Helper ----------
+send_tg_note(){
+  local msg="$1" tg px tok cid
+  tg=$(conf_get entry ALERT_TELEGRAM)
+  [ -n "$tg" ] || return 0
+  tok="${tg%:*}"; cid="${tg##*:}"
+  [ -n "$tok" ] && [ -n "$cid" ] || return 0
+  px=$(conf_get entry ALERT_PROXY)
+  local url="https://api.telegram.org/bot${tok}/sendMessage"
+  if [ -n "$px" ]; then
+    curl -fsS -m 10 --proxy "$px" -d "chat_id=$cid" --data-urlencode "text=$msg" "$url" >/dev/null 2>&1 && return 0
+  fi
+  curl -fsS -m 8 -d "chat_id=$cid" --data-urlencode "text=$msg" "$url" >/dev/null 2>&1 || true
+}
+
+# ---------- 1. EXIT (abroad — ALL 11 Listeners for Iran Full Auto-Setup) ----------
 setup_exit(){
-  mkdir -p "$ETC"; chmod 700 "$ETC"
-  local port sbsx_port fb ip priv pub camo epriv epub bpriv bpub
-  port=$(ask "Listen TCP port" 443)
-  sbsx_port=$(ask "SBS-X radio/stealth UDP port (same port enables auto://, empty=off)" "$port")
+  mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
+  local port sbsx_port zal_p="" shb_p="" sar_p="" udp_p="" sgr_p="" wss_p="" ws_p="" kt_p="" bs_p="" bs_z=""
+  local fb ip priv pub camo epriv epub bpriv bpub full_mc opt_kern
+  port=$(ask "Listen main TCP+Camo port" 443)
+  sbsx_port=$(ask "SBS-X radio/stealth UDP port (same port recommended, empty=off)" "$port")
+  full_mc=$(lc "$(ask "Enable ALL multi-carrier listeners for Iran Auto-Setup? (ZALZAL/SHABNAM/SARAB/SANGAR/WSS/WS/KTUN/UDP) [y/n]" "y")")
+  if [ "$full_mc" = y ] || [ "$full_mc" = yes ]; then
+    zal_p="4444"; shb_p="4445"; sar_p="4446"; udp_p="4447"
+    sgr_p="8443"; wss_p="2053"; ws_p="2052"; kt_p="2083"
+    bs_z=$(ask "Optional BADSABA DNS wartime zone delegated to this server (blank=skip)" "")
+    [ -n "$bs_z" ] && bs_p=$(ask "BADSABA DNS UDP listen port" "53")
+  fi
   fb=$(ask "Camouflage fallback site" www.microsoft.com:443)
   ip=$(ask "Public IP of this server" "$(myip)")
   valid_ipv4 "$ip" || warn "IP looks unusual: $ip"
   read -r priv pub < <(keypair); read -r epriv epub < <(keypair); read -r bpriv bpub < <(keypair)
   camo=$("$BIN" secret | tail -1)
-  write_env exit "$priv"
+  write_env exit "$priv" "active"
   : >"$ETC/exit.conf"
   conf_set exit LISTEN "0.0.0.0:$port"; conf_set exit FALLBACK "$fb"; conf_set exit CAMO "$camo"
   [ -n "$sbsx_port" ] && conf_set exit SBSX_LISTEN "0.0.0.0:$sbsx_port"
+  [ -n "$zal_p" ] && conf_set exit ZALZAL_LISTEN "0.0.0.0:$zal_p"
+  [ -n "$shb_p" ] && conf_set exit SHABNAM_LISTEN "0.0.0.0:$shb_p"
+  [ -n "$sar_p" ] && conf_set exit SARAB_LISTEN "0.0.0.0:$sar_p"
+  [ -n "$udp_p" ] && conf_set exit UDP_LISTEN "0.0.0.0:$udp_p"
+  [ -n "$sgr_p" ] && conf_set exit SANGAR_LISTEN "0.0.0.0:$sgr_p"
+  [ -n "$wss_p" ] && conf_set exit WSS_LISTEN "0.0.0.0:$wss_p"
+  [ -n "$ws_p" ] && conf_set exit WS_LISTEN "0.0.0.0:$ws_p"
+  [ -n "$kt_p" ] && conf_set exit KTUNNEL_LISTEN "0.0.0.0:$kt_p"
+  [ -n "$bs_p" ] && [ -n "$bs_z" ] && { conf_set exit BADSABA_LISTEN "0.0.0.0:$bs_p"; conf_set exit BADSABA_ZONE "$bs_z"; }
   conf_set exit SBSX_PROFILE "wisp"; conf_set exit SBSX_POLICY "parity"
+  conf_set exit ZALZAL_CLOAK "on"; conf_set exit NLP_MODE "active"; conf_set exit PATH_INTEL "active"
   conf_set exit PUBLIC_IP "$ip"; conf_set exit PUB "$pub"; conf_set exit ALLOW "$epub $bpub"
-  conf_set exit JOIN "khaymali://v1?ep=$ip:$port&pk=$pub&sni=${fb%%:*}&sec=$camo&ek=$epriv&epk=$epub&bk=$bpriv&bpk=$bpub${sbsx_port:+&sbsx=$sbsx_port}"
-  open_port "$port/tcp"; [ -n "$sbsx_port" ] && open_port "$sbsx_port/udp"
+  local extra=""
+  [ -n "$sbsx_port" ] && extra+="&sbsx=$sbsx_port"
+  [ -n "$zal_p" ] && extra+="&zal=$zal_p"
+  [ -n "$shb_p" ] && extra+="&shb=$shb_p"
+  [ -n "$sar_p" ] && extra+="&sar=$sar_p"
+  [ -n "$udp_p" ] && extra+="&udp=$udp_p"
+  [ -n "$sgr_p" ] && extra+="&sgr=$sgr_p"
+  [ -n "$wss_p" ] && extra+="&wss=$wss_p"
+  [ -n "$ws_p" ] && extra+="&ws=$ws_p"
+  [ -n "$kt_p" ] && extra+="&kt=$kt_p"
+  [ -n "$bs_z" ] && extra+="&bz=$bs_z&bp=${bs_p:-53}"
+  conf_set exit JOIN "khaymali://v1?ep=$ip:$port&pk=$pub&sni=${fb%%:*}&sec=$camo&ek=$epriv&epk=$epub&bk=$bpriv&bpk=$bpub${extra}"
+  open_port "$port/tcp"
+  [ -n "$sbsx_port" ] && open_port "$sbsx_port/udp"
+  [ -n "$zal_p" ] && open_port "$zal_p/udp"
+  [ -n "$shb_p" ] && open_port "$shb_p/udp"
+  [ -n "$sar_p" ] && open_port "$sar_p/udp"
+  [ -n "$udp_p" ] && open_port "$udp_p/udp"
+  [ -n "$sgr_p" ] && open_port "$sgr_p/tcp"
+  [ -n "$wss_p" ] && open_port "$wss_p/tcp"
+  [ -n "$ws_p" ] && open_port "$ws_p/tcp"
+  [ -n "$kt_p" ] && open_port "$kt_p/tcp"
+  [ -n "$bs_p" ] && open_port "$bs_p/udp"
+  opt_kern=$(lc "$(ask "Apply kernel BBR/FQ optimization now? [y/n]" "y")")
+  [ "$opt_kern" = y ] && tune
   ensure_clock
   apply_role exit
   show_join
@@ -254,42 +315,99 @@ push_to(){
   ssh -t ${SSH_OPTS:-} "$dst" "chmod +x /usr/local/bin/khaymali*; khaymali-manager join '$j'"
 }
 
-# ---------- 2. ENTRY (Iran) ----------
+# ---------- 2. ENTRY (Iran — Smart Auto-Setup: Live Test ALL 13 Methods -> AI -> Autopilot -> Telegram) ----------
+AUTO_PROBE_ENV="/tmp/khaymali-auto-probe.env"
+AUTO_PROBE_TXT="/tmp/khaymali-auto-probe.txt"
+
 setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
-  mkdir -p "$ETC"; chmod 700 "$ETC"
-  local code="${1:-}" mode="${2:-}" priv pub ep pk sni sec sbsx_p tr exit_spec
+  mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
+  local code="${1:-}" mode="${2:-}" priv pub ep host main_p pk sni sec
+  local sbsx_p zal_p shb_p sar_p udp_p sgr_p wss_p ws_p kt_p bs_z bs_p tg_spec opt_kern
   [ -z "$code" ] && code=$(ask "Paste Exit join code")
   join_check "$code" || return 1
   ep=$(qparam "$code" ep); pk=$(qparam "$code" pk); sni=$(qparam "$code" sni); sec=$(qparam "$code" sec)
-  sbsx_p=$(qparam "$code" sbsx)
+  sbsx_p=$(qparam "$code" sbsx); zal_p=$(qparam "$code" zal); shb_p=$(qparam "$code" shb)
+  sar_p=$(qparam "$code" sar); udp_p=$(qparam "$code" udp); sgr_p=$(qparam "$code" sgr)
+  wss_p=$(qparam "$code" wss); ws_p=$(qparam "$code" ws); kt_p=$(qparam "$code" kt)
+  bs_z=$(qparam "$code" bz); bs_p=$(qparam "$code" bp)
+  host="${ep%:*}"; main_p="${ep##*:}"
   valid_key "$pk" || { err "join code has no valid exit key"; return 1; }
   priv=$(qparam "$code" ek); pub=$(qparam "$code" epk)
   if ! valid_key "$priv"; then read -r priv pub < <(keypair); warn "old-style code: on the Exit run  khaymali-manager allow $pub"; fi
-  if [ -z "$mode" ]; then
-    echo "--- testing direct path to $ep ---"
-    if path_ok "${ep%:*}" "${ep##*:}"; then mode=direct; ok "Exit reachable -> DIRECT mode"
-    else warn "Exit NOT reachable from this server (international traffic blocked)"; mode=$(ask "Mode: direct or bridge" bridge); fi
+
+  write_env entry "$priv" "active"
+  local socks_addr="${KHAYMALI_SOCKS:-127.0.0.1:1080}"
+  local exit_spec="$ep" rec_morph="off" rec_sbsx="wisp" rec_vg="on" probe_ok=0 best_c="tcp" fail_c="none" assess="direct"
+
+  if [ -z "$mode" ] || [ "$(lc "$mode")" = direct ]; then
+    local -a cand_args=(--candidate "$ep")
+    [ -n "$sbsx_p" ] && cand_args+=(--candidate "sbsx://$host:$sbsx_p")
+    [ -n "$zal_p" ]  && cand_args+=(--candidate "zalzal://$host:$zal_p")
+    [ -n "$shb_p" ]  && cand_args+=(--candidate "shabnam://$host:$shb_p?cloak=quic" --candidate "shabnam://$host:$shb_p?cloak=rtp" --candidate "shabnam://$host:$shb_p?cloak=dns")
+    [ -n "$sar_p" ]  && cand_args+=(--candidate "sarab://$host:$sar_p")
+    [ -n "$sgr_p" ]  && cand_args+=(--candidate "sangar://$host:$sgr_p")
+    [ -n "$wss_p" ]  && cand_args+=(--candidate "wss://$host:$wss_p")
+    [ -n "$ws_p" ]   && cand_args+=(--candidate "ws://$host:$ws_p")
+    [ -n "$kt_p" ]   && cand_args+=(--candidate "ktunnel://$host:$kt_p")
+    [ -n "$udp_p" ]  && cand_args+=(--candidate "udp://$host:$udp_p")
+    [ -n "$bs_z" ]   && cand_args+=(--candidate "badsaba://$host:${bs_p:-53}/$bs_z")
+
+    echo
+    echo "${c_b}=== Smart Auto-Setup: Live-Testing ALL Tunnel Methods -> Seeding AI & Autopilot ===${c_0}"
+    local -a camo_args=()
+    [ -n "$sec" ] && camo_args=(--camo-secret "$sec" --camo-sni "${sni:-www.microsoft.com}")
+    if KHAYMALI_KEY="$priv" "$BIN" auto-probe --exit-pub "$pk" "${camo_args[@]}" "${cand_args[@]}" \
+         --rounds 2 --timeout 6 --ap-state /var/lib/khaymali/autopilot.state \
+         --out-env "$AUTO_PROBE_ENV" --out-txt "$AUTO_PROBE_TXT"; then
+      if [ -f "$AUTO_PROBE_ENV" ]; then
+        local AUTO_PROBE_OK_COUNT=0 BEST_EXIT_POOL="" BEST_PRIMARY_CARRIER="" BEST_FAILOVER_CARRIER=""
+        local RECOMMENDED_MORPH="off" RECOMMENDED_SBSX_PROFILE="wisp" RECOMMENDED_AUTO_VANGUARD="on" NETWORK_ASSESSMENT=""
+        # shellcheck disable=SC1090
+        . "$AUTO_PROBE_ENV"
+        probe_ok="${AUTO_PROBE_OK_COUNT:-0}"
+        [ -n "$BEST_EXIT_POOL" ] && exit_spec="$BEST_EXIT_POOL"
+        best_c="${BEST_PRIMARY_CARRIER:-tcp}"
+        fail_c="${BEST_FAILOVER_CARRIER:-none}"
+        rec_morph="${RECOMMENDED_MORPH:-off}"
+        rec_sbsx="${RECOMMENDED_SBSX_PROFILE:-wisp}"
+        rec_vg="${RECOMMENDED_AUTO_VANGUARD:-on}"
+        assess="${NETWORK_ASSESSMENT:-tested}"
+      fi
+    fi
+
+    if [ -z "$mode" ]; then
+      if [ "$probe_ok" -ge 1 ]; then
+        mode=direct
+        ok "Auto-Setup selected winning tunnel: $best_c (failover: $fail_c) -> ALL methods monitored by Autopilot + AI"
+      else
+        warn "0 direct tunnel methods reached $host (international traffic blocked)"
+        mode=$(ask "Mode: direct (keep watching) or bridge" bridge)
+      fi
+    fi
   fi
+
   mode=$(lc "$mode"); [ "$mode" = bridge ] || mode=direct
-  exit_spec="$ep"
-  if [ "$mode" = direct ] && [ -n "$sbsx_p" ]; then
-    tr="auto"
-    [ -t 0 ] && tr=$(lc "$(ask "Carrier transport [auto|zalzal|shabnam|sangar|sbsx|tcp]" "auto")")
-    case "$tr" in
-      zalzal)  exit_spec="zalzal://${ep%:*}:$sbsx_p" ;;
-      shabnam) exit_spec="shabnam://${ep%:*}:$sbsx_p?cloak=quic" ;;
-      sangar)  exit_spec="sangar://$ep" ;;
-      sbsx)    exit_spec="sbsx://${ep%:*}:$sbsx_p" ;;
-      auto)    exit_spec="auto://$ep" ;;
-      *)       exit_spec="$ep" ;;
-    esac
+
+  tg_spec=""
+  if [ -t 0 ]; then
+    tg_spec=$(ask "Telegram Alerts BOT_TOKEN:CHAT_ID (optional, notifies on switches/errors)" "")
   fi
-  write_env entry "$priv"
+
   : >"$ETC/entry.conf"
   conf_set entry MODE "$mode"; conf_set entry EXIT_PUB "$pk"; conf_set entry EXIT "$exit_spec"
-  conf_set entry SBSX_PROFILE "wisp"; conf_set entry SBSX_POLICY "parity"
+  conf_set entry SBSX_PROFILE "$rec_sbsx"; conf_set entry SBSX_POLICY "parity"
+  conf_set entry MORPH_MODE "$rec_morph"; conf_set entry ZALZAL_CLOAK "on"
   conf_set entry CAMO "$sec"; conf_set entry SNI "${sni:-www.microsoft.com}"
-  conf_set entry SOCKS "${KHAYMALI_SOCKS:-127.0.0.1:1080}"; conf_set entry PUB "$pub"; conf_set entry POOL "$POOL_DEFAULT"
+  conf_set entry SOCKS "$socks_addr"; conf_set entry PUB "$pub"; conf_set entry POOL "$POOL_DEFAULT"
+  conf_set entry AUTOPILOT "on"; conf_set entry PREDICT "on"; conf_set entry AUTOPILOT_SPARE "1"
+  conf_set entry AUTOPILOT_BROWNOUT "act"; conf_set entry AUTOPILOT_ROTATE "on"
+  conf_set entry AUTO_VANGUARD "$rec_vg"; conf_set entry NLP_MODE "active"; conf_set entry PATH_INTEL "active"
+  [ -n "$bs_z" ] && { conf_set entry BADSABA_ZONE "$bs_z"; conf_set entry BADSABA_TARGET "$host:${bs_p:-53}"; }
+  if [ -n "$tg_spec" ]; then
+    conf_set entry ALERT_TELEGRAM "$tg_spec"
+    conf_set entry ALERT_PROXY "socks5h://$socks_addr"
+  fi
+
   if [ "$mode" = bridge ]; then
     local bp ip bk bpk; bp=${KHAYMALI_BRIDGE_PORT:-4443}; ip=$(myip)
     bk=$(qparam "$code" bk); bpk=$(qparam "$code" bpk)
@@ -300,9 +418,111 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     echo "  khaymali-manager join-bridge 'khaymali://v1?ep=$ip:$bp&pk=$pub&x=$ep&xpk=$pk&sni=${sni}&sec=$sec&bk=$bk&bpk=$bpk'"
     echo "  (second Bridge for failover: menu 8 -> n)"
   fi
+
+  if [ -t 0 ]; then
+    opt_kern=$(lc "$(ask "Apply kernel BBR/FQ optimization now? [y/n]" "y")")
+    [ "$opt_kern" = y ] && tune
+  fi
+
   apply_role entry
-  ensure_clock "${ep%:*}"
-  if [ "$mode" = direct ]; then sleep 3; status; fi
+  ensure_clock "$host"
+  if [ "$mode" = direct ]; then
+    sleep 3
+    status
+    if [ -n "$tg_spec" ]; then
+      send_tg_note "✅ ستاپ خودکار خایمالی تکمیل شد
+• برنده اصلی: $best_c
+• بکاپ هم‌خانواده متفاوت: $fail_c
+• ارزیابی شبکه: $assess
+• استخر پایش دائمی اتوپایلت: $exit_spec
+• هسته هوش (AI + Bandit + Vanguard + Brownout + Autopilot): فعال و آموزش‌دیده"
+    fi
+  fi
+}
+
+# ---------- Full Live Optimization & Re-Probe on Existing Entry Server ----------
+auto_optimize_entry(){
+  has_role entry || { warn "Entry role not configured yet. Run Setup Wizard -> Auto-Setup Entry first."; return 1; }
+  local key_hex pk sec sni cur_exit host bsz bst
+  key_hex=$(grep -E '^KHAYMALI_KEY=' "$ETC/entry.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)
+  pk=$(conf_get entry EXIT_PUB); sec=$(conf_get entry CAMO); sni=$(conf_get entry SNI)
+  cur_exit=$(conf_get entry EXIT); bsz=$(conf_get entry BADSABA_ZONE); bst=$(conf_get entry BADSABA_TARGET)
+  [ -n "$key_hex" ] && [ -n "$pk" ] || { err "missing Entry key or EXIT_PUB"; return 1; }
+  host=$(strip_uri_host "${cur_exit%%,*}")
+  local main_p; main_p=$(strip_uri_port "${cur_exit%%,*}")
+
+  local -a cands=()
+  local u x seen
+  set -f
+  for u in ${cur_exit//,/ }; do [ -n "$u" ] && cands+=("$u"); done
+  for u in \
+    "$host:$main_p" \
+    "sbsx://$host:$main_p" \
+    "zalzal://$host:4444" \
+    "shabnam://$host:4445?cloak=quic" \
+    "shabnam://$host:4445?cloak=rtp" \
+    "shabnam://$host:4445?cloak=dns" \
+    "sarab://$host:4446" \
+    "sangar://$host:8443" \
+    "wss://$host:2053" \
+    "ws://$host:2052" \
+    "ktunnel://$host:2083" \
+    "udp://$host:4447"; do
+    seen=0
+    for x in "${cands[@]}"; do [ "$x" = "$u" ] && seen=1 && break; done
+    [ "$seen" = 0 ] && cands+=("$u")
+  done
+  if [ -n "$bsz" ]; then
+    local bu="badsaba://${bst:-$host:53}/$bsz"
+    seen=0
+    for x in "${cands[@]}"; do [ "$x" = "$bu" ] && seen=1 && break; done
+    [ "$seen" = 0 ] && cands+=("$bu")
+  fi
+  set +f
+
+  local -a cand_args=()
+  for u in "${cands[@]}"; do cand_args+=(--candidate "$u"); done
+  local -a camo_args=()
+  [ -n "$sec" ] && camo_args=(--camo-secret "$sec" --camo-sni "${sni:-www.microsoft.com}")
+
+  echo "${c_b}=== Full Live Optimization: Testing ALL ${#cands[@]} Tunnel Methods -> Seeding AI & Autopilot ===${c_0}"
+  KHAYMALI_KEY="$key_hex" "$BIN" auto-probe --exit-pub "$pk" "${camo_args[@]}" "${cand_args[@]}" \
+    --rounds 2 --timeout 6 --ap-state /var/lib/khaymali/autopilot.state \
+    --out-env "$AUTO_PROBE_ENV" --out-txt "$AUTO_PROBE_TXT" || return 1
+
+  [ -f "$AUTO_PROBE_ENV" ] || return 1
+  local AUTO_PROBE_OK_COUNT=0 BEST_EXIT_POOL="" BEST_PRIMARY_CARRIER="" BEST_FAILOVER_CARRIER=""
+  local RECOMMENDED_MORPH="off" RECOMMENDED_SBSX_PROFILE="wisp" RECOMMENDED_AUTO_VANGUARD="on" NETWORK_ASSESSMENT=""
+  # shellcheck disable=SC1090
+  . "$AUTO_PROBE_ENV"
+  [ "${AUTO_PROBE_OK_COUNT:-0}" -ge 1 ] || { warn "No tunnel passed live probe; keeping current Entry config unchanged."; return 1; }
+
+  local yn; yn=$(lc "$(ask "Apply winning pool ($BEST_PRIMARY_CARRIER + failover $BEST_FAILOVER_CARRIER + all methods monitored) + BBR? [y/n]" "y")")
+  if [ "$yn" = y ] || [ "$yn" = yes ]; then
+    conf_set entry EXIT "$BEST_EXIT_POOL"
+    conf_set entry AUTOPILOT "on"
+    conf_set entry PREDICT "on"
+    conf_set entry AUTOPILOT_SPARE "1"
+    conf_set entry AUTOPILOT_BROWNOUT "act"
+    conf_set entry AUTOPILOT_ROTATE "on"
+    conf_set entry AUTO_VANGUARD "$RECOMMENDED_AUTO_VANGUARD"
+    conf_set entry MORPH_MODE "$RECOMMENDED_MORPH"
+    conf_set entry SBSX_PROFILE "$RECOMMENDED_SBSX_PROFILE"
+    conf_set entry NLP_MODE "active"
+    conf_set entry PATH_INTEL "active"
+    tune
+    apply_role entry
+    sleep 2
+    send_tg_note "⚡ بهینه‌سازی خودکار خایمالی انجام شد
+• برنده جدید: $BEST_PRIMARY_CARRIER
+• بکاپ هم‌خانواده متفاوت: $BEST_FAILOVER_CARRIER
+• تحلیل شبکه: $NETWORK_ASSESSMENT
+• استخر پایش دائمی اتوپایلت: $BEST_EXIT_POOL
+• حافظه هوش (Bandit + Vanguard + Autopilot) با تست زنده تمام متدها آپدیت شد."
+    ok "Optimization applied, AI seeded, Autopilot armed, and Telegram notified."
+  else
+    warn "Skipped applying changes (AI memory was still updated)."
+  fi
 }
 
 # ---------- 3. BRIDGE ----------
@@ -741,7 +961,7 @@ render_main_menu(){
       "$(printf " %slinks%s     %-4s %sstreams%s %-4s  %stg-alerts%s %s" "${c_d}" "${c_0}" "$links" "${c_d}" "${c_0}" "$strms" "${c_d}" "${c_0}" "$tg_tot")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 3 '2-Server Conn Test' 'pair link, 15-proto rank')" \
+      "$(m_row 3 '2-Server Conn Test' 'all 23 tunnels + wartime')" \
       "$(printf " %straffic%s   dn %s MB  /  up %s MB" "${c_d}" "${c_0}" "$dn_mb" "$up_mb")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
@@ -804,7 +1024,7 @@ render_main_menu(){
     section "QUICK START & LIVE VIEW"
     item 1 "Setup Wizard"           "exit (kharej) / entry (iran) / bridge"
     item 2 "Live Dashboard (TUI)"   "BackPack-style graphs, forensics, tabs"
-    item 3 "2-Server Conn Test"     "pair link, 15-proto matrix, auto-setup"
+    item 3 "2-Server Conn Test"     "all 23 tunnels, wartime/DNS, auto-setup"
     item 4 "Protocol Catalog"       "LTM + 40 Omega direct & wave carriers"
     section "RADIO, KERNEL LTM & INTELLIGENCE"
     item 5 "Radio, Wave & MORPH"    "SBS-X, MORPH, FHSS, CHIRP, BARAN, KAVIR"
@@ -952,50 +1172,93 @@ conntest_start_server(){
 
 conntest_apply_best(){
   [ -f "$PAIR_ENV" ] || { warn "No paired test result found at $PAIR_ENV. Run Connection Test first."; return 1; }
-  local PAIR_HOST="" PAIR_BASE_PORT="" BEST_PRIMARY_CARRIER="" BEST_FAILOVER_CARRIER="" RECOMMENDED_MORPH="off" RECOMMENDED_SBSX_PROFILE="wisp"
+  local PAIR_HOST="" PAIR_BASE_PORT="" BEST_PRIMARY_CARRIER="" BEST_FAILOVER_CARRIER="" BEST_HARSH_CARRIER="" BEST_WARTIME_CARRIER=""
+  local RECOMMENDED_MORPH="off" RECOMMENDED_SBSX_PROFILE="wisp" RECOMMENDED_AUTO_VANGUARD="on" RECOMMENDED_BADSABA_FALLBACK="on" NETWORK_ASSESSMENT=""
   # shellcheck disable=SC1090
   . "$PAIR_ENV"
   echo
-  ok "Best primary protocol:  $BEST_PRIMARY_CARRIER"
-  ok "Best failover protocol: $BEST_FAILOVER_CARRIER"
-  ok "Recommended MORPH:      $RECOMMENDED_MORPH  |  SBS-X profile: $RECOMMENDED_SBSX_PROFILE"
+  ok "Assessment:             ${NETWORK_ASSESSMENT:-tested}"
+  ok "Best Daily Primary:     $BEST_PRIMARY_CARRIER"
+  ok "Best Failover (ortho):  $BEST_FAILOVER_CARRIER"
+  ok "Best Anti-DPI / Harsh:  ${BEST_HARSH_CARRIER:-sangar}"
+  ok "Best Wartime / DNS:     ${BEST_WARTIME_CARRIER:-badsaba}"
+  ok "Hints: MORPH=$RECOMMENDED_MORPH | SBSX=$RECOMMENDED_SBSX_PROFILE | AUTO_VANGUARD=$RECOMMENDED_AUTO_VANGUARD | BADSABA_DNS=$RECOMMENDED_BADSABA_FALLBACK"
   if ! has_role entry; then
     warn "Entry role is not configured yet on this server."
-    echo "  Run Setup Wizard -> Setup Entry (Iran), then apply these winning settings:"
-    echo "    Primary: $BEST_PRIMARY_CARRIER  |  Failover: $BEST_FAILOVER_CARRIER  |  MORPH=$RECOMMENDED_MORPH"
+    echo "  Run Setup Wizard -> Auto-Setup Entry (Iran), then re-run 1-Click Auto-Setup."
     return 0
   fi
-  local cur_exit host_ip p_port uri1 uri2
+  echo
+  echo "  Choose profile to apply to Entry + Autopilot:"
+  echo "    1) Daily Optimal   ($BEST_PRIMARY_CARRIER + $BEST_FAILOVER_CARRIER + Autopilot)"
+  echo "    2) Anti-DPI Harsh  (${BEST_HARSH_CARRIER:-sangar} + $BEST_FAILOVER_CARRIER + Vanguard + Autopilot)"
+  echo "    3) Wartime / DNS   (${BEST_WARTIME_CARRIER:-badsaba} + DNS survival fallback + Autopilot)"
+  local prof_sel; prof_sel=$(ask "Apply profile [1/2/3/cancel]" "1")
+  local p1="$BEST_PRIMARY_CARRIER" p2="$BEST_FAILOVER_CARRIER"
+  case "$prof_sel" in
+    1) ;;
+    2) p1="${BEST_HARSH_CARRIER:-$BEST_PRIMARY_CARRIER}" ;;
+    3) p1="${BEST_WARTIME_CARRIER:-badsaba}"; p2="${BEST_HARSH_CARRIER:-$BEST_FAILOVER_CARRIER}" ;;
+    *) warn "Skipped applying changes."; return 0 ;;
+  esac
+
+  local cur_exit host_ip p_port bsz bst uri1 uri2
   cur_exit=$(conf_get entry EXIT)
   host_ip="${PAIR_HOST:-$(strip_uri_host "${cur_exit%%,*}")}"
-  p_port=$(ask "Target Exit service port on $host_ip (443 or 4443)" "443")
+  p_port=$(ask "Target Exit main port on $host_ip (e.g. 443)" "443")
   [[ "$p_port" =~ ^[0-9]+$ ]] || p_port=443
+  bsz=$(conf_get entry BADSABA_ZONE)
+  bst=$(conf_get entry BADSABA_TARGET)
+  if [ "$p1" = badsaba ] || [ "$p2" = badsaba ] || [ "$prof_sel" = 3 ]; then
+    bsz=$(ask "BADSABA DNS survival zone (e.g. t.example.com, blank=skip DNS URI)" "${bsz:-}")
+    if [ -n "$bsz" ]; then
+      bst=$(ask "BADSABA DNS target IP:53 (blank = $host_ip:53, or domestic resolver IP:53)" "${bst:-$host_ip:53}")
+    fi
+  fi
 
   pair_uri_for(){
-    local proto="$1" h="$2" pt="$3"
+    local proto="$1" h="$2" pt="$3" zone="$4" dtarget="$5"
     case "$proto" in
-      sbsx|sbsx+morph) echo "sbsx://$h:4443" ;;
-      fnt)             echo "fnt://$h:4444" ;;
-      udp)             echo "udp://$h:$pt" ;;
-      wss)             echo "wss://$h:$pt" ;;
-      ws)              echo "ws://$h:$pt" ;;
-      tcp|tcp+camo)    echo "auto://$h:$pt" ;;
-      *)               echo "auto://$h:$pt" ;;
+      zalzal)                     echo "zalzal://$h:4444" ;;
+      shabnam)                    echo "shabnam://$h:4445?cloak=quic" ;;
+      sarab)                      echo "sarab://$h:4446" ;;
+      sangar)                     echo "sangar://$h:8443" ;;
+      badsaba)                    [ -n "$zone" ] && echo "badsaba://${dtarget:-$h:53}/$zone" || echo "auto://$h:$pt" ;;
+      sbsx|sbsx+morph|sbsx-pmtu)  echo "sbsx://$h:$pt" ;;
+      fnt)                        echo "fnt://$h:4444" ;;
+      ktunnel)                    echo "ktunnel://$h:2083" ;;
+      udp)                        echo "udp://$h:4447" ;;
+      wss)                        echo "wss://$h:2053" ;;
+      ws)                         echo "ws://$h:2052" ;;
+      ssh)                        echo "ssh://$h:22" ;;
+      tcp|tcp+camo)               echo "auto://$h:$pt" ;;
+      *)                          echo "auto://$h:$pt" ;;
     esac
   }
-  uri1=$(pair_uri_for "$BEST_PRIMARY_CARRIER" "$host_ip" "$p_port")
-  uri2=$(pair_uri_for "$BEST_FAILOVER_CARRIER" "$host_ip" "$p_port")
+  uri1=$(pair_uri_for "$p1" "$host_ip" "$p_port" "$bsz" "$bst")
+  uri2=$(pair_uri_for "$p2" "$host_ip" "$p_port" "$bsz" "$bst")
   local merged="$uri1"
-  [ "$uri2" != "$uri1" ] && merged="$uri1,$uri2"
+  [ -n "$uri2" ] && [ "$uri2" != "$uri1" ] && merged="$uri1,$uri2"
+  if [ -n "$bsz" ] && [[ "$merged" != *"badsaba://"* ]]; then
+    merged="$merged,badsaba://${bst:-$host_ip:53}/$bsz"
+  fi
   echo "  Proposed Entry EXIT pool: $merged"
-  echo "  Proposed settings:        AUTOPILOT=on, PREDICT=on, MORPH=$RECOMMENDED_MORPH, SBSX_PROFILE=$RECOMMENDED_SBSX_PROFILE"
+  echo "  Proposed core settings:   AUTOPILOT=on, PREDICT=on, AUTOPILOT_SPARE=1, BROWNOUT=act, ROTATE=on, AUTO_VANGUARD=$RECOMMENDED_AUTO_VANGUARD, MORPH=$RECOMMENDED_MORPH, SBSX=$RECOMMENDED_SBSX_PROFILE"
   local yn; yn=$(lc "$(ask "Apply Smart Auto-Setup to Entry now? [y/n]" "y")")
   if [ "$yn" = y ] || [ "$yn" = yes ]; then
     conf_set entry EXIT "$merged"
     conf_set entry AUTOPILOT "on"
     conf_set entry PREDICT "on"
+    conf_set entry AUTOPILOT_SPARE "1"
+    conf_set entry AUTOPILOT_BROWNOUT "act"
+    conf_set entry AUTOPILOT_ROTATE "on"
+    conf_set entry AUTO_VANGUARD "$RECOMMENDED_AUTO_VANGUARD"
     conf_set entry MORPH_MODE "$RECOMMENDED_MORPH"
     conf_set entry SBSX_PROFILE "$RECOMMENDED_SBSX_PROFILE"
+    conf_set entry NLP_MODE "active"
+    conf_set entry PATH_INTEL "active"
+    [ -n "$bsz" ] && conf_set entry BADSABA_ZONE "$bsz"
+    [ -n "$bst" ] && conf_set entry BADSABA_TARGET "$bst"
     apply_role entry
   else
     warn "Skipped applying changes."
@@ -1003,17 +1266,16 @@ conntest_apply_best(){
 }
 
 conntest_join_peer(){
-  local raw="${1:-}"
+  local raw="${1:-}" mode="${2:-full}"
   if [ -z "$raw" ]; then
     echo "  Paste the khpair:// link (or the full command) printed on the OTHER server:"
     raw=$(ask "Pairing link" "")
   fi
   [ -n "$raw" ] || { warn "No pairing link provided"; return 1; }
-  # Extract khpair://... even if user pasted the entire command line
   local uri
-  uri=$(printf '%s\n' "$raw" | grep -oE 'khpair://[^"'\''[:space:]]+' | head -n1 || true)
+  uri=$(printf '%s\n' "$raw" | tr -d "\"'" | grep -oE 'khpair://[^[:space:]]+' | head -n1 || true)
   [ -n "$uri" ] || uri="$raw"
-  "$BIN" pair-test client "$uri" --out-env "$PAIR_ENV" --out-txt "$PAIR_TXT" || return 1
+  "$BIN" pair-test client "$uri" --mode "$mode" --out-env "$PAIR_ENV" --out-txt "$PAIR_TXT" || return 1
   echo
   local yn; yn=$(lc "$(ask "Run 1-Click Smart Auto-Setup with the winning protocols? [y/n]" "y")")
   if [ "$yn" = y ] || [ "$yn" = yes ]; then
@@ -1024,45 +1286,54 @@ conntest_join_peer(){
 cli_conntest(){
   case "$(lc "${1:-menu}")" in
     server|listen|host) conntest_start_server ;;
-    join|client)        conntest_join_peer "${2:-}" ;;
+    join|client)        conntest_join_peer "${2:-}" "${3:-full}" ;;
+    wartime|war|dns)    conntest_join_peer "${2:-}" "wartime" ;;
+    quick|fast)         conntest_join_peer "${2:-}" "quick" ;;
     apply|auto)         conntest_apply_best ;;
     show|last)          [ -f "$PAIR_TXT" ] && cat "$PAIR_TXT" || warn "No saved report yet" ;;
     *)                  menu_conntest ;;
   esac
 }
 
-menu_conntest(){ while true; do header "2-Server Paired Connection Test & Smart Auto-Setup"
-  section "TWO-SERVER PROTOCOL MATRIX (15 PROTOCOLS)"
+menu_conntest(){ while true; do header "2-Server Full-Matrix Connection Test (All 23 Protocols + Wartime)"
+  section "TWO-SERVER FULL MATRIX (DAILY + ANTI-DPI + WARTIME/DNS)"
   item 1 "Start Responder"        "on Kharej/Server A -> get 1-line link"
-  item 2 "Paste Link & Run Test"  "on Iran/Server B -> test 15 protocols"
-  item 3 "1-Click Auto-Setup"     "apply winning primary + failover + MORPH"
-  item 4 "View Last Matrix"       "show last 2-server scoreboard"
-  section "LOCAL HEALTH & DIAGNOSTICS"
-  item 5 "Status & Doctor"                "service links, clock, DNS, firewall"
-  item 6 "Local Omega Core Bench"         "BARAN/FNT/KAVIR/SIMORGH/MORPH/RADIO"
-  item 0 "Back"                           ""
+  item 2 "Full Matrix (All 23)"   "test every single tunnel + speed + PMTU"
+  item 3 "Wartime / DNS Sweep"    "test blackout/DNS survivors (badsaba..)"
+  item 4 "Quick Matrix Check"     "fast sweep across all 23 protocols"
+  item 5 "1-Click Auto-Setup"     "apply Daily / Anti-DPI / Wartime winner"
+  item 6 "View Last Scoreboard"   "show full matrix & wartime verdict"
+  section "AUTO-OPTIMIZE & LOCAL HEALTH"
+  item 7 "Auto-Optimize Entry"    "live-test ALL 13 Exit tunnels -> AI -> AP"
+  item 8 "Status & Doctor"        "service links, clock, DNS, firewall"
+  item 9 "Local Omega Core Bench" "BARAN/FNT/KAVIR/SIMORGH/MORPH/RADIO"
+  item 0 "Back"                   ""
   footer
-  case $(choice "[0-6]") in
+  case $(choice "[0-9]") in
     1) conntest_start_server ;;
-    2) conntest_join_peer "" ;;
-    3) conntest_apply_best ;;
-    4) [ -f "$PAIR_TXT" ] && cat "$PAIR_TXT" || warn "No paired test run yet ($PAIR_TXT)" ;;
-    5) status; echo; doctor ;;
-    6) "$BIN" fec-bench || true ;;
+    2) conntest_join_peer "" "full" ;;
+    3) conntest_join_peer "" "wartime" ;;
+    4) conntest_join_peer "" "quick" ;;
+    5) conntest_apply_best ;;
+    6) [ -f "$PAIR_TXT" ] && cat "$PAIR_TXT" || warn "No paired test run yet ($PAIR_TXT)" ;;
+    7) auto_optimize_entry ;;
+    8) status; echo; doctor ;;
+    9) "$BIN" fec-bench || true ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
 menu_setup(){ while true; do header "Setup Wizard"
   section "INSTALL A ROLE ON THIS SERVER"
-  item 1 "Setup Exit (Kharej)" "abroad server + creates join code"
-  item 2 "Setup Entry (Iran)"  "Iran server, paste Exit join code"
-  item 3 "Setup Bridge"        "Iran relay with international access"
-  item 4 "Show Join Code"      "print one-line Iran install command"
-  item 5 "Push to Iran (SSH)"  "copy binary + scripts over SSH"
+  item 1 "Auto-Setup Exit"     "Kharej: ALL 11 listeners + join code"
+  item 2 "Auto-Setup Entry"    "Iran: live-test ALL -> Best + AI + AP"
+  item 3 "Auto-Optimize Entry" "re-test ALL 13 methods -> retrain AI"
+  item 4 "Setup Bridge"        "Iran relay with international access"
+  item 5 "Show Join Code"      "print one-line Iran install command"
+  item 6 "Push to Iran (SSH)"  "copy binary + scripts over SSH"
   item 0 "Back"                ""
   footer
-  case $(choice "[0-5]") in
-    1) setup_exit;; 2) setup_entry;; 3) setup_bridge;; 4) show_join;; 5) push_to "";;
+  case $(choice "[0-6]") in
+    1) setup_exit;; 2) setup_entry;; 3) auto_optimize_entry;; 4) setup_bridge;; 5) show_join;; 6) push_to "";;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
@@ -1230,12 +1501,13 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
   item 8 "Toggle Hot Spares"      "probe standby carriers while tunnel is up"
   item 9 "Tactical Advice"        "live MTU, MORPH, CHIRP SF, DTN & top 5"
   item 10 "Autopilot v5 Status"   "win-rates, 6h blocks, heals & bandit"
-  section "VANGUARD & SENTINEL (v0.40)"
+  section "VANGUARD, SENTINEL & WARTIME DNS (v0.41)"
   item 11 "Vanguard / Omega Live" "6-regime FSM, 6D contextual learner, Sentinel"
   item 12 "Toggle Brownout/Rotate""opt-in voluntary failover on throttle/burn"
+  item 13 "Wartime DNS Survival"  "configure BADSABA DNS + Autopilot blackout"
   item 0 "Back"                   ""
   footer
-  case $(choice "[0-12]") in
+  case $(choice "[0-13]") in
     1) has_role entry || { warn "Entry role required"; pause; continue; }
        local cur; cur=$(conf_get entry AUTOPILOT)
        [ "$(lc "${cur:-off}")" = on ] && conf_set entry AUTOPILOT "off" || conf_set entry AUTOPILOT "on"
@@ -1271,13 +1543,32 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
         [ "$bo" = act ] && conf_set entry AUTOPILOT_BROWNOUT "act" || conf_set entry AUTOPILOT_BROWNOUT ""
         [ "$rt" = on ] && conf_set entry AUTOPILOT_ROTATE "on" || conf_set entry AUTOPILOT_ROTATE ""
         apply_role entry ;;
+    13) has_role entry || { warn "Entry role required"; pause; continue; }
+        local bz bt add_uri cur_ex
+        bz=$(ask "BADSABA DNS survival zone (e.g. t.example.com, blank=disable)" "$(conf_get entry BADSABA_ZONE)")
+        conf_set entry BADSABA_ZONE "$bz"
+        if [ -n "$bz" ]; then
+          bt=$(ask "BADSABA target IP:53 (Exit IP:53 or domestic resolver IP:53)" "$(conf_get entry BADSABA_TARGET)")
+          conf_set entry BADSABA_TARGET "$bt"
+          conf_set entry AUTOPILOT "on"
+          conf_set entry AUTOPILOT_SPARE "1"
+          conf_set entry AUTO_VANGUARD "on"
+          cur_ex=$(conf_get entry EXIT)
+          if [ -n "$bt" ] && [[ "$cur_ex" != *"badsaba://"* ]]; then
+            add_uri=$(lc "$(ask "Append badsaba://$bt/$bz to Entry EXIT pool for Autopilot? [y/n]" "y")")
+            [ "$add_uri" = y ] && conf_set entry EXIT "${cur_ex:+$cur_ex,}badsaba://$bt/$bz"
+          fi
+        else
+          conf_set entry BADSABA_TARGET ""
+        fi
+        apply_role entry ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
-menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM / SANGAR)"
+menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM / SARAB / SANGAR / BADSABA)"
   section "SERVER & CLIENT PATHS"
-  item 1 "Exit Multi-Carrier Listen" "sbsx, zalzal, shabnam, sangar, udp, wss, ktunnel"
-  item 2 "Entry Carrier / Auto URI"  "zalzal://, shabnam://, sangar://, sbsx://, auto://"
+  item 1 "Exit Multi-Carrier Listen" "sbsx, zalzal, shabnam, sarab, badsaba(DNS), sangar, udp, wss, ktunnel"
+  item 2 "Entry Carrier / Auto URI"  "zalzal://, shabnam://, sarab://, badsaba://, sangar://, sbsx://, auto://"
   item 3 "Add Failover Exit URI"     "append backup carrier to Entry exit pool"
   section "RADIO & ANTI-DPI TUNING"
   item 4 "Switch SBS-X Profile"      "wisp | stealth | rf | blackout"
@@ -1291,10 +1582,13 @@ menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM 
   footer
   case $(choice "[0-9]") in
     1) has_role exit || { warn "Exit role not configured"; pause; continue; }
-       local sp zp shp sgp up wp kp
+       local sp zp shp sap bsp bsz sgp up wp kp
        sp=$(ask "SBS-X UDP listen port (blank=off)" "$(conf_get exit SBSX_LISTEN | cut -d: -f2)")
        zp=$(ask "ZALZAL (GF256 RLNC) UDP port (blank=off)" "$(conf_get exit ZALZAL_LISTEN | cut -d: -f2)")
        shp=$(ask "SHABNAM (0-RTT asymmetric) UDP port (blank=off)" "$(conf_get exit SHABNAM_LISTEN | cut -d: -f2)")
+       sap=$(ask "SARAB (rotating cover + split path + chaff) UDP port (blank=off)" "$(conf_get exit SARAB_LISTEN | cut -d: -f2)")
+       bsp=$(ask "BADSABA (DNS last-resort) UDP port, usually 53 (blank=off)" "$(conf_get exit BADSABA_LISTEN | cut -d: -f2)")
+       bsz=""; [ -n "$bsp" ] && bsz=$(ask "BADSABA zone delegated to this Exit (e.g. t.example.com)" "$(conf_get exit BADSABA_ZONE)")
        sgp=$(ask "SANGAR (TCP-443 baton/Markov) TCP port (blank=off)" "$(conf_get exit SANGAR_LISTEN | cut -d: -f2)")
        up=$(ask "UDP+FEC listen port (blank=off)" "$(conf_get exit UDP_LISTEN | cut -d: -f2)")
        wp=$(ask "WSS listen port (blank=off)" "$(conf_get exit WSS_LISTEN | cut -d: -f2)")
@@ -1302,6 +1596,9 @@ menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM 
        [ -n "$sp" ] && { conf_set exit SBSX_LISTEN "0.0.0.0:$sp"; open_port "$sp/udp"; } || conf_set exit SBSX_LISTEN ""
        [ -n "$zp" ] && { conf_set exit ZALZAL_LISTEN "0.0.0.0:$zp"; open_port "$zp/udp"; } || conf_set exit ZALZAL_LISTEN ""
        [ -n "$shp" ] && { conf_set exit SHABNAM_LISTEN "0.0.0.0:$shp"; open_port "$shp/udp"; } || conf_set exit SHABNAM_LISTEN ""
+       [ -n "$sap" ] && { conf_set exit SARAB_LISTEN "0.0.0.0:$sap"; open_port "$sap/udp"; } || conf_set exit SARAB_LISTEN ""
+       if [ -n "$bsp" ] && [ -n "$bsz" ]; then conf_set exit BADSABA_LISTEN "0.0.0.0:$bsp"; conf_set exit BADSABA_ZONE "$bsz"; open_port "$bsp/udp"
+       else conf_set exit BADSABA_LISTEN ""; conf_set exit BADSABA_ZONE ""; fi
        [ -n "$sgp" ] && { conf_set exit SANGAR_LISTEN "0.0.0.0:$sgp"; open_port "$sgp/tcp"; } || conf_set exit SANGAR_LISTEN ""
        [ -n "$up" ] && { conf_set exit UDP_LISTEN "0.0.0.0:$up"; open_port "$up/udp"; } || conf_set exit UDP_LISTEN ""
        [ -n "$wp" ] && { conf_set exit WSS_LISTEN "0.0.0.0:$wp"; open_port "$wp/tcp"; } || conf_set exit WSS_LISTEN ""
@@ -1311,6 +1608,8 @@ menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM 
        echo "  Examples:"
        echo "    zalzal://1.2.3.4:4444+5.6.7.8:4444  (GF256 multi-lane RLNC + cloak)"
        echo "    shabnam://1.2.3.4:4445?cloak=rtp    (0-RTT stateless QUIC/RTP/DNS)"
+       echo "    sarab://1.2.3.4:4446+1.2.3.4:4447   (rotating cover, split uplink/downlink path, chaff)"
+       echo "    badsaba://1.2.3.4:53/t.example.com (DNS-shaped LAST RESORT; or via a resolver IP)"
        echo "    sangar://1.2.3.4:8443               (TCP-443 anti-guillotine Markov)"
        echo "    sbsx://1.2.3.4:4443+5.6.7.8:4443    (SBS-X Side-by-Side dual-path)"
        echo "    auto://1.2.3.4:443                  (smart ranked auto-failover)"
@@ -1349,6 +1648,12 @@ menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM 
        [ "$sc" = on ] && conf_set "$r" SBSX_CLOAK "on" || conf_set "$r" SBSX_CLOAK ""
        [ "$zc" = off ] && conf_set "$r" ZALZAL_CLOAK "off" || conf_set "$r" ZALZAL_CLOAK "on"
        [ "$av" = on ] && conf_set "$r" AUTO_VANGUARD "on" || conf_set "$r" AUTO_VANGUARD ""
+       if [ "$r" = entry ]; then
+         local bz bt
+         bz=$(ask "BADSABA DNS last-resort zone for auto:// (blank=off)" "$(conf_get entry BADSABA_ZONE)")
+         conf_set entry BADSABA_ZONE "$bz"
+         if [ -n "$bz" ]; then bt=$(ask "BADSABA target host:port (blank = exit host on :53; a resolver IP works too)" "$(conf_get entry BADSABA_TARGET)"); conf_set entry BADSABA_TARGET "$bt"; else conf_set entry BADSABA_TARGET ""; fi
+       fi
        apply_role "$r" ;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
@@ -1734,6 +2039,7 @@ case "$(lc "${1:-menu}")" in
   push) push_to "${2:-}";;
   allow) allow_key "${2:-}";;
   conntest|pair-test) shift; cli_conntest "$@";;
+  auto-optimize|auto-opt|optimize-live) auto_optimize_entry;;
   status) status;; doctor) shift; doctor "$@";; logs) logs;;
   catalog) show_catalog;;
   censor|forensics) show_censor_live;;

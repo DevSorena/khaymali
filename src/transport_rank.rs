@@ -30,7 +30,9 @@ pub enum Kind {
     Sbsx,
     Zalzal,
     Shabnam,
+    Sarab,
     Sangar,
+    Badsaba,
 }
 
 impl Kind {
@@ -43,7 +45,9 @@ impl Kind {
             Kind::Sbsx => "sbsx",
             Kind::Zalzal => "zalzal",
             Kind::Shabnam => "shabnam",
+            Kind::Sarab => "sarab",
             Kind::Sangar => "sangar",
+            Kind::Badsaba => "badsaba",
         }
     }
 }
@@ -240,13 +244,19 @@ pub fn order(addr: &str, default: &[Kind]) -> Vec<Kind> {
     if !enabled() {
         return default.to_vec();
     }
-    // What the tunnel's bandit learned from real dials (and kept across restarts), as a bounded
-    // score nudge of -10..+10. Read before the ranker lock is taken so the two locks never nest.
+    // Read lock-free censor regime + vanguard blackout flag before taking the ranker lock.
+    let blackout = stats::CENSOR_REGIME.load(std::sync::atomic::Ordering::Relaxed) == 1
+        || crate::brain::with_vanguard(|v| v.is_blackout_frozen());
     let learned: Vec<(Kind, f64)> = default.iter().map(|&k| (k, learned_boost(k.as_str()))).collect();
     let g = global().lock().unwrap_or_else(|e| e.into_inner());
     g.order_at_with_boost(addr, default, Instant::now(), |k| {
         let l = learned.iter().find(|(lk, _)| *lk == k).map(|(_, b)| *b).unwrap_or(0.0);
-        predict::survivor_boost(k.as_str()) + l
+        let dns_tier = if k == Kind::Badsaba {
+            if blackout { 36.0 } else { -35.0 }
+        } else {
+            0.0
+        };
+        predict::survivor_boost(k.as_str()) + l + dns_tier
     })
 }
 
@@ -261,7 +271,10 @@ fn learned_boost(carrier: &str) -> f64 {
 
 /// Returns a concise human-readable live carrier ranking summary for `addr`.
 pub fn summary(addr: &str) -> String {
-    let all = [Kind::Sbsx, Kind::Udp, Kind::Ktunnel, Kind::Wss, Kind::Tcp];
+    let all = [
+        Kind::Zalzal, Kind::Shabnam, Kind::Sarab, Kind::Sangar,
+        Kind::Sbsx, Kind::Udp, Kind::Ktunnel, Kind::Wss, Kind::Tcp, Kind::Badsaba,
+    ];
     let ordered = order(addr, &all);
     ordered.into_iter().map(Kind::as_str).collect::<Vec<_>>().join(" > ")
 }

@@ -12,7 +12,9 @@
 use crate::camo::{self, CamoCfg};
 use crate::ktunnel;
 use crate::link;
+use crate::badsaba;
 use crate::sangar;
+use crate::sarab;
 use crate::sbsx;
 use crate::shabnam;
 use crate::zalzal;
@@ -217,6 +219,39 @@ impl Transport for ShabnamTransport {
     }
 }
 
+/// `badsaba://` URI for the `auto://` cascade, built from `KHAYMALI_BADSABA_ZONE` and (optionally)
+/// `KHAYMALI_BADSABA_TARGET`; the target defaults to the auto address' host on UDP/53.
+fn badsaba_auto_uri(auto_addr: &str) -> Option<String> {
+    let zone = std::env::var("KHAYMALI_BADSABA_ZONE").ok()?;
+    let zone = zone.trim().trim_matches('.');
+    if zone.is_empty() {
+        return None;
+    }
+    let target = match std::env::var("KHAYMALI_BADSABA_TARGET") {
+        Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => {
+            let host = auto_addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(auto_addr);
+            format!("{host}:53")
+        }
+    };
+    Some(format!("badsaba://{target}/{zone}"))
+}
+
+/// SARAB Asymmetric Uplink/Downlink + Rotating PolyFrame Cover Transport
+/// (`sarab://UP_HOST:UP_PORT[+DOWN_HOST:DOWN_PORT]`).
+pub struct SarabTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for SarabTransport {
+    fn name(&self) -> &'static str { "sarab+mirage" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        let clean = addr.to_string();
+        Box::pin(async move { sarab::connect(&clean, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
 /// SANGAR Anti-Guillotine TCP-443 Baton-Relay Transport (`sangar://HOST:PORT`).
 pub struct SangarTransport {
     pub cfg: CamoCfg,
@@ -236,6 +271,8 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
         e.starts_with("sbsx://")
             || e.starts_with("zalzal://")
             || e.starts_with("shabnam://")
+            || e.starts_with("sarab://")
+            || e.starts_with("badsaba://")
             || e.starts_with("sangar://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
@@ -253,6 +290,8 @@ pub fn requires_carrier_secret(exits: &[String]) -> bool {
         e.starts_with("sbsx://")
             || e.starts_with("zalzal://")
             || e.starts_with("shabnam://")
+            || e.starts_with("sarab://")
+            || e.starts_with("badsaba://")
             || e.starts_with("sangar://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
@@ -353,6 +392,7 @@ impl Transport for AutoTransport {
                     if vanguard_auto {
                         default.push(TKind::Zalzal);
                         default.push(TKind::Shabnam);
+                        default.push(TKind::Sarab);
                     }
                     default.push(TKind::Sbsx);
                     default.push(TKind::Udp);
@@ -365,12 +405,23 @@ impl Transport for AutoTransport {
                     default.push(TKind::Wss);
                 }
                 default.push(TKind::Tcp);
+                // DNS-shaped last resort: only offered when the operator configured a zone
+                // (`KHAYMALI_BADSABA_ZONE`), because it needs NS delegation or a direct :53 Exit.
+                if !self.udp_auth_key.is_empty() && badsaba_auto_uri(auto_addr).is_some() {
+                    default.push(TKind::Badsaba);
+                }
                 let mut last_err: Option<anyhow::Error> = None;
                 for kind in transport_rank::order(auto_addr, &default) {
                     let t0 = std::time::Instant::now();
                     let res: Result<BoxRw> = match kind {
                         TKind::Zalzal => zalzal::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
                         TKind::Shabnam => shabnam::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
+                        TKind::Sarab => sarab::connect(auto_addr, &self.udp_auth_key, stage_timeout).await,
+                        TKind::Badsaba => match badsaba_auto_uri(auto_addr) {
+                            // DNS round trips are slow: give the stage a floor of 6 s.
+                            Some(uri) => badsaba::connect(&uri, &self.udp_auth_key, stage_timeout.max(Duration::from_secs(6))).await,
+                            None => continue,
+                        },
                         TKind::Sangar => match &self.camo {
                             Some(cfg) => sangar::connect(auto_addr, cfg, stage_timeout).await,
                             None => continue,
@@ -395,6 +446,8 @@ impl Transport for AutoTransport {
                     let engine_kind = match kind {
                         TKind::Zalzal => CarrierKind::Zalzal,
                         TKind::Shabnam => CarrierKind::Shabnam,
+                        TKind::Sarab => CarrierKind::Sarab,
+                        TKind::Badsaba => CarrierKind::Badsaba,
                         TKind::Sangar => CarrierKind::Sangar,
                         TKind::Sbsx => CarrierKind::Sbsx,
                         TKind::Udp => CarrierKind::UdpArq,
@@ -446,6 +499,12 @@ impl Transport for AutoTransport {
             }
             if addr.starts_with("shabnam://") {
                 return shabnam::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("sarab://") {
+                return sarab::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("badsaba://") {
+                return badsaba::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
             }
             if addr.starts_with("sangar://") {
                 let cfg = self

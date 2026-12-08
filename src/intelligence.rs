@@ -1653,6 +1653,12 @@ impl TacticalAdvice {
             },
         }
     }
+
+    /// True when the network is in critical blackout/severe erasure and DNS survival (`badsaba://`)
+    /// should be armed or promoted by Autopilot.
+    pub fn dns_survival_recommended(&self) -> bool {
+        matches!(self.mode, NetworkMode::Critical) && self.dtn_store_forward
+    }
 }
 
 /// Page's one-sided CUSUM change-point detector for subtle latency/loss drift.

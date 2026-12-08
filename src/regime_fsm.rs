@@ -61,16 +61,31 @@ impl VanguardRegime {
 
     pub fn carrier_priority(self) -> &'static [&'static str] {
         match self {
-            Self::Normal => &["sbsx", "zalzal", "tcp", "sangar", "wss", "shabnam"],
+            Self::Normal => &["sbsx", "zalzal", "tcp", "sangar", "wss", "shabnam", "sarab"],
             Self::BurstLoss => &["zalzal", "sbsx", "kavir", "fnt", "sangar", "wss"],
-            Self::UdpThrottle => &["sangar", "wss", "tcp", "zalzal", "shabnam"],
-            Self::FlowGuillotine => &["sangar", "zalzal", "shabnam", "wss", "sbsx"],
-            Self::EntropyOrProbeWall => &["shabnam", "sangar", "wss", "zalzal", "sbsx"],
-            Self::NearBlackout => &["zalzal", "shabnam", "sangar", "wss", "sbsx", "fnt"],
+            // SARAB's rotating-cover + chaff pair well with active-UDP-probing throttles; ranked
+            // just behind SANGAR's TCP-443 baton (which survives even where UDP itself is dead).
+            Self::UdpThrottle => &["sangar", "sarab", "wss", "tcp", "zalzal", "shabnam", "badsaba"],
+            Self::FlowGuillotine => &["sangar", "zalzal", "shabnam", "sarab", "wss", "sbsx"],
+            // Per-packet PolyFrame rotation defeats exactly the fixed-fingerprint matching an
+            // entropy/probe wall relies on; SARAB sits beside SHABNAM at the top of this list.
+            Self::EntropyOrProbeWall => &["shabnam", "sarab", "sangar", "wss", "zalzal", "sbsx"],
+            // BADSABA (DNS-shaped survival carrier) leads in NearBlackout because name resolution
+            // is the last channel censors can afford to kill; fast stealth carriers follow right behind.
+            Self::NearBlackout => &["badsaba", "shabnam", "sangar", "sarab", "zalzal", "wss", "sbsx", "fnt"],
         }
     }
 
     pub fn carrier_nudge(self, carrier: &str) -> i64 {
+        // Keep slow DNS strictly out of normal/fast regimes unless blackout or severe UDP wall hits.
+        if carrier == "badsaba" {
+            return match self {
+                Self::NearBlackout => 850,
+                Self::EntropyOrProbeWall => 120,
+                Self::UdpThrottle => -150,
+                Self::Normal | Self::BurstLoss | Self::FlowGuillotine => -650,
+            };
+        }
         let prio = self.carrier_priority();
         if let Some(pos) = prio.iter().position(|&c| c == carrier) {
             match pos {
@@ -317,7 +332,9 @@ impl VanguardCore {
     }
 
     pub fn observe_outcome(&mut self, carrier: &str, snap: &TelemetrySnapshot, reward: f64, now: u64) {
-        if self.is_blackout_frozen() {
+        // Freeze normal carriers in blackout to avoid memory poisoning, but still let DNS survival
+        // carriers learn whether DNS punched through the blackout.
+        if self.is_blackout_frozen() && !matches!(carrier, "badsaba" | "beacon" | "siphon") {
             return;
         }
         let ctx = ContextualArm::context_vec(snap);

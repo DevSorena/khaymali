@@ -176,7 +176,7 @@ fn usage() {
   khaymali backup run|list|verify|restore     encrypted config backups (--pass-file, --dir, --keep)
   khaymali pool status|drain|undrain|failback   multi-Exit pool control on running Entry
   khaymali autopilot [--state FILE]     show Autopilot history
-  khaymali omega | apex [--state FILE]  Vanguard Wave v0.40.0 full Brain telemetry
+  khaymali omega | apex [--state FILE]  Mirage Wave v0.41.0 full Brain telemetry
   khaymali vanguard [status|regime] [--state FILE]
                                         Vanguard Regime FSM & 6D Contextual Learner (v0.40)
   khaymali flight-report [--limit N]    Autopilot Flight-Recorder Blackbox log
@@ -1946,7 +1946,7 @@ action:     {}",
             };
             let loss_pct = stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
             let adv = khaymali::intelligence::TacticalAdvice::compute_full(mode, loss_pct, 0, false, false, false);
-            let top = transport_engine::TransportRegistry::global().select_top_n(5);
+            let top = transport_engine::TransportRegistry::global().select_top_n_dialable(5);
             let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
             println!(
                 "tactical: mode={} loss={:.1}% mtu={} fec_conf={:.3} morph={} chirp_sf={} dtn_ark={} open_loop={} microflow={} hedge={} top={}",
@@ -1973,18 +1973,68 @@ action:     {}",
                     let uri = argv.get(2).cloned().or_else(|| a.get("uri"))
                         .context("usage: khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\"")?;
                     let link = khaymali::pair_test::PairLink::parse(&uri)?;
+                    let mode = khaymali::pair_test::PairTestMode::parse(
+                        &a.get("mode").unwrap_or_else(|| "full".to_string()),
+                    );
+                    let ssh_port = a.num("ssh-port", 22) as u16;
+                    let dns_zone = a.get("dns-zone").unwrap_or_else(|| "kh.test".to_string());
                     let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/khaymali-pair-best.env".to_string());
                     let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/khaymali-pair-last.txt".to_string());
-                    println!("[pair-test] Testing 15 protocols against {}:{} (TCP + 4 UDP ports)...", link.host, link.base_port);
-                    let report = khaymali::pair_test::run_pair_client(&link, Some(&out_env), Some(&out_txt)).await?;
+                    let opts = khaymali::pair_test::PairClientOpts {
+                        mode,
+                        ssh_port,
+                        dns_zone,
+                        live_progress: !a.flag("quiet"),
+                        seed_intelligence: true,
+                    };
+                    let n_proto = if mode == khaymali::pair_test::PairTestMode::Wartime { 11 } else { 23 };
+                    println!(
+                        "[pair-test] Testing {} protocols (mode={}) against {}:{} (TCP + 4 UDP ports)...",
+                        n_proto, mode.as_str(), link.host, link.base_port
+                    );
+                    let report = khaymali::pair_test::run_pair_client_with_opts(
+                        &link, &opts, Some(&out_env), Some(&out_txt),
+                    ).await?;
+                    let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".to_string());
+                    report.persist_intelligence(Some(&ap_state));
                     println!("{}", report.format_table());
                 }
                 _ => {
                     println!("Usage:");
                     println!("  khaymali pair-test server --ip <PUBLIC_IP> [--port 29440] [--role exit|entry] [--wait 600]");
-                    println!("  khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\" [--out-env PATH]");
+                    println!("  khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\" [--mode full|quick|wartime] [--ssh-port 22] [--out-env PATH]");
                 }
             }
+        }
+        "auto-probe" => {
+            let key = a.key()?;
+            let exit_pub = a.pubkeys("exit-pub")?.into_iter().next().context("missing --exit-pub")?;
+            let camo = a.camo(true)?;
+            let candidates = a.all("candidate");
+            if candidates.is_empty() {
+                bail!("usage: khaymali auto-probe --key HEX --exit-pub PUB [--camo-secret HEX --camo-sni SNI] --candidate URI [--candidate URI ...]");
+            }
+            let rounds = a.num("rounds", 2).clamp(1, 5);
+            let timeout_secs = a.num("timeout", 6).clamp(2, 20) as u64;
+            let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".to_string());
+            let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/khaymali-auto-probe.env".to_string());
+            let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/khaymali-auto-probe.txt".to_string());
+            let cfg = khaymali::pair_test::AutoProbeCfg {
+                key,
+                exit_pub,
+                camo,
+                candidates,
+                rounds,
+                connect_timeout: Duration::from_secs(timeout_secs),
+                live_progress: !a.flag("quiet"),
+            };
+            let report = khaymali::pair_test::run_auto_probe(
+                &cfg,
+                Some(&ap_state),
+                Some(&out_env),
+                Some(&out_txt),
+            ).await?;
+            println!("{}", report.format_table());
         }
         "verify-config" => {
             let path = argv.get(1).context("usage: khaymali verify-config <FILE> <HEX_KEY> [MIN_REV]")?;
@@ -2061,6 +2111,9 @@ action:     {}",
                 sbsx_listen: a.get("sbsx-listen"),
                 zalzal_listen: a.get("zalzal-listen"),
                 shabnam_listen: a.get("shabnam-listen"),
+                sarab_listen: a.get("sarab-listen"),
+                badsaba_listen: a.get("badsaba-listen"),
+                badsaba_zone: a.get("badsaba-zone"),
                 sangar_listen: a.get("sangar-listen"),
                 ktunnel_listen: a.get("ktunnel-listen"),
                 ws_listen: a.get("ws-listen"),

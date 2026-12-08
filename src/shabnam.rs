@@ -16,7 +16,8 @@ use crate::util::{ct_eq, now_unix, rand_bytes, BoxRw};
 use anyhow::{bail, Context, Result};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::replay_guard::EpochReplayGuard;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -144,8 +145,7 @@ fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 
 pub struct ShabnamCodec {
     master: [u8; 32],
-    seen_nonces: HashSet<[u8; 8]>,
-    max_seen: usize,
+    seen: EpochReplayGuard,
 }
 
 impl ShabnamCodec {
@@ -153,8 +153,7 @@ impl ShabnamCodec {
         let master = hmac_sha256(b"khaymali/shabnam/master/v1", &[secret]);
         Self {
             master,
-            seen_nonces: HashSet::with_capacity(4096),
-            max_seen: 16_384,
+            seen: EpochReplayGuard::new(524_288),
         }
     }
 
@@ -289,7 +288,7 @@ impl ShabnamCodec {
         let hdr = &wire[..hdr_len];
         let mut nonce = [0u8; 8];
         nonce.copy_from_slice(&wire[hdr_len..hdr_len + 8]);
-        if self.seen_nonces.contains(&nonce) {
+        if self.seen.contains(&nonce) {
             return None;
         }
         let body_ct = &wire[hdr_len + 8..wire.len() - SHABNAM_TAG_LEN];
@@ -300,10 +299,7 @@ impl ShabnamCodec {
             let k = self.epoch_key(ep, dir);
             let expected = hmac_sha256(&k, &[b"shabnam/mac/v1", hdr, &nonce, body_ct]);
             if ct_eq(tag, &expected[..SHABNAM_TAG_LEN]) {
-                if self.seen_nonces.len() >= self.max_seen {
-                    self.seen_nonces.clear();
-                }
-                self.seen_nonces.insert(nonce);
+                self.seen.insert(cur, ep, nonce);
                 let mut pt = body_ct.to_vec();
                 Self::xor_stream(&k, &nonce, &mut pt);
                 if pt.len() < 23 {
@@ -412,6 +408,13 @@ fn spawn_shabnam_session(
         let mut last_ka = Instant::now();
         let mut tick = interval(Duration::from_millis(40));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        // RFC 6298 estimator (`rtt_est.rs` existed but had no caller anywhere in the tree): a fixed
+        // 220ms retransmit timer is needlessly slow on a clean low-RTT link and a retransmit storm
+        // on a jittery/high-RTT one. See `sarab.rs` for the same retrofit with more context.
+        let mut rtt = crate::rtt_est::RttEstimator::new(80, 1_500);
+        // Seed with a plausible 120 ms sample: an unseeded estimator starts at a 1 s RTO, slower than
+        // the old fixed timer for the very first loss; the first real ACK replaces the seed.
+        rtt.on_sample(120.0);
 
         loop {
             let can_tx = unacked.len() < 96;
@@ -466,16 +469,21 @@ fn spawn_shabnam_session(
                     }
                     let ack_frontier = inc.frame.ack;
                     let sack = inc.frame.sack_bits;
-                    unacked.retain(|&s, _| {
+                    let ack_now = Instant::now();
+                    let is_acked = |s: u32| -> bool {
                         if s <= ack_frontier {
-                            return false;
+                            return true;
                         }
                         let diff = s.wrapping_sub(ack_frontier);
-                        if (1..=32).contains(&diff) && ((sack & (1u32 << (diff - 1))) != 0) {
-                            return false;
+                        (1..=32).contains(&diff) && (sack & (1u32 << (diff - 1))) != 0
+                    };
+                    // Karn's rule: skip RTT samples from anything already retransmitted.
+                    for (&s, ent) in unacked.iter() {
+                        if ent.retries == 0 && is_acked(s) {
+                            rtt.on_sample(ack_now.saturating_duration_since(ent.last_sent).as_secs_f64() * 1000.0);
                         }
-                        true
-                    });
+                    }
+                    unacked.retain(|&s, _| !is_acked(s));
                     if (inc.frame.flags & SFLAG_FIN) != 0 {
                         break;
                     }
@@ -492,7 +500,13 @@ fn spawn_shabnam_session(
                             next_rx_seq = next_rx_seq.wrapping_add(1).max(1);
                             delivered = true;
                         }
-                        if delivered || s >= next_rx_seq {
+                        // Always ACK a DATA frame — including a duplicate of something already
+                        // delivered (`s < next_rx_seq`). The old `delivered || s >= next_rx_seq` guard
+                        // stayed silent on duplicates, so when only the ACK was lost and the sender's
+                        // window was full, the sender retransmitted into silence until its retry
+                        // budget ran out and killed a perfectly healthy session.
+                        let _ = delivered;
+                        {
                             let ack_f = ShabnamFrame {
                                 session_id,
                                 flags: SFLAG_ACK,
@@ -513,8 +527,10 @@ fn spawn_shabnam_session(
                     }
                     let now = Instant::now();
                     let mut dead = false;
+                    let mut any_timeout = false;
+                    let rto = Duration::from_millis(rtt.rto_ms());
                     for entry in unacked.values_mut() {
-                        if now.duration_since(entry.last_sent) >= Duration::from_millis(220) {
+                        if now.duration_since(entry.last_sent) >= rto {
                             if entry.retries >= 20 {
                                 dead = true;
                                 break;
@@ -523,10 +539,14 @@ fn spawn_shabnam_session(
                             let _ = sock.send_to(&wire, peer).await;
                             entry.last_sent = now;
                             entry.retries += 1;
+                            any_timeout = true;
                         }
                     }
                     if dead {
                         break;
+                    }
+                    if any_timeout {
+                        rtt.on_timeout();
                     }
                     if last_ka.elapsed() >= KEEPALIVE {
                         last_ka = Instant::now();

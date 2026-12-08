@@ -1,4 +1,4 @@
-//! Khaymali Tunnel v0.40.0 (Vanguard Wave + Sentinel + Adaptive Omega) — library root.
+//! Khaymali Tunnel v0.41.0 (Mirage Wave: SARAB + BADSABA + RTT-adaptive carriers) — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
@@ -38,6 +38,8 @@ pub mod entropy_guard;
 pub mod thrash_guard;
 pub mod regime_fsm;
 pub mod sangar;
+pub mod badsaba;
+pub mod replay_guard;
 pub mod shabnam;
 pub mod zalzal;
 pub mod bootstrap;

@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 pub const VERIFY_WINDOW: Duration = Duration::from_secs(45);
 pub const PENALTY_SECS: u64 = 6 * 3600;
-pub const MAX_TRIES_PER_RUN: usize = 3;
+pub const MAX_TRIES_PER_RUN: usize = 8;
 const HISTORY_CAP: usize = 100;
 /// A carrier that connected after a switch but dropped again within this window is "flapping":
 /// the switch is not counted as a success and the carrier is penalised.
@@ -54,7 +54,7 @@ const MAX_VERIFY_SECS: u64 = 120;
 pub const CANARY_EVERY_SECS: u64 = 60;
 /// With `KHAYMALI_AUTOPILOT_SPARE=1`, every carrier is probed this often while the tunnel is up,
 /// so a failover can start from a carrier that was verified moments ago.
-pub const SPARE_CHECK_SECS: u64 = 600;
+pub const SPARE_CHECK_SECS: u64 = 300;
 /// A spare verification stays valid for this long.
 const SPARE_FRESH_SECS: u64 = 900;
 /// Ranking bonus for a recently verified spare.
@@ -77,6 +77,14 @@ pub const QUALITY_MS_DIVISOR: i64 = 12;
 pub const MAX_QUALITY_CREDIT_MS: i64 = 500;
 /// Short self-healed outages needed before the wait time is learned from them.
 const LEARNED_WAIT_MIN_SAMPLES: usize = 8;
+/// While surviving on DNS (`badsaba`), probe fast carriers in the background this often.
+pub const DNS_UPGRADE_CHECK_SECS: u64 = 120;
+/// Consecutive healthy fast-carrier background probes required before leaving DNS survival (anti-flap).
+pub const DNS_UPGRADE_CONFIRM_HITS: u8 = 2;
+/// Minimum verify window for slow DNS-shaped survival carriers.
+pub const DNS_MIN_VERIFY_SECS: u64 = 60;
+/// Cold-start seed written by `khaymali pair-test` so Autopilot starts with proven carriers.
+pub const PAIR_SEED_PATH: &str = "/var/lib/khaymali/pair-seed.state";
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -139,14 +147,14 @@ pub fn carrier_of(addr: &str) -> &'static str {
         "ssh"
     } else if addr.starts_with("spoof://") {
         "spoof"
-    } else if addr.starts_with("fnt://") {
-        "fnt"
     } else if addr.starts_with("baran://") {
         "baran"
     } else if addr.starts_with("kavir://") {
         "kavir"
     } else if addr.starts_with("sarab://") {
         "sarab"
+    } else if addr.starts_with("badsaba://") {
+        "badsaba"
     } else if addr.starts_with("simorgh://") {
         "simorgh"
     } else if addr.starts_with("fhss://") {
@@ -177,8 +185,52 @@ pub fn transport_family(carrier: &str) -> &'static str {
         "ssh" => "ssh",
         "spoof" | "sarab" | "shabnam" => "asymmetric",
         "sangar" => "baton-tls",
+        // DNS-shaped last resort: deliberately its own family so cross-family diversity ranking
+        // and shadow racing always treat it as an independent fallback path.
+        "badsaba" => "dns-covert",
         "simorgh" => "swarm",
         _ => "tcp-stream",
+    }
+}
+
+/// True for low-bandwidth DNS-based wartime/blackout survival carriers.
+pub fn is_dns_survival_carrier(carrier: &str) -> bool {
+    matches!(carrier, "badsaba" | "beacon" | "siphon")
+}
+
+/// Extended diagnosis separating normal selective blocks from wartime DNS-only survival.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurvivalDiagnosis {
+    AllReachable,
+    Selective,
+    DnsSurvivalOnly,
+    TotalBlackout,
+}
+
+impl SurvivalDiagnosis {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::AllReachable => "all carriers reachable",
+            Self::Selective => "selective block: some fast carriers still pass",
+            Self::DnsSurvivalOnly => "wartime/blackout: only DNS survival carrier (badsaba) passed",
+            Self::TotalBlackout => "total blackout: even DNS survival carriers are blocked",
+        }
+    }
+}
+
+pub fn diagnose_survival(results: &[(String, Option<Duration>)]) -> SurvivalDiagnosis {
+    let ok_all: Vec<&String> = results.iter().filter(|(_, r)| r.is_some()).map(|(a, _)| a).collect();
+    if ok_all.is_empty() {
+        return SurvivalDiagnosis::TotalBlackout;
+    }
+    if ok_all.len() == results.len() {
+        return SurvivalDiagnosis::AllReachable;
+    }
+    let any_fast = ok_all.iter().any(|a| !is_dns_survival_carrier(carrier_of(a)));
+    if any_fast {
+        SurvivalDiagnosis::Selective
+    } else {
+        SurvivalDiagnosis::DnsSurvivalOnly
     }
 }
 
@@ -328,13 +380,47 @@ impl State {
     /// usually needs to come up (capped at 120 s). A slow-but-working carrier (FEC, SSH) used
     /// to be rolled back after a fixed 45 s even though it always needs longer.
     pub fn verify_for(&self, base: Duration, carrier: &str) -> Duration {
+        let floor = if is_dns_survival_carrier(carrier) && base >= Duration::from_secs(10) {
+            base.max(Duration::from_secs(DNS_MIN_VERIFY_SECS))
+        } else {
+            base
+        };
         match self.ttr_ms.get(carrier) {
             Some(ms) => {
                 let learned = Duration::from_millis(ms.saturating_mul(3).min(MAX_VERIFY_SECS * 1000));
-                base.max(learned)
+                floor.max(learned)
             }
-            None => base,
+            None => floor,
         }
+    }
+
+    /// Cold-start seeding from `khaymali pair-test` matrix output (`SEED|carrier|wins|fails|rtt_ms`).
+    /// Only seeds carriers that have no live autopilot history yet.
+    pub fn apply_pair_seed(&mut self, path: &str) -> usize {
+        let Ok(text) = std::fs::read_to_string(path) else { return 0 };
+        let mut applied = 0usize;
+        for line in text.lines() {
+            let p: Vec<&str> = line.trim().split('|').collect();
+            if p.len() == 5 && p[0] == "SEED" {
+                let carrier = p[1];
+                if self.carrier_wins.contains_key(carrier) || self.carrier_fails.contains_key(carrier) {
+                    continue;
+                }
+                if let (Ok(w), Ok(f), Ok(rtt_ms)) = (p[2].parse::<u32>(), p[3].parse::<u32>(), p[4].parse::<u64>()) {
+                    if w > 0 {
+                        self.carrier_wins.insert(carrier.to_string(), w.min(10));
+                    }
+                    if f > 0 {
+                        self.carrier_fails.insert(carrier.to_string(), f.min(10));
+                    }
+                    if rtt_ms > 0 {
+                        self.ttr_ms.insert(carrier.to_string(), rtt_ms.clamp(50, 60_000));
+                    }
+                    applied += 1;
+                }
+            }
+        }
+        applied
     }
 
     /// A carrier showed a real link `came_up_in` after it was forced.
@@ -807,7 +893,17 @@ pub fn candidate_quality(l: &Limits, st: &State, now: u64, a: &str, snaps: &[cra
         .iter()
         .any(|(fa, t)| now.saturating_sub(*t) < PENALTY_SECS && transport_family(carrier_of(fa)) == my_fam);
     let diversity_bonus = if failed_fam_exists && !my_fam_failed { 900 } else { 0 };
-    let learned_bonus = learned_bonus + ttr_bonus + block_bonus + hint_bonus + spare_bonus + hourly_bonus + diversity_bonus + brain_bonus + burn_bonus + vanguard_bonus;
+    // Layered DNS survival gating: keep slow DNS (badsaba) strictly last in normal internet,
+    // and strongly promote it as soon as a blackout / wartime condition is detected.
+    let blackout_mode = st.fail_streak >= 1
+        || stats::CENSOR_REGIME.load(Relaxed) == 1
+        || crate::brain::with_vanguard(|v| v.is_blackout_frozen());
+    let dns_tier_bonus = if is_dns_survival_carrier(carrier) {
+        if blackout_mode { 2_400 } else { -2_200 }
+    } else {
+        0
+    };
+    let learned_bonus = learned_bonus + ttr_bonus + block_bonus + hint_bonus + spare_bonus + hourly_bonus + diversity_bonus + brain_bonus + burn_bonus + vanguard_bonus + dns_tier_bonus;
     if let Some(s) = snaps.iter().find(|s| s.addr == a) {
         let intel = s.intel_score.unwrap_or(50.0);
         let sel_bonus = if s.selectable && s.up { 10_000 } else if s.up { 2_000 } else { 0 };
@@ -1069,6 +1165,56 @@ where
     }
 }
 
+/// Formats rich Persian + English Telegram notifications explaining what happened,
+/// what action Autopilot/Intelligence took, and live link telemetry.
+pub fn format_autopilot_telegram(kind: &str, msg: &str) -> Option<String> {
+    let (icon, title_fa, should_send) = match kind {
+        "down" => ("🚨", "قطعی تونل شناسایی شد", true),
+        "switched" => ("🔄", "جابجایی خودکار تونل انجام شد", true),
+        "voluntary" => ("⚡", "جابجایی پیشگیرانه (کاهش سرعت / Brownout / Rotate)", true),
+        "flapped" => ("⚠️", "ناپایداری و جریمه کریر (Flapping)", true),
+        "failed" => ("❌", "تلاش جابجایی ناموفق بود (برگشت به مسیر قبلی)", true),
+        "canary" => ("📡", "مسیر دوباره باز شد (Canary)", true),
+        "recovered" => ("✅", "تونل پایدار و متصل شد", true),
+        "brownout" => ("🟠", "هشدار خفگی و افت سرعت لینک (Brownout)", true),
+        "thrash" => ("🛡️", "مدارشکن حفاظتی کریر فعال شد (Thrash-Guard)", true),
+        "brain" | "omega" => {
+            let critical = msg.contains("blackout")
+                || msg.contains("regime")
+                || msg.contains("badsaba")
+                || msg.contains("survival")
+                || msg.contains("strangled");
+            ("🧠", "تصمیم هسته هوش شبکه (Brain / Vanguard)", critical)
+        }
+        _ => ("ℹ️", "گزارش اتوپایلت", false),
+    };
+    if !should_send {
+        return None;
+    }
+    let rtt_ms = stats::NLP_LINK_RTT_MS.load(Relaxed);
+    let loss_pct = (stats::NLP_LINK_LOSS_PER_MILLE.load(Relaxed) as f64) / 10.0;
+    let resets = stats::NLP_LINK_RESETS_LAST_MIN.load(Relaxed);
+    let streams = stats::STREAMS_ACTIVE.load(Relaxed);
+    let censor = match crate::censor::CensorMonitor::global().lock() {
+        Ok(g) => g.confirmed_regime(),
+        Err(e) => e.into_inner().confirmed_regime(),
+    };
+    let vanguard = crate::brain::with_vanguard(|v| v.regime().as_str());
+    Some(format!(
+        "{icon} خایمالی اتوپایلت | {title_fa}
+
+         📌 شرح رویداد و اقدام انجام‌شده:
+         • [{kind}] {msg}
+
+         📊 وضعیت زنده شبکه:
+         • فیلترینگ: {} ({})
+         • هوش Vanguard: {vanguard}
+         • RTT: {rtt_ms}ms | Loss: {loss_pct:.1}% | Resets/m: {resets} | Streams: {streams}",
+        censor.title_fa(),
+        censor.as_str()
+    ))
+}
+
 /// The runner. `probe(addr)` must do a real dial + handshake and return its duration.
 pub async fn run<F, Fut>(exits: Arc<Exits>, l: Limits, state_path: Option<String>, alerts: Option<Arc<Alerts>>, probe: F)
 where
@@ -1077,6 +1223,10 @@ where
 {
     let probe = Arc::new(probe);
     let mut st = state_path.as_deref().map(State::load).unwrap_or_default();
+    let seeded = st.apply_pair_seed(PAIR_SEED_PATH);
+    if seeded > 0 {
+        eprintln!("[autopilot] seeded {seeded} carrier prior(s) from {PAIR_SEED_PATH}");
+    }
     // Adaptive core: load what Mayfly / Cartographer / Prism / Ladder learned before
     crate::brain::init(state_path.as_deref());
     let save = |st: &State| {
@@ -1089,7 +1239,9 @@ where
         let line = format!("[autopilot] {kind}: {msg}");
         eprintln!("{line}");
         if let Some(a) = alerts {
-            a.send(&line);
+            if let Some(rich) = format_autopilot_telegram(kind, msg) {
+                a.send(&rich);
+            }
         }
     };
     let (mut down_since, mut seen_up, mut was_down, mut last_traffic) = (None::<Instant>, false, false, traffic_total());
@@ -1111,6 +1263,8 @@ where
         .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let mut next_voluntary_at = 0u64;
+    let mut next_dns_upgrade_at = 0u64;
+    let mut dns_upgrade_hits: HashMap<String, u8> = HashMap::new();
     let mut last_traffic_up = traffic_up_total();
     let all_addrs: Vec<String> = exits.snapshot().into_iter().map(|s| s.addr).collect();
     if !l.monitor_only && all_addrs.len() < 2 {
@@ -1180,11 +1334,15 @@ where
                     hs.push((a, tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(10), p(a2)).await })));
                 }
                 for (a, h) in hs {
-                    if let Ok(Ok(Ok(_))) = h.await {
+                    if let Ok(Ok(Ok(d))) = h.await {
+                        let c = carrier_of(&a);
                         crate::brain::observe_probe(&a, true);
+                        crate::intelligence::record_global_carrier_outcome(c, true, d.as_secs_f64() * 1000.0, 0.0);
                         st.spare.insert(a, now_unix());
                     } else {
+                        let c = carrier_of(&a);
                         crate::brain::observe_probe(&a, false);
+                        crate::intelligence::record_global_carrier_outcome(c, false, 999.0, 100.0);
                     }
                 }
             }
@@ -1236,6 +1394,80 @@ where
                                 say("voluntary", &m);
                             }
                         }
+                    }
+                }
+            }
+            // Auto-Upgrade out of DNS Survival (anti-flap): while surviving on badsaba://,
+            // probe fast carriers in the background and return ONLY after 2 consecutive healthy hits,
+            // without penalizing badsaba (it saved the tunnel during blackout).
+            if !was_down && !l.monitor_only && tick_now >= next_dns_upgrade_at {
+                if let Some(cur) = cur_addr.as_deref() {
+                    if is_dns_survival_carrier(carrier_of(cur)) && crate::brain::emission_allow(tick_now) {
+                        next_dns_upgrade_at = tick_now + jittered_secs(DNS_UPGRADE_CHECK_SECS, crate::util::rand_bytes::<1>()[0]);
+                        let fast_addrs: Vec<String> = order_candidates_with_health(&l, &st, tick_now, &all_addrs, &snap)
+                            .into_iter()
+                            .filter(|a| !is_dns_survival_carrier(carrier_of(a)))
+                            .collect();
+                        let mut hs = Vec::new();
+                        for a in fast_addrs {
+                            let (p, a2) = (probe.clone(), a.clone());
+                            let jit = crate::util::rand_range(0, 250) as u64;
+                            hs.push((a, tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(jit)).await;
+                                tokio::time::timeout(Duration::from_secs(10), p(a2)).await
+                            })));
+                        }
+                        let mut promoted: Option<(String, Duration)> = None;
+                        for (a, h) in hs {
+                            if let Ok(Ok(Ok(d))) = h.await {
+                                crate::brain::observe_probe(&a, true);
+                                let hits = dns_upgrade_hits.entry(a.clone()).or_insert(0);
+                                *hits = hits.saturating_add(1);
+                                if *hits >= DNS_UPGRADE_CONFIRM_HITS {
+                                    if promoted.as_ref().map_or(true, |(_, bd)| d < *bd) {
+                                        promoted = Some((a, d));
+                                    }
+                                }
+                            } else {
+                                crate::brain::observe_probe(&a, false);
+                                dns_upgrade_hits.insert(a, 0);
+                            }
+                        }
+                        if let Some((best_fast, _)) = promoted {
+                            let c_fast = carrier_of(&best_fast);
+                            let prev_choice = exits.forced();
+                            exits.force(Some(best_fast.clone()));
+                            let started = Instant::now();
+                            let deadline = started + st.verify_for(l.verify, c_fast);
+                            let mut ok_fast = false;
+                            while Instant::now() < deadline {
+                                tokio::time::sleep(l.tick.min(Duration::from_secs(3))).await;
+                                if exits.snapshot().iter().any(|s| s.addr == best_fast && s.up) {
+                                    ok_fast = true;
+                                    break;
+                                }
+                                if let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(10), probe(best_fast.clone())).await {
+                                    exits.ok(&best_fast, d);
+                                }
+                            }
+                            if ok_fast {
+                                let t_up = now_unix();
+                                st.record_win(c_fast, started.elapsed());
+                                st.record_block(c_fast, true, local_hour(t_up, l.tz_offset_min));
+                                st.failed.remove(&best_fast);
+                                dns_upgrade_hits.clear();
+                                last_switch = Some((best_fast.clone(), t_up));
+                                let msg = format!("internet restored: upgraded from {} -> {} ({})", carrier_of(cur), c_fast, best_fast);
+                                st.push("dns_upgrade", &msg);
+                                save(&st);
+                                say("dns_upgrade", &msg);
+                            } else {
+                                exits.force(prev_choice);
+                                dns_upgrade_hits.insert(best_fast, 0);
+                            }
+                        }
+                    } else {
+                        dns_upgrade_hits.clear();
                     }
                 }
             }
@@ -1348,13 +1580,14 @@ where
                     let mut hs = Vec::new();
                     for a in cands.clone() {
                         let (p, a2) = (probe.clone(), a.clone());
+                        let p_timeout = if is_dns_survival_carrier(carrier_of(&a)) { 15 } else { 10 };
                         // 0..250 ms apart: probes toward every Exit must not leave in one burst
                         let jit = crate::util::rand_range(0, 250) as u64;
                         hs.push((
                             a,
                             tokio::spawn(async move {
                                 tokio::time::sleep(Duration::from_millis(jit)).await;
-                                tokio::time::timeout(Duration::from_secs(10), p(a2)).await
+                                tokio::time::timeout(Duration::from_secs(p_timeout), p(a2)).await
                             }),
                         ));
                     }
@@ -1378,7 +1611,12 @@ where
                         crate::brain::observe_probe(a, r.is_some());
                     }
                     let diag = diagnose(&res);
+                    let surv_diag = diagnose_survival(&res);
                     st.push("diagnosis", diag.describe());
+                    if surv_diag == SurvivalDiagnosis::DnsSurvivalOnly {
+                        st.push("wartime_dns", surv_diag.describe());
+                        say("wartime_dns", surv_diag.describe());
+                    }
                     // Burn-Clock: a session that ended and whose address is now blocked while other
                     // carriers answer was burned; with a total blackout it was only cut off.
                     if let Some((old, at)) = pending_end.take() {
@@ -2095,6 +2333,7 @@ mod learning_tests {
             ("baran://1.2.3.4:4443", "baran", "dgram"),
             ("kavir://1.2.3.4:4443", "kavir", "dgram"),
             ("sarab://1.2.3.4:4443", "sarab", "asymmetric"),
+            ("badsaba://1.2.3.4:53/t.example.com", "badsaba", "dns-covert"),
             ("simorgh://1.2.3.4:443", "simorgh", "swarm"),
             ("fhss://1.2.3.4:20000", "fhss", "radio-wave"),
             ("chirp://1.2.3.4:20001", "chirp", "radio-wave"),
