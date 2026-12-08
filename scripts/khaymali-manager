@@ -183,7 +183,7 @@ ${PATH_INTEL:+Environment=KHAYMALI_PATH_INTEL=${PATH_INTEL}}
 ExecStart=$BIN $args
 RuntimeDirectory=khaymali
 RuntimeDirectoryPreserve=yes
-StateDirectory=khaymali khaymali-$role
+StateDirectory=khaymali-$role
 Restart=always
 RestartSec=3
 LimitNOFILE=1048576
@@ -230,7 +230,7 @@ send_tg_note(){
   curl -fsS -m 8 -d "chat_id=$cid" --data-urlencode "text=$msg" "$url" >/dev/null 2>&1 || true
 }
 
-# ---------- 1. EXIT (abroad — ALL 11 Listeners for Iran Full Auto-Setup) ----------
+# ---------- 1. EXIT (abroad - ALL 11 Listeners for Iran Full Auto-Setup) ----------
 setup_exit(){
   mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
   local port sbsx_port zal_p="" shb_p="" sar_p="" udp_p="" sgr_p="" wss_p="" ws_p="" kt_p="" bs_p="" bs_z=""
@@ -315,7 +315,7 @@ push_to(){
   ssh -t ${SSH_OPTS:-} "$dst" "chmod +x /usr/local/bin/khaymali*; khaymali-manager join '$j'"
 }
 
-# ---------- 2. ENTRY (Iran — Smart Auto-Setup: Live Test ALL 13 Methods -> AI -> Autopilot -> Telegram) ----------
+# ---------- 2. ENTRY (Iran - Smart Auto-Setup: Live Test ALL 13 Methods -> AI -> Autopilot -> Telegram) ----------
 AUTO_PROBE_ENV="/tmp/khaymali-auto-probe.env"
 AUTO_PROBE_TXT="/tmp/khaymali-auto-probe.txt"
 
@@ -430,12 +430,12 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     sleep 3
     status
     if [ -n "$tg_spec" ]; then
-      send_tg_note "✅ ستاپ خودکار خایمالی تکمیل شد
-• برنده اصلی: $best_c
-• بکاپ هم‌خانواده متفاوت: $fail_c
-• ارزیابی شبکه: $assess
-• استخر پایش دائمی اتوپایلت: $exit_spec
-• هسته هوش (AI + Bandit + Vanguard + Brownout + Autopilot): فعال و آموزش‌دیده"
+      send_tg_note "[OK] Khaymali Auto-Setup complete
+- Primary winner: $best_c
+- Failover: $fail_c
+- Assessment: $assess
+- Autopilot pool: $exit_spec
+- AI & Autopilot (Bandit + Vanguard + Brownout + Autopilot): active & seeded"
     fi
   fi
 }
@@ -513,12 +513,12 @@ auto_optimize_entry(){
     tune
     apply_role entry
     sleep 2
-    send_tg_note "⚡ بهینه‌سازی خودکار خایمالی انجام شد
-• برنده جدید: $BEST_PRIMARY_CARRIER
-• بکاپ هم‌خانواده متفاوت: $BEST_FAILOVER_CARRIER
-• تحلیل شبکه: $NETWORK_ASSESSMENT
-• استخر پایش دائمی اتوپایلت: $BEST_EXIT_POOL
-• حافظه هوش (Bandit + Vanguard + Autopilot) با تست زنده تمام متدها آپدیت شد."
+    send_tg_note "[OK] Khaymali Auto-Optimize complete
+- New winner: $BEST_PRIMARY_CARRIER
+- Failover: $BEST_FAILOVER_CARRIER
+- Assessment: $NETWORK_ASSESSMENT
+- Autopilot pool: $BEST_EXIT_POOL
+- AI memory (Bandit + Vanguard + Autopilot) updated from live all-method probe."
     ok "Optimization applied, AI seeded, Autopilot armed, and Telegram notified."
   else
     warn "Skipped applying changes (AI memory was still updated)."
