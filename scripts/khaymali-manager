@@ -1304,7 +1304,7 @@ menu_conntest(){ while true; do header "2-Server Full-Matrix Connection Test (Al
   item 5 "1-Click Auto-Setup"     "apply Daily / Anti-DPI / Wartime winner"
   item 6 "View Last Scoreboard"   "show full matrix & wartime verdict"
   section "AUTO-OPTIMIZE & LOCAL HEALTH"
-  item 7 "Auto-Optimize Entry"    "live-test ALL 13 Exit tunnels -> AI -> AP"
+  item 7 "Auto-Optimize Entry"    "live-test all 13 Exit tunnels + AI"
   item 8 "Status & Doctor"        "service links, clock, DNS, firewall"
   item 9 "Local Omega Core Bench" "BARAN/FNT/KAVIR/SIMORGH/MORPH/RADIO"
   item 0 "Back"                   ""
