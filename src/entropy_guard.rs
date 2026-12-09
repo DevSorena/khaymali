@@ -91,6 +91,10 @@ pub fn protocol_of(p: &[u8]) -> Option<&'static str> {
     if p.len() >= 6 && p[0] == 0x16 && p[1] == 0x03 && p[2] <= 0x04 && p[5] == 0x01 {
         return Some("tls-client-hello");
     }
+    // HTTP/2 client connection preface (RFC 7540 §3.5): `PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n`.
+    if p.starts_with(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") {
+        return Some("http2");
+    }
     const HTTP: [&[u8]; 8] = [b"GET ", b"POST ", b"HEAD ", b"PUT ", b"CONNECT ", b"OPTIONS ", b"DELETE ", b"PATCH "];
     for m in HTTP.iter() {
         if p.starts_with(m) {

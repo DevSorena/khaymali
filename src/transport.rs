@@ -25,7 +25,7 @@ use crate::ssh_carrier;
 use crate::udp_transport;
 use crate::ws_transport;
 use crate::util::{ct_eq, BoxRw};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::future::Future;
@@ -266,6 +266,58 @@ impl Transport for SangarTransport {
     }
 }
 
+/// `sadaf://` - WebRTC Media-SRTP/DTLS Covert Tunnel (20ms paced SRTP + STUN).
+pub struct SadafTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for SadafTransport {
+    fn name(&self) -> &'static str { "sadaf+srtp" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        Box::pin(async move { crate::sadaf::connect(addr, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
+/// `nafas://` - HTTP/3-QUIC Frame-Paced Polymorphic Tunnel + adaptive FEC.
+pub struct NafasTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for NafasTransport {
+    fn name(&self) -> &'static str { "nafas+quic-h3" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        Box::pin(async move { crate::nafas::connect(addr, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
+/// `tufan://` - Entangled Multi-Carrier Active Bonding.
+pub struct TufanTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for TufanTransport {
+    fn name(&self) -> &'static str { "tufan+bond" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        Box::pin(async move { crate::tufan::connect(addr, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
+/// `peygham://` - Ultra-Stealth CDN / DoH / Fragmented-H2 Fallback.
+pub struct PeyghamTransport {
+    pub auth_key: Vec<u8>,
+    pub connect_timeout: Duration,
+}
+
+impl Transport for PeyghamTransport {
+    fn name(&self) -> &'static str { "peygham+h2-doh" }
+    fn dial<'a>(&'a self, addr: &'a str) -> Pin<Box<dyn Future<Output = Result<BoxRw>> + Send + 'a>> {
+        Box::pin(async move { crate::peygham::connect(addr, &self.auth_key, self.connect_timeout).await })
+    }
+}
+
 pub fn needs_multi_transport(exits: &[String]) -> bool {
     exits.iter().any(|e| {
         e.starts_with("sbsx://")
@@ -274,6 +326,24 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
             || e.starts_with("sarab://")
             || e.starts_with("badsaba://")
             || e.starts_with("sangar://")
+            || e.starts_with("sadaf://")
+            || e.starts_with("nafas://")
+            || e.starts_with("tufan://")
+            || e.starts_with("peygham://")
+            || e.starts_with("kh-gost-relay-tls://")
+            || e.starts_with("kh-gost-relay-wss://")
+            || e.starts_with("kh-gost-relay-quic://")
+            || e.starts_with("kh-gost-relay-grpc://")
+            || e.starts_with("kh-gost-relay-h2://")
+            || e.starts_with("kh-gost-relay-kcp://")
+            || e.starts_with("kh-gost-relay-obfs://")
+            || e.starts_with("frp-quic://")
+            || e.starts_with("frp-wss-cdn://")
+            || e.starts_with("frp-kcp-turbo://")
+            || e.starts_with("frp-tcpmux-sni://")
+            || e.starts_with("frp-xtcp://")
+            || e.starts_with("frp-sudp://")
+            || e.starts_with("frp-stealth-tls://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
@@ -293,6 +363,10 @@ pub fn requires_carrier_secret(exits: &[String]) -> bool {
             || e.starts_with("sarab://")
             || e.starts_with("badsaba://")
             || e.starts_with("sangar://")
+            || e.starts_with("sadaf://")
+            || e.starts_with("nafas://")
+            || e.starts_with("tufan://")
+            || e.starts_with("peygham://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
@@ -512,6 +586,34 @@ impl Transport for AutoTransport {
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("sangar:// requires --camo-secret and --camo-sni"))?;
                 return sangar::connect(addr, cfg, self.connect_timeout).await;
+            }
+            if addr.starts_with("sadaf://") {
+                return crate::sadaf::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("nafas://") {
+                return crate::nafas::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("tufan://") {
+                return crate::tufan::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            if addr.starts_with("peygham://") {
+                return crate::peygham::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            // `kh-gost-relay-*://` external Khaymali-Gost relay transports
+            if crate::gost_transport::scheme_of(addr).is_some() {
+                return crate::gost_transport::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
+            // `frp-*://` advanced FRP relay methods: Khaymali Noise inside FRP-forwarded TCP.
+            if let Some(scheme) = addr.split("://").next() {
+                if crate::engines::FRP_ADVANCED.contains(&scheme) {
+                    let remote = addr.split_once("://").map(|(_, r)| r).unwrap_or(addr);
+                    let remote = remote.split('?').next().unwrap_or(remote);
+                    let tcp = timeout(self.connect_timeout, crate::util::connect_race(remote, RACE_STAGGER))
+                        .await
+                        .context("frp-advanced: connect timeout")??;
+                    link::tune(&tcp);
+                    return Ok(Box::new(tcp) as BoxRw);
+                }
             }
             if let Some(sbsx_addr) = addr.strip_prefix("sbsx://") {
                 return sbsx::connect(sbsx_addr, &self.udp_auth_key, self.connect_timeout).await;

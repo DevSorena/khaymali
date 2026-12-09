@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.41.1"
+VERSION_MGR="0.42.0"
 REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
 TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
@@ -113,7 +113,7 @@ ensure_clock(){ # called by every setup
 write_unit(){ (
   local role=$1 args="" mp
   conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; return 1; }
-  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SARAB_LISTEN BADSABA_LISTEN BADSABA_ZONE BADSABA_TARGET SANGAR_LISTEN UDP_LISTEN WS_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB NLP_MODE PATH_INTEL
+  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SARAB_LISTEN BADSABA_LISTEN BADSABA_ZONE BADSABA_TARGET SANGAR_LISTEN SADAF_LISTEN NAFAS_LISTEN TUFAN_LISTEN PEYGHAM_LISTEN UDP_LISTEN WS_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB NLP_MODE PATH_INTEL
   # shellcheck disable=SC1090
   set -f; set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
@@ -126,6 +126,10 @@ write_unit(){ (
       [ -n "${SARAB_LISTEN:-}" ] && args+=" --sarab-listen ${SARAB_LISTEN}"
       [ -n "${BADSABA_LISTEN:-}" ] && [ -n "${BADSABA_ZONE:-}" ] && args+=" --badsaba-listen ${BADSABA_LISTEN} --badsaba-zone ${BADSABA_ZONE}"
       [ -n "${SANGAR_LISTEN:-}" ] && args+=" --sangar-listen ${SANGAR_LISTEN}"
+      [ -n "${SADAF_LISTEN:-}" ] && args+=" --sadaf-listen ${SADAF_LISTEN}"
+      [ -n "${NAFAS_LISTEN:-}" ] && args+=" --nafas-listen ${NAFAS_LISTEN}"
+      [ -n "${TUFAN_LISTEN:-}" ] && args+=" --tufan-listen ${TUFAN_LISTEN}"
+      [ -n "${PEYGHAM_LISTEN:-}" ] && args+=" --peygham-listen ${PEYGHAM_LISTEN}"
       [ -n "${UDP_LISTEN:-}" ] && args+=" --udp-listen ${UDP_LISTEN}"
       [ -n "${WS_LISTEN:-}" ] && args+=" --ws-listen ${WS_LISTEN}"
       [ -n "${WSS_LISTEN:-}" ] && args+=" --wss-listen ${WSS_LISTEN}"
@@ -234,6 +238,7 @@ send_tg_note(){
 setup_exit(){
   mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
   local port sbsx_port zal_p="" shb_p="" sar_p="" udp_p="" sgr_p="" wss_p="" ws_p="" kt_p="" bs_p="" bs_z=""
+  local sadaf_p="" nafas_p="" tufan_p="" peygham_p=""
   local fb ip priv pub camo epriv epub bpriv bpub full_mc opt_kern
   port=$(ask "Listen main TCP+Camo port" 443)
   sbsx_port=$(ask "SBS-X radio/stealth UDP port (same port recommended, empty=off)" "$port")
@@ -241,6 +246,7 @@ setup_exit(){
   if [ "$full_mc" = y ] || [ "$full_mc" = yes ]; then
     zal_p="4444"; shb_p="4445"; sar_p="4446"; udp_p="4447"
     sgr_p="8443"; wss_p="2053"; ws_p="2052"; kt_p="2083"
+    sadaf_p="2084"; nafas_p="2085"; tufan_p="2086"; peygham_p="2087"
     bs_z=$(ask "Optional BADSABA DNS wartime zone delegated to this server (blank=skip)" "")
     [ -n "$bs_z" ] && bs_p=$(ask "BADSABA DNS UDP listen port" "53")
   fi
@@ -258,6 +264,10 @@ setup_exit(){
   [ -n "$sar_p" ] && conf_set exit SARAB_LISTEN "0.0.0.0:$sar_p"
   [ -n "$udp_p" ] && conf_set exit UDP_LISTEN "0.0.0.0:$udp_p"
   [ -n "$sgr_p" ] && conf_set exit SANGAR_LISTEN "0.0.0.0:$sgr_p"
+  [ -n "$sadaf_p" ] && conf_set exit SADAF_LISTEN "0.0.0.0:$sadaf_p"
+  [ -n "$nafas_p" ] && conf_set exit NAFAS_LISTEN "0.0.0.0:$nafas_p"
+  [ -n "$tufan_p" ] && conf_set exit TUFAN_LISTEN "0.0.0.0:$tufan_p"
+  [ -n "$peygham_p" ] && conf_set exit PEYGHAM_LISTEN "0.0.0.0:$peygham_p"
   [ -n "$wss_p" ] && conf_set exit WSS_LISTEN "0.0.0.0:$wss_p"
   [ -n "$ws_p" ] && conf_set exit WS_LISTEN "0.0.0.0:$ws_p"
   [ -n "$kt_p" ] && conf_set exit KTUNNEL_LISTEN "0.0.0.0:$kt_p"
@@ -272,6 +282,10 @@ setup_exit(){
   [ -n "$sar_p" ] && extra+="&sar=$sar_p"
   [ -n "$udp_p" ] && extra+="&udp=$udp_p"
   [ -n "$sgr_p" ] && extra+="&sgr=$sgr_p"
+  [ -n "$sadaf_p" ] && extra+="&sadaf=$sadaf_p"
+  [ -n "$nafas_p" ] && extra+="&nafas=$nafas_p"
+  [ -n "$tufan_p" ] && extra+="&tufan=$tufan_p"
+  [ -n "$peygham_p" ] && extra+="&peygham=$peygham_p"
   [ -n "$wss_p" ] && extra+="&wss=$wss_p"
   [ -n "$ws_p" ] && extra+="&ws=$ws_p"
   [ -n "$kt_p" ] && extra+="&kt=$kt_p"
@@ -284,6 +298,10 @@ setup_exit(){
   [ -n "$sar_p" ] && open_port "$sar_p/udp"
   [ -n "$udp_p" ] && open_port "$udp_p/udp"
   [ -n "$sgr_p" ] && open_port "$sgr_p/tcp"
+  [ -n "$sadaf_p" ] && open_port "$sadaf_p/tcp"
+  [ -n "$nafas_p" ] && open_port "$nafas_p/udp"
+  [ -n "$tufan_p" ] && open_port "$tufan_p/tcp"
+  [ -n "$peygham_p" ] && open_port "$peygham_p/tcp"
   [ -n "$wss_p" ] && open_port "$wss_p/tcp"
   [ -n "$ws_p" ] && open_port "$ws_p/tcp"
   [ -n "$kt_p" ] && open_port "$kt_p/tcp"
@@ -323,12 +341,15 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
   local code="${1:-}" mode="${2:-}" priv pub ep host main_p pk sni sec
   local sbsx_p zal_p shb_p sar_p udp_p sgr_p wss_p ws_p kt_p bs_z bs_p tg_spec opt_kern
+  local sadaf_p nafas_p tufan_p peygham_p
   [ -z "$code" ] && code=$(ask "Paste Exit join code")
   join_check "$code" || return 1
   ep=$(qparam "$code" ep); pk=$(qparam "$code" pk); sni=$(qparam "$code" sni); sec=$(qparam "$code" sec)
   sbsx_p=$(qparam "$code" sbsx); zal_p=$(qparam "$code" zal); shb_p=$(qparam "$code" shb)
   sar_p=$(qparam "$code" sar); udp_p=$(qparam "$code" udp); sgr_p=$(qparam "$code" sgr)
   wss_p=$(qparam "$code" wss); ws_p=$(qparam "$code" ws); kt_p=$(qparam "$code" kt)
+  sadaf_p=$(qparam "$code" sadaf); nafas_p=$(qparam "$code" nafas)
+  tufan_p=$(qparam "$code" tufan); peygham_p=$(qparam "$code" peygham)
   bs_z=$(qparam "$code" bz); bs_p=$(qparam "$code" bp)
   host="${ep%:*}"; main_p="${ep##*:}"
   valid_key "$pk" || { err "join code has no valid exit key"; return 1; }
@@ -346,6 +367,21 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     [ -n "$shb_p" ]  && cand_args+=(--candidate "shabnam://$host:$shb_p?cloak=quic" --candidate "shabnam://$host:$shb_p?cloak=rtp" --candidate "shabnam://$host:$shb_p?cloak=dns")
     [ -n "$sar_p" ]  && cand_args+=(--candidate "sarab://$host:$sar_p")
     [ -n "$sgr_p" ]  && cand_args+=(--candidate "sangar://$host:$sgr_p")
+    [ -n "$sadaf_p" ] && cand_args+=(--candidate "sadaf://$host:$sadaf_p")
+    [ -n "$nafas_p" ] && cand_args+=(--candidate "nafas://$host:$nafas_p")
+    [ -n "$tufan_p" ] && cand_args+=(--candidate "tufan://$host:$tufan_p")
+    [ -n "$peygham_p" ] && cand_args+=(--candidate "peygham://$host:$peygham_p")
+
+    # Optional Khaymali-Gost relay + advanced FRP relays already deployed on the remote host:
+    # KH_GOST_RELAY_ADDRS="kh-gost-relay-tls://HOST:443 kh-gost-relay-quic://HOST:443 ..."
+    if [ -n "${KH_GOST_RELAY_ADDRS:-}" ]; then
+      local kg
+      for kg in ${KH_GOST_RELAY_ADDRS//,/ }; do [ -n "$kg" ] && cand_args+=(--candidate "$kg"); done
+    fi
+    if [ -n "${FRP_ADVANCED_ADDRS:-}" ]; then
+      local fa
+      for fa in ${FRP_ADVANCED_ADDRS//,/ }; do [ -n "$fa" ] && cand_args+=(--candidate "$fa"); done
+    fi
     [ -n "$wss_p" ]  && cand_args+=(--candidate "wss://$host:$wss_p")
     [ -n "$ws_p" ]   && cand_args+=(--candidate "ws://$host:$ws_p")
     [ -n "$kt_p" ]   && cand_args+=(--candidate "ktunnel://$host:$kt_p")
@@ -464,6 +500,10 @@ auto_optimize_entry(){
     "shabnam://$host:4445?cloak=dns" \
     "sarab://$host:4446" \
     "sangar://$host:8443" \
+    "sadaf://$host:2084" \
+    "nafas://$host:2085" \
+    "tufan://$host:2086" \
+    "peygham://$host:2087" \
     "wss://$host:2053" \
     "ws://$host:2052" \
     "ktunnel://$host:2083" \
@@ -477,6 +517,14 @@ auto_optimize_entry(){
     seen=0
     for x in "${cands[@]}"; do [ "$x" = "$bu" ] && seen=1 && break; done
     [ "$seen" = 0 ] && cands+=("$bu")
+  fi
+  if [ -n "${KH_GOST_RELAY_ADDRS:-}" ]; then
+    local kg
+    for kg in ${KH_GOST_RELAY_ADDRS//,/ }; do [ -n "$kg" ] && cands+=("$kg"); done
+  fi
+  if [ -n "${FRP_ADVANCED_ADDRS:-}" ]; then
+    local fa
+    for fa in ${FRP_ADVANCED_ADDRS//,/ }; do [ -n "$fa" ] && cands+=("$fa"); done
   fi
   set +f
 
@@ -1998,6 +2046,8 @@ cli_help(){ cat <<EOF
     khaymali-manager setup-exit | join CODE [direct|bridge] | join-bridge CODE
     khaymali-manager join-code | push USER@IP | allow KEY
     khaymali-manager conntest [server|join LINK|apply] | status | doctor [IP PORT]
+    khaymali-manager kh-gost-relay <transport> [--listen ADDR] [--apply]
+    khaymali-manager frp-advanced <frp-quic|frp-wss-cdn|frp-kcp-turbo|frp-tcpmux-sni|frp-xtcp|frp-sudp|frp-stealth-tls>
     khaymali-manager catalog | censor | sbsx | intel | ltm
     khaymali-manager suite | logs | fix-clock | tune | backup | restore FILE
     khaymali-manager update | update-manager | cleanup | version
@@ -2032,6 +2082,9 @@ need_root
 [ -x "$BIN" ] || { err "khaymali binary not found at $BIN"; exit 1; }
 case "$(lc "${1:-menu}")" in
   menu) menu;;
+  kh-gost-relay) shift; "$BIN" kh-gost-relay "$@";;
+  frp-advanced) shift; "$BIN" frp-render "$@";;
+  frp-render) shift; "$BIN" frp-render "$@";;
   join) setup_entry "${2:-}" "${3:-}";;
   join-bridge) setup_bridge "${2:-}";;
   setup-exit) setup_exit;;

@@ -330,6 +330,21 @@ echo "  Menu                 : khaymali-manager"
 echo "  Live dashboard       : khaymali-tui"
 echo "  Help / all commands  : khaymali --help"
 echo "  systemd unit samples : https://github.com/$REPO/tree/main/deploy/systemd"
+# ---------- Khaymali-Gost (rebranded go-gost/gost v3, MIT; kh-gost-relay-* transports) ----------
+if [ "${KHAYMALI_WITH_GOST:-1}" = 1 ]; then
+  if [ -x "$PREFIX/khaymali-gost" ]; then
+    "$PREFIX/khaymali-gost" -V 2>/dev/null || true
+  elif [ -f "$(dirname "$0")/scripts/khaymali-gost-install.sh" ] && command -v go >/dev/null 2>&1; then
+    if BIN_DIR="$PREFIX" bash "$(dirname "$0")/scripts/khaymali-gost-install.sh" install; then
+      ok "khaymali-gost installed"
+    else
+      echo "[!] khaymali-gost install skipped (see logs); Khaymali native transports unaffected"
+    fi
+  elif [ -f "$(dirname "$0")/scripts/khaymali-gost-install.sh" ]; then
+    echo "[!] khaymali-gost not installed: Go toolchain missing; run scripts/khaymali-gost-install.sh install when available"
+  fi
+fi
+
 # one-command setup: install.sh --join 'khaymali://v1?...'  (code printed by the Exit)
 if [ -n "$JOIN" ]; then exec "$PREFIX/khaymali-manager" join "$JOIN" "$JOIN_MODE"; fi
 if [ -n "$JOIN_BRIDGE" ]; then exec "$PREFIX/khaymali-manager" join-bridge "$JOIN_BRIDGE"; fi

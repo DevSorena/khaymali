@@ -72,7 +72,7 @@ impl VanguardRegime {
             Self::EntropyOrProbeWall => &["shabnam", "sarab", "sangar", "wss", "zalzal", "sbsx"],
             // BADSABA (DNS-shaped survival carrier) leads in NearBlackout because name resolution
             // is the last channel censors can afford to kill; fast stealth carriers follow right behind.
-            Self::NearBlackout => &["badsaba", "shabnam", "sangar", "sarab", "zalzal", "wss", "sbsx", "fnt"],
+            Self::NearBlackout => &["badsaba", "shabnam", "sangar", "sarab", "zalzal", "wss", "sbsx", "fnt", "peygham"],
         }
     }
 
@@ -335,6 +335,9 @@ impl VanguardCore {
         // Freeze normal carriers in blackout to avoid memory poisoning, but still let DNS survival
         // carriers learn whether DNS punched through the blackout.
         if self.is_blackout_frozen() && !matches!(carrier, "badsaba" | "beacon" | "siphon") {
+            // Global blackout events must NOT poison per-carrier learning. During a global
+            // blackout, only DNS/survival last-resort carriers receive samples; ordinary carriers'
+            // failures are attributable to the blackout, not the carrier.
             return;
         }
         let ctx = ContextualArm::context_vec(snap);
@@ -454,6 +457,22 @@ mod tests {
         assert_eq!(core.regime(), VanguardRegime::NearBlackout);
         assert!(core.observe_tick(&clean, 120).is_some());
         assert_eq!(core.regime(), VanguardRegime::Normal);
+    }
+
+    #[test]
+    fn global_blackout_freezes_normal_carriers_but_lets_survival_learn() {
+        let mut core = VanguardCore::new();
+        core.regime = VanguardRegime::NearBlackout;
+        let snap = TelemetrySnapshot::default();
+        let before_normal = core.arms.get("sbsx").map(|a| a.visits).unwrap_or(0.0);
+        core.observe_outcome("sbsx", &snap, 1.0, 100);
+        let after_normal = core.arms.get("sbsx").map(|a| a.visits).unwrap_or(0.0);
+        assert_eq!(before_normal, after_normal, "global blackout must not poison ordinary carrier learning");
+        // survival carriers still receive samples
+        core.observe_outcome("badsaba", &snap, 0.8, 100);
+        assert!(core.arms.contains_key("badsaba"));
+        core.observe_outcome("peygham", &snap, 0.8, 100);
+        assert!(!core.arms.contains_key("peygham"), "ordinary survival-priority carriers don't learn in global blackout");
     }
 
     #[test]

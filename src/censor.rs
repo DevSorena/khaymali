@@ -465,6 +465,7 @@ pub fn apply_countermeasures(a: &CensorAssessment) {
             reg.record_outcome(CarrierKind::Badsaba, true, a.evidence.rtt_ms.clamp(150.0, 600.0), 80);
             reg.record_outcome(CarrierKind::Shabnam, true, a.evidence.rtt_ms.clamp(120.0, 500.0), 120);
             reg.record_outcome(CarrierKind::Sangar, true, a.evidence.rtt_ms.clamp(120.0, 500.0), 120);
+            reg.record_outcome(CarrierKind::Peygham, true, a.evidence.rtt_ms.clamp(150.0, 600.0), 90);
         }
         CensorRegime::BandwidthThrottle => {
             reg.record_outcome(CarrierKind::Ktunnel, true, a.evidence.rtt_ms.min(150.0), 15);

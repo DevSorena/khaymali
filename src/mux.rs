@@ -469,7 +469,7 @@ impl MuxCarrier {
                     sent_rekey = true;
                     c_wr.draining.store(true, Relaxed);
                     stats::REKEY_ROTATIONS.fetch_add(1, Relaxed);
-                    let _ = lw.send(&encode_frame(CMD_REKEY, 0, &[])).await;
+                    let _ = timeout(CARRIER_WRITE_TIMEOUT, lw.send(&encode_frame(CMD_REKEY, 0, &[]))).await;
                 }
             }
             c_wr.mark_dead();

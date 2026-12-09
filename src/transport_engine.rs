@@ -43,6 +43,42 @@ pub enum CarrierKind {
     Shabnam,
     Sangar,
     Badsaba,
+    /// `sadaf://` WebRTC Media-SRTP/DTLS covert tunnel.
+    Sadaf,
+    /// `nafas://` HTTP/3-QUIC frame-paced polymorphic tunnel.
+    Nafas,
+    /// `tufan://` entangled multi-carrier active bonding.
+    Tufan,
+    /// `peygham://` ultra-stealth CDN / DoH / fragmented-H2 fallback.
+    Peygham,
+    /// `kh-gost-relay-tls://` Khaymali-Gost relay over TLS.
+    KhGostRelayTls,
+    /// `kh-gost-relay-wss://` Khaymali-Gost relay over WebSocket/TLS + multiplexed MWS.
+    KhGostRelayWss,
+    /// `kh-gost-relay-quic://` Khaymali-Gost relay over QUIC.
+    KhGostRelayQuic,
+    /// `kh-gost-relay-grpc://` Khaymali-Gost relay over gRPC.
+    KhGostRelayGrpc,
+    /// `kh-gost-relay-h2://` Khaymali-Gost relay over HTTP/2.
+    KhGostRelayH2,
+    /// `kh-gost-relay-kcp://` Khaymali-Gost relay over KCP for high packet loss.
+    KhGostRelayKcp,
+    /// `kh-gost-relay-obfs://` Khaymali-Gost Obfs4-style / TLS obfuscation.
+    KhGostRelayObfs,
+    /// `frp-quic` FRP over QUIC.
+    FrpQuic,
+    /// `frp-wss-cdn` FRP over WebSocket Secure + CDN fronting + TLS camouflage.
+    FrpWssCdn,
+    /// `frp-kcp-turbo` FRP over KCP anti-loss + mux + adaptive keepalives.
+    FrpKcpTurbo,
+    /// `frp-tcpmux-sni` FRP `tcpmux` HTTP CONNECT / TLS SNI multiplexing over port 443.
+    FrpTcpmuxSni,
+    /// `frp-xtcp` FRP P2P NAT traversal.
+    FrpXtcp,
+    /// `frp-sudp` FRP encrypted UDP tunneling.
+    FrpSudp,
+    /// `frp-stealth-tls` FRP TLS 1.3 + `disableCustomTLSFirstByte=true` + Proxy Protocol v2.
+    FrpStealthTls,
 }
 
 impl CarrierKind {
@@ -75,6 +111,24 @@ impl CarrierKind {
             CarrierKind::Zalzal => "zalzal",
             CarrierKind::Shabnam => "shabnam",
             CarrierKind::Sangar => "sangar",
+            CarrierKind::Sadaf => "sadaf",
+            CarrierKind::Nafas => "nafas",
+            CarrierKind::Tufan => "tufan",
+            CarrierKind::Peygham => "peygham",
+            CarrierKind::KhGostRelayTls => "kh-gost-relay-tls",
+            CarrierKind::KhGostRelayWss => "kh-gost-relay-wss",
+            CarrierKind::KhGostRelayQuic => "kh-gost-relay-quic",
+            CarrierKind::KhGostRelayGrpc => "kh-gost-relay-grpc",
+            CarrierKind::KhGostRelayH2 => "kh-gost-relay-h2",
+            CarrierKind::KhGostRelayKcp => "kh-gost-relay-kcp",
+            CarrierKind::KhGostRelayObfs => "kh-gost-relay-obfs",
+            CarrierKind::FrpQuic => "frp-quic",
+            CarrierKind::FrpWssCdn => "frp-wss-cdn",
+            CarrierKind::FrpKcpTurbo => "frp-kcp-turbo",
+            CarrierKind::FrpTcpmuxSni => "frp-tcpmux-sni",
+            CarrierKind::FrpXtcp => "frp-xtcp",
+            CarrierKind::FrpSudp => "frp-sudp",
+            CarrierKind::FrpStealthTls => "frp-stealth-tls",
         }
     }
 
@@ -106,6 +160,24 @@ impl CarrierKind {
             "zalzal" | "rlnc" | "entangled" => Some(CarrierKind::Zalzal),
             "shabnam" | "0rtt" | "stateless" => Some(CarrierKind::Shabnam),
             "sangar" | "baton" | "markov" => Some(CarrierKind::Sangar),
+            "sadaf" => Some(CarrierKind::Sadaf),
+            "nafas" => Some(CarrierKind::Nafas),
+            "tufan" | "entangled-multi" => Some(CarrierKind::Tufan),
+            "peygham" | "cdn-h2" | "doh-fallback" => Some(CarrierKind::Peygham),
+            "kh-gost-relay-tls" => Some(CarrierKind::KhGostRelayTls),
+            "kh-gost-relay-wss" => Some(CarrierKind::KhGostRelayWss),
+            "kh-gost-relay-quic" => Some(CarrierKind::KhGostRelayQuic),
+            "kh-gost-relay-grpc" => Some(CarrierKind::KhGostRelayGrpc),
+            "kh-gost-relay-h2" => Some(CarrierKind::KhGostRelayH2),
+            "kh-gost-relay-kcp" => Some(CarrierKind::KhGostRelayKcp),
+            "kh-gost-relay-obfs" => Some(CarrierKind::KhGostRelayObfs),
+            "frp-quic" => Some(CarrierKind::FrpQuic),
+            "frp-wss-cdn" => Some(CarrierKind::FrpWssCdn),
+            "frp-kcp-turbo" => Some(CarrierKind::FrpKcpTurbo),
+            "frp-tcpmux-sni" => Some(CarrierKind::FrpTcpmuxSni),
+            "frp-xtcp" => Some(CarrierKind::FrpXtcp),
+            "frp-sudp" => Some(CarrierKind::FrpSudp),
+            "frp-stealth-tls" => Some(CarrierKind::FrpStealthTls),
             "badsaba" | "dns" | "dns-lastresort" => Some(CarrierKind::Badsaba),
             _ => None,
         }
@@ -135,6 +207,24 @@ impl CarrierKind {
                 | CarrierKind::Sarab
                 | CarrierKind::Sangar
                 | CarrierKind::Badsaba
+                | CarrierKind::Sadaf
+                | CarrierKind::Nafas
+                | CarrierKind::Tufan
+                | CarrierKind::Peygham
+                | CarrierKind::KhGostRelayTls
+                | CarrierKind::KhGostRelayWss
+                | CarrierKind::KhGostRelayQuic
+                | CarrierKind::KhGostRelayGrpc
+                | CarrierKind::KhGostRelayH2
+                | CarrierKind::KhGostRelayKcp
+                | CarrierKind::KhGostRelayObfs
+                | CarrierKind::FrpQuic
+                | CarrierKind::FrpWssCdn
+                | CarrierKind::FrpKcpTurbo
+                | CarrierKind::FrpTcpmuxSni
+                | CarrierKind::FrpXtcp
+                | CarrierKind::FrpSudp
+                | CarrierKind::FrpStealthTls
         )
     }
 }
@@ -324,6 +414,24 @@ impl TransportRegistry {
             (CarrierKind::Shabnam,    true,  true,  false,  1040, 95.5, 0.80, 0.20, 0.99),
             (CarrierKind::Sangar,     true,  true,  false, 12288, 97.5, 0.35, 0.35, 0.99),
             (CarrierKind::Badsaba,    true,  true,  false, 480,   38.0, 0.60, 0.85, 0.995),
+            (CarrierKind::Sadaf,      true,  true,  false,   960, 96.0, 0.35, 0.30, 0.97),
+            (CarrierKind::Nafas,      true,  true,  true,   1200, 96.5, 0.45, 0.25, 0.96),
+            (CarrierKind::Tufan,      true,  true,  false,  1200, 95.0, 0.30, 0.30, 0.985),
+            (CarrierKind::Peygham,    true,  false, false,  1200, 95.0, 0.25, 0.40, 0.995),
+            (CarrierKind::KhGostRelayTls,   true, true, false, 14336, 93.0, 0.20, 0.35, 0.97),
+            (CarrierKind::KhGostRelayWss,   true, true, false, 14336, 94.0, 0.25, 0.40, 0.98),
+            (CarrierKind::KhGostRelayQuic,  true, true, false,  1200, 93.5, 0.40, 0.30, 0.96),
+            (CarrierKind::KhGostRelayGrpc,  true, true, false, 14336, 92.0, 0.25, 0.35, 0.95),
+            (CarrierKind::KhGostRelayH2,    true, true, false, 14336, 92.0, 0.25, 0.35, 0.95),
+            (CarrierKind::KhGostRelayKcp,   true, true, true,   1200, 91.0, 0.95, 0.35, 0.90),
+            (CarrierKind::KhGostRelayObfs,  true, true, false, 14336, 92.0, 0.30, 0.40, 0.97),
+            (CarrierKind::FrpQuic,      true, true, false,   1200, 92.5, 0.45, 0.30, 0.95),
+            (CarrierKind::FrpWssCdn,    true, true, false, 14336, 93.0, 0.30, 0.35, 0.97),
+            (CarrierKind::FrpKcpTurbo,  true, true, true,   1200, 90.5, 0.95, 0.35, 0.90),
+            (CarrierKind::FrpTcpmuxSni, true, true, false, 14336, 93.0, 0.25, 0.35, 0.97),
+            (CarrierKind::FrpXtcp,      true, true, false, 14336, 91.0, 0.30, 0.30, 0.90),
+            (CarrierKind::FrpSudp,      true, true, false,   1200, 90.0, 0.40, 0.30, 0.85),
+            (CarrierKind::FrpStealthTls,true, true, false, 14336, 94.0, 0.25, 0.35, 0.98),
         ];
 
         for &(kind, mux, mig, fec, mtu, pref, loss_r, rtt_s, cens) in profiles {

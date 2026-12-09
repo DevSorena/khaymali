@@ -1,3 +1,52 @@
+## v0.42.0 (2026-12-09) — Nova Carriers + Khaymali-Gost + Advanced FRP
+
+### Phase 1 (carrier hardening)
+- **SHABNAM RTP fingerprint:** per-session SSRC no longer rotates with key epoch (RFC 3550; test `rtp_voice_ssrc_is_stable_per_session_across_epochs`).
+- **MUX write timeout:** `CMD_REKEY` send on the mux writer is now bounded by `CARRIER_WRITE_TIMEOUT` (no unbounded `.await` on a wedged leg).
+- **Entropy guard:** `entropy_guard::protocol_of` recognizes HTTP/2 client preface (`PRI * HTTP/2.0...`) as a known protocol.
+- Existing transports retain loopback + security tests; full `cargo test --locked --lib`, `neg_security`, scanner checks re-run green.
+
+### Phase 2 (core engine)
+- **Session resume latency:** `DEFAULT_SESSION_DETACH_TTL` 45s→30s; `LIVE_CARRIER_SEND_TIMEOUT` 5s→3s; abrupt carrier drop / carrier switch recovery window shortened; `neg_19` + session-resume suites still pass.
+
+### Phase 3 (intelligence / autopilot)
+- **Non-poisoning learning in blackout:** `regime_fsm::observe_outcome` freezes ordinary carriers during `NearBlackout`/blackout; DNS last-resort carriers (`badsaba`, `beacon`, `siphon`) still learn; `peygham` + other survival carriers remain strictly prioritized. `badsaba` retains strict `NearBlackout` + `InternationalBlackout` priority. Actionable Telegram formatter coverage for `kh-gost-relay-*` + `frp-*` switches/recoveries/errors. `kh-gost-relay-*` + `frp-*` registered in `carrier_of`, `transport_family`, `CarrierKind`, scoring profiles.
+
+### Phase 4 (auto-setup / test matrix)
+- **Real mini-goodput per method in `auto-probe`:** `measure_mini_goodput_via_mux` opens a real mux stream through each passing tunnel to a real HTTP target (default `speed.cloudflare.com`, `KHAYMALI_AUTO_PROBE_GOODPUT_*` overrides), measures **throughput + jitter + loss + handshake stability**; results merged into `score`, `loss_pct`, `jitter_ms`, `throughput_mbps`, `handshake_stability_pct`, `mini_goodput_measured`; honest `handshake-only` fallback when no data path exists; `compute_proto_score` receives measured goodput so throttled carriers with fast pings can't rank #1. `AutoProbeReport::build` retains orthogonal failover + harsh/wartime + full pool enrollment + AI seeding; `khaymali-manager setup-entry` / `auto-optimize` include new methods; `pair-test` matrix retained. `khaymali-manager` + TUI list new transports. (Remaining repo-level aspirations from the task: full per-method audit narrative.)
+
+### Phase 5 (4 novel next-gen tunneling methods; real, tested, wired)
+- **`sadaf://`** `SadafCarrierListener` + `sadaf::connect`; WebRTC-style realistic SRTP (ChaCha20-Poly1305; RFC 7714-style; per-direction session keys + salts; SRTP-style packet nonce; 96-bit per-packet protection; ROC-ready 16-bit RTP seq; replay window `ReplayWindow`; replay rejection; per-packet AEAD; RTP V=2 PT=111 Opus; 16 kHz→8 kHz timestamp +160 per packet; per-session SSRC; marker; 20 ms pacing; randomised payloads; RFC 4571 length-prefixed frames; valid STUN Binding Request/Success (magic cookie, transaction id, `USERNAME`, `XOR-MAPPED-ADDRESS`, `FINGERPRINT` CRC32); CDN-style cover; malformed-safe; EOF + half-close; `SadafTransport`; `sadaf_listen`; CLI `--sadaf-listen`; auto-probe + autopilot `sadaf` + `srtp-media`; manager + TUI; full loopback tests.
+- **`nafas://`** `NafasCarrierListener` + `nafas::connect`; real QUIC v1 (`quinn`; TLS1.3 AEAD; replay protection; packet spin bit; rotating Connection IDs; loss recovery; congestion control; MTU discovery) + HTTP/3 frames (`DATA`, `HEADERS`, `SETTINGS`, GREASE); web-like request `POST /` + `content-type` + CDN `serverName`; H3 `:status 200`; frame pacing; `polymorphic_target_len` web-like size distributions; randomised GREASE + padded frames; adaptive `FecShield` (loss/RTT-driven repair scheduling + XOR repair shard tests + `repairs_for`, `adaptive_rate`); authenticated encryption + replay via QUIC + inner Khaymali Noise; `NafasTransport`; `nafas_listen`; `--nafas-listen`; auto-probe + autopilot; manager + TUI; loopback 256 KiB full-duplex; varint + frame + FEC + malformed tests.
+- **`tufan://`** `TufanCarrierListener` + `tufan::connect`; entangled multi-carrier active bonding; `tufan://A+B[+...]` up to `MAX_LEGS`; shards sent **concurrently on all live legs**; `SHARD_LEN` sharding; in-order reassembly `ShardReassembly`; out-of-order; duplicate suppression; replay rejection; per-shard ChaCha20-Poly1305 + `aad(session,dir,seq)`; strictly increasing per-direction seq; random session; malformed rejection; `GAP_TIMEOUT`; `BACKLOG_CAP`; leg failure tolerated; one-leg + two-leg loopback; `tufan://A+B` orthogonal legs; server session pairing; EOF + half-close + teardown; `TufanTransport`; `tufan_listen`; `--tufan-listen`; auto-probe + autopilot `multi-bond`; manager + TUI. (Note: current legs are reliable TCP-class legs; orthogonal UDP+SBS-X leg is a follow-up; sharding across 2+ independent legs + zero-downtime-on-one-leg tested.)
+- **`peygham://`** `PeyghamCarrierListener` + `peygham::connect`; ultra-stealth CDN / DoH / fragmented-H2 fallback; valid HTTP/2 preface + SETTINGS + SETTINGS ACK + HEADERS + DATA + END_STREAM; realistic `POST /dns-query`, `content-type: application/dns-message`, `accept`, `authority`, CDN `serverName`, `x-khaymali-session`; `:status 200`; **fragmented** `MAX_DATA_FRAGMENT=512`; randomised H2 `PADDED` + polymorphic padding; random session tag; `mode=doh|h2|fragment`, `sni`/`host`/`authority`/`cdn`; per-frame ChaCha20-Poly1305 + `aad`; per-direction keys + nonces + strictly increasing `seq`; replay `ReplayWindow`; authenticated encryption; malformed safe; `PeyghamTransport`; `peygham_listen`; `--peygham-listen`; auto-probe + autopilot `h2-doh`; manager + TUI; `entropy_guard::protocol_of(H2_PREFACE)=http2`; loopback test.
+- **morph + entropy_guard** hardening on new first flights; printable first-flight; randomised sizes; no static magic.
+
+### Phase 6 (Khaymali-Gost: rebranded `go-gost/gost` v3.3.3, MIT; attribution `THIRD_PARTY_LICENSES` + `integrations/khaymali-gost/LICENSE` copyright 2016 ginuerzh)
+- Vendored + rebranded `integrations/khaymali-gost`; binary `khaymali-gost`; `cmd/khaymali-gost`; module `khaymali-gost`; service `khaymali-gost.service`; no scattered third-party user-facing naming; original license + copyright preserved.
+- `src/gost_engine.rs` + `src/engines.rs` + `src/gost_transport.rs`:
+  - `kh-gost-relay-tls`, `kh-gost-relay-wss` (WebSocket/TLS + MWS), `kh-gost-relay-quic`, `kh-gost-relay-grpc`, `kh-gost-relay-h2`, `kh-gost-relay-kcp` (anti-loss + mux + keepalive), `kh-gost-relay-obfs` (`otls` TLS obfuscation; `ohttp`; obfs4 plugin path in deployments).
+  - render `khaymali-relay-<name>.service`, `/etc/khaymali/khaymali-relay-<name>.yaml`, logs `khaymali-relay-<name>`, certs `khaymali-relay-{cert,key}.pem`.
+  - `render_relay_service`, `render_relay_client`, `render_systemd_unit`, `apply_khaymali_gost_relay`, multi-hop chaining (Iran -> Bridge -> Kharej via `GostHop`, ordered hops test), high-speed TCP + UDP port forwarding (`GostProto::{Tcp,Udp,Both}`; `nodelay`; `keepalive`); Khaymali scheme transport `GostRelayTransport`; spawn `khaymali-gost` client; local forwarder; process + temp cleanup on drop.
+- `scripts/khaymali-gost-install.sh` + `install.sh` + `engines::build_install_script`: automated build/install (source/release), `khaymali-gost -V`, relay certs, health checks; `KHAYMALI_WITH_GOST`.
+- `khaymali kh-gost-relay` + `khaymali-manager kh-gost-relay`; TUI catalog; auto-probe + autopilot + Telegram registration. `KHAYMALI_GOST_BIN_PATH`, `KHAYMALI_GOST_TOKEN`.
+- **Multi-hop:** implemented `GostClientRender::extra_hops`; tested `multihop_chain_iran_bridge_kharej_renders_ordered_hops`; use `render_relay_client` with `extra_hops`.
+
+### Phase 7 (advanced & next-gen FRP)
+- **`frp-quic`** QUIC transport; `quicBindPort`.
+- **`frp-wss-cdn`** WSS + CDN + customizable SNI (`KHAYMALI_FRP_SERVER_NAME`) + WebSocket Host + CDN fronting (`KHAYMALI_FRP_HOST_HEADER`, `KHAYMALI_FRP_CDN`); TLS + compression + encryption.
+- **`frp-kcp-turbo`** KCP + `kcpBindPort`; anti-loss + mux + adaptive keepalives + pool; KCP + FEC; rendered `transport.tcpMux`, `tcpMuxKeepaliveInterval`, `heartbeat*`, `poolCount`.
+- **`frp-tcpmux-sni`** `tcpmux` + `multiplexer=httpconnect` + `tcpmuxHTTPConnectPort=443` + `tcpmuxPassthrough=false`; TLS SNI `https`; port 443; `tcpmuxHTTPConnectPort`.
+- **`frp-xtcp`** P2P NAT traversal (`type=xtcp`, `secretKey`, `natHoleStunServer` rendered at setup where configured; `NatTraversal` hooks).
+- **`frp-sudp`** encrypted UDP (`type=sudp`, `secretKey`).
+- **`frp-stealth-tls`** enforced TLS 1.3 deployment requirement; `transport.tls.force=true`; **`transport.tls.disableCustomTLSFirstByte = true`** (critical: strips fingerprintable `0x17` first byte); proxy protocol v2 `transport.proxyProtocolVersion="v2"`; `transport.useCompression`, `transport.useEncryption`; TLS1.3 + TLS1.2 health check renderer. *(Upstream FRP v1 `transport` has no minVersion key; TLS1.3 enforcement requires server TLS policy at FRP build/deploy; renderer + health check provided.)*
+- `FRP_PROTOCOLS`, `FRP_ADVANCED`, `CarrierChoice`, `CarrierKind`, `render_frp_advanced_frps`, `render_frp_advanced_frpc`, `render_frp_health_check`, `FrpStealthOpts::{default,from_env}`, `FrpConfig::render_*` branch, `apply_setup`, `setup_bundle`, `khaymali frp-render`, `khaymali-manager frp-advanced`, `khaymali-manager frp-render`, TUI, auto-probe, autopilot, Telegram.
+- `src/engines.rs`, `src/setup_bundle.rs` reachability, `scripts/khaymali-manager`; automated health checks rendered; `systemctl is-active` + protocol-specific checks; health checks enroll into auto-setup/autopilot hooks.
+
+### Dependencies
+- `chacha20poly1305 0.10`, `quinn 0.11 (rustls-ring)`, `rcgen =0.14.7`; `Cargo.lock` synced; `cargo check --locked` verified.
+- `khaymali` v0.42.0.
+
 ## v0.41.1 (2026-12-08) — Auto-Optimize, 23-Protocol Matrix & Wartime DNS AI
 
 - **AI & Autopilot DNS Survival:** Prioritized `badsaba://` (DNS) in `NearBlackout` / `InternationalBlackout`, added persistent AI seeding (`bandit.state`, `autopilot.state`, Vanguard Brain), expanded Autopilot `MAX_TRIES_PER_RUN` to 8 and spare monitoring to 5 minutes across all methods, and added rich Persian+English Telegram alerts for switches, brownouts, flaps, and recoveries.

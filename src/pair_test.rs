@@ -2210,6 +2210,18 @@ pub struct AutoProbeCfg {
 }
 
 #[derive(Clone, Debug)]
+pub struct MiniGoodputResult {
+    pub measured: bool,
+    pub throughput_mbps: f64,
+    pub jitter_ms: f64,
+    pub loss_pct: f64,
+    pub handshake_stability_pct: f64,
+    pub bytes_received: u64,
+    pub bytes_expected: u64,
+    pub note: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct AutoProbeEntry {
     pub uri: String,
     pub carrier: String,
@@ -2224,6 +2236,12 @@ pub struct AutoProbeEntry {
     pub score: f64,
     pub verdict: &'static str,
     pub note: String,
+    /// Real mini-goodput data transfer measured per method (not just handshake/ping).
+    pub throughput_mbps: f64,
+    /// Handshake + transfer stability across the mini test, percent.
+    pub handshake_stability_pct: f64,
+    /// Whether a real data transfer was measured (vs handshake-only fallback).
+    pub mini_goodput_measured: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2246,12 +2264,23 @@ fn auto_probe_tier(carrier: &str) -> &'static str {
     match carrier {
         "badsaba" | "ssh" => "WARTIME",
         "zalzal" | "shabnam" | "sarab" | "sangar" | "wss" | "fnt" => "HARSH",
+        // Novel anti-DPI methods (v0.42)
+        "sadaf" | "nafas" | "tufan" => "HARSH",
+        "peygham" => "WARTIME", // ultra-stealth CDN/DoH fragmented-H2 fallback
+        _ if carrier.starts_with("kh-gost-relay-") => "HARSH",
+        _ if carrier.starts_with("frp-") => "HARSH",
         _ => "DAILY",
     }
 }
 
 fn auto_probe_bonus(carrier: &str) -> f64 {
     match carrier {
+        "sadaf" => 4.8,
+        "nafas" => 5.0,
+        "tufan" => 5.4,
+        "peygham" => 5.0,
+        _ if carrier.starts_with("kh-gost-relay-") => 3.8,
+        _ if carrier.starts_with("frp-") => 3.5,
         "zalzal" => 5.8,
         "sangar" => 5.6,
         "shabnam" => 5.5,
@@ -2552,6 +2581,122 @@ impl AutoProbeReport {
     }
 }
 
+fn encode_socks5_host(host: &str, port: u16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + host.len() + 2);
+    // SOCKS5-style: ATYP=3 domain; ADDRESS=len+bytes; PORT=BE u16
+    out.push(3u8);
+    let hb = host.as_bytes();
+    out.push(hb.len().min(255) as u8);
+    out.extend_from_slice(&hb[..hb.len().min(255)]);
+    out.extend_from_slice(&port.to_be_bytes());
+    out
+}
+
+pub const MINI_GOODPUT_BYTES: usize = 64 * 1024;
+pub const MINI_GOODPUT_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Real mini-goodput data transfer test measuring throughput + jitter + loss +
+/// handshake stability through one tunnel method (not just handshake/ping).
+///
+/// Opens a mux stream through `link` to a real HTTP target
+/// (default `speed.cloudflare.com:80`, `/__down?bytes=N`, override with
+/// `KHAYMALI_AUTO_PROBE_GOODPUT_TARGET` / `_HOST` / `_PORT` / `_PATH`),
+/// requests `MINI_GOODPUT_BYTES`, measures received bytes, per-chunk jitter,
+/// shortfall loss, and handshake success. Never fakes a passing result:
+/// `measured=false` when no data path is available.
+pub async fn measure_mini_goodput_via_mux(link: crate::link::Link, handshake_ok: bool) -> MiniGoodputResult {
+    let (host, port) = {
+        let hp = std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_TARGET").unwrap_or_default();
+        if let Some((h, p)) = hp.rsplit_once(':') {
+            (h.to_string(), p.parse::<u16>().unwrap_or(80))
+        } else if !hp.is_empty() {
+            (hp, 80)
+        } else {
+            (
+                std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_HOST").unwrap_or_else(|_| "speed.cloudflare.com".into()),
+                std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(80),
+            )
+        }
+    };
+    let path = std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_PATH")
+        .unwrap_or_else(|_| format!("/__down?bytes={MINI_GOODPUT_BYTES}"));
+    let expected = MINI_GOODPUT_BYTES as u64;
+
+    let unmeasured = |note: &str| MiniGoodputResult {
+        measured: false,
+        throughput_mbps: 0.0,
+        jitter_ms: 0.0,
+        loss_pct: 0.0,
+        handshake_stability_pct: if handshake_ok { 100.0 } else { 0.0 },
+        bytes_received: 0,
+        bytes_expected: expected,
+        note: note.chars().take(48).collect(),
+    };
+
+    let mux = crate::mux::MuxCarrier::spawn(link, Duration::from_secs(60));
+    let target = encode_socks5_host(&host, port);
+    let mut stream = match timeout(Duration::from_secs(10), mux.open_stream(&target)).await {
+        Ok(crate::mux::MuxOpenResult::Opened(s)) => s,
+        Ok(crate::mux::MuxOpenResult::Refused) => return unmeasured("mux open refused"),
+        Ok(crate::mux::MuxOpenResult::CarrierDead) => return unmeasured("carrier dead"),
+        Err(_) => return unmeasured("mux open timeout"),
+    };
+
+    let req = format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: khaymali-autopilot\r\n\r\n");
+    let t0 = Instant::now();
+    if stream.send_data(req.as_bytes()).await.is_err() {
+        return unmeasured("send failed");
+    }
+    let _ = stream.send_fin().await;
+
+    let mut received: u64 = 0;
+    let mut chunk_times = Vec::new();
+    let mut last_chunk = t0;
+    let mut chunks = 0u64;
+    let deadline = t0 + MINI_GOODPUT_TIMEOUT;
+    while received < expected && Instant::now() < deadline {
+        let remain = deadline.saturating_duration_since(Instant::now());
+        match timeout(remain.min(Duration::from_secs(4)), stream.recv_chunk()).await {
+            Ok(Ok(Some(data))) => {
+                let now = Instant::now();
+                let dt = now.duration_since(last_chunk).as_secs_f64() * 1000.0;
+                last_chunk = now;
+                if chunks > 0 {
+                    chunk_times.push(dt);
+                }
+                chunks += 1;
+                received += data.len() as u64;
+            }
+            Ok(Ok(None)) => break, // FIN
+            Ok(Err(_)) => break,
+            Err(_) => break, // timeout
+        }
+    }
+    let elapsed = t0.elapsed().as_secs_f64().max(1e-3);
+    let throughput_mbps = (received as f64 * 8.0 / 1_000_000.0) / elapsed;
+    let jitter_ms = if chunk_times.len() >= 2 {
+        let mean = chunk_times.iter().sum::<f64>() / chunk_times.len() as f64;
+        let var = chunk_times.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / chunk_times.len() as f64;
+        var.sqrt()
+    } else {
+        0.0
+    };
+    let loss_pct = if expected == 0 { 0.0 } else { (100.0 * (1.0 - (received as f64 / expected as f64))).clamp(0.0, 100.0) };
+    // We measured *some* real data? HTTP headers alone count as real transfer but shortfall
+    // loss then reflects response size vs requested bytes; that is honest.
+    let measured = received > 0;
+    MiniGoodputResult {
+        measured,
+        throughput_mbps: if measured { throughput_mbps } else { 0.0 },
+        jitter_ms,
+        loss_pct: if measured { loss_pct } else { 100.0 },
+        handshake_stability_pct: if handshake_ok && measured { 100.0 } else if handshake_ok { 50.0 } else { 0.0 },
+        bytes_received: received,
+        bytes_expected: expected,
+        note: if measured { format!("mini-goodput {received}B {throughput_mbps:.2}Mbps") } else { "no data".into() },
+    }
+}
+
 pub async fn run_auto_probe(
     cfg: &AutoProbeCfg,
     ap_state_path: Option<&str>,
@@ -2589,12 +2734,14 @@ pub async fn run_auto_probe(
         }
         let mut rtts = Vec::with_capacity(rounds);
         let mut last_err = String::new();
+        let mut last_link: Option<crate::link::Link> = None;
         for _ in 0..rounds {
             let t0 = Instant::now();
             match timeout(trial_to, tx.dial(uri)).await {
                 Ok(Ok(raw)) => match timeout(trial_to, link::initiate(raw, &cfg.key, &cfg.exit_pub)).await {
-                    Ok(Ok(_lk)) => {
+                    Ok(Ok(lk)) => {
                         rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
+                        last_link = Some(lk);
                     }
                     Ok(Err(e)) => last_err = format!("noise: {e}"),
                     Err(_) => last_err = "noise handshake timeout".into(),
@@ -2604,16 +2751,39 @@ pub async fn run_auto_probe(
             }
         }
         let ok = rtts.len();
-        let loss = 100.0 * (1.0 - ok as f64 / rounds as f64);
-        let (rtt, jit) = rtt_stats(&rtts);
-        let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, auto_probe_bonus(carrier));
-        let note = if ok > 0 {
+        let hs_loss = 100.0 * (1.0 - ok as f64 / rounds as f64);
+        let (rtt, hs_jit) = rtt_stats(&rtts);
+
+        // Real mini-goodput data transfer on every passing method:
+        // throughput + jitter + loss + handshake stability, not just handshake/ping.
+        let mut mg = MiniGoodputResult {
+            measured: false, throughput_mbps: 0.0, jitter_ms: 0.0, loss_pct: 0.0,
+            handshake_stability_pct: 0.0, bytes_received: 0, bytes_expected: 0, note: String::new(),
+        };
+        if ok > 0 {
+            if let Some(lk) = last_link.take() {
+                mg = measure_mini_goodput_via_mux(lk, ok == rounds).await;
+            }
+        }
+
+        let loss = if mg.measured { mg.loss_pct } else { hs_loss };
+        let jit = if mg.measured { mg.jitter_ms } else { hs_jit };
+        let mbps = if mg.measured { mg.throughput_mbps } else { 0.0 };
+        let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, auto_probe_bonus(carrier));
+        let mut note = if ok > 0 {
             format!("Noise_IK {ok}/{rounds} OK")
         } else if last_err.is_empty() {
             "unreachable".into()
         } else {
             last_err.chars().take(48).collect()
         };
+        if ok > 0 {
+            if mg.measured {
+                note = format!("{note}; {}", mg.note);
+            } else {
+                note = format!("{note}; handshake-only ({})", mg.note);
+            }
+        }
         if cfg.live_progress {
             if ok > 0 {
                 println!("PASS  {:>5.1}ms  loss={:>3.0}%  score={:>4.1}", rtt, loss, score);
@@ -2636,6 +2806,9 @@ pub async fn run_auto_probe(
             score,
             verdict,
             note,
+            throughput_mbps: mg.throughput_mbps,
+            handshake_stability_pct: mg.handshake_stability_pct,
+            mini_goodput_measured: mg.measured,
         });
     }
 
@@ -2744,21 +2917,25 @@ mod tests {
                 uri: "1.2.3.4:443".into(), carrier: "tcp".into(), family: "tcp-stream", tier: "DAILY",
                 reachable: false, sent: 2, received: 0, loss_pct: 100.0, rtt_ms: 0.0, jitter_ms: 0.0,
                 score: 0.0, verdict: "BLOCKED", note: "rst".into(),
+                throughput_mbps: 0.0, handshake_stability_pct: 0.0, mini_goodput_measured: false,
             },
             AutoProbeEntry {
                 uri: "zalzal://1.2.3.4:4444".into(), carrier: "zalzal".into(), family: "entangled-rlnc", tier: "HARSH",
                 reachable: true, sent: 2, received: 2, loss_pct: 0.0, rtt_ms: 52.0, jitter_ms: 2.0,
                 score: 91.2, verdict: "STRONG", note: "Noise_IK 2/2 OK".into(),
+                throughput_mbps: 1.0, handshake_stability_pct: 100.0, mini_goodput_measured: true,
             },
             AutoProbeEntry {
                 uri: "sangar://1.2.3.4:8443".into(), carrier: "sangar".into(), family: "baton-tls", tier: "HARSH",
                 reachable: true, sent: 2, received: 2, loss_pct: 0.0, rtt_ms: 68.0, jitter_ms: 3.0,
                 score: 89.8, verdict: "STRONG", note: "Noise_IK 2/2 OK".into(),
+                throughput_mbps: 1.0, handshake_stability_pct: 100.0, mini_goodput_measured: true,
             },
             AutoProbeEntry {
                 uri: "badsaba://1.2.3.4:53/t.example.com".into(), carrier: "badsaba".into(), family: "dns-covert", tier: "WARTIME",
                 reachable: true, sent: 2, received: 2, loss_pct: 0.0, rtt_ms: 240.0, jitter_ms: 10.0,
                 score: 77.0, verdict: "GOOD", note: "Noise_IK 2/2 OK".into(),
+                throughput_mbps: 1.0, handshake_stability_pct: 100.0, mini_goodput_measured: true,
             },
         ];
         let rep = AutoProbeReport::build(entries);

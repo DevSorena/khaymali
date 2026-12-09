@@ -29,7 +29,10 @@ pub const RESUME_PROOF_LEN: usize = 32;
 pub const MAX_UNACKED_BYTES_PER_SESSION: usize = 512 * 1024;
 pub const MAX_GLOBAL_RESUME_BUFFER_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_RESUMABLE_SESSIONS: usize = 4096;
-pub const DEFAULT_SESSION_DETACH_TTL: Duration = Duration::from_secs(45);
+/// Detached session retention. Shorter than the historical 45 s while still
+/// covering abrupt carrier drops / carrier switches; active user connections
+/// resume across any number of carrier kills inside this window.
+pub const DEFAULT_SESSION_DETACH_TTL: Duration = Duration::from_secs(30);
 /// Max selective-ACK blocks per frame (TCP-style; keeps wire small).
 pub const MAX_SACK_BLOCKS: usize = 4;
 /// RFC 6675-style duplicate threshold for declaring a segment lost via SACK.
@@ -37,7 +40,9 @@ pub const DUP_THRESH: usize = 3;
 /// Cap recovery retransmits per retransmit-loop tick to avoid carrier bursts.
 const MAX_LOST_RETX_PER_TICK: usize = 8;
 /// Upper bound on handing one live frame to a carrier channel before treating it as wedged.
-const LIVE_CARRIER_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound on a single live-carrier send attempt; shorter bounds recovery latency
+/// on abrupt drops; retransmit + session replay cover anything not delivered.
+const LIVE_CARRIER_SEND_TIMEOUT: Duration = Duration::from_secs(3);
 /// Upper bound on replaying unacknowledged segments after carrier reattachment.
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(15);
 

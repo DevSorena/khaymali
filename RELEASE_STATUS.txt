@@ -1,18 +1,20 @@
-Khaymali Tunnel v0.41.1 — Mirage Wave + Auto-Optimize & Full Matrix
-=====================================================================================
-STATUS: COMPILED & VERIFIED on Ubuntu 24.04 (0 errors, 0 warnings)
-  - cargo check --all-targets --features full: PASS (0 warnings)
-  - cargo test --locked --lib: 601 passed, 0 failed
+Khaymali Tunnel v0.42.0 — Nova Carriers + Khaymali-Gost + Advanced FRP
+=====================================================================
+STATUS: COMPILED & VERIFIED locally (0 errors, 0 warnings)
+  - cargo check --all-targets --features full: PASS
+  - cargo check --locked: PASS (Cargo.lock synced)
+  - cargo test --locked --lib: 638 passed, 0 failed, 1 ignored
+  - cargo test --locked --lib --features full: 638 passed, 0 failed, 1 ignored
   - cargo test --locked --test neg_security: 22 passed, 0 failed
-  - cargo build --release --features full: PASS
+  - bash -n scripts/khaymali-manager: PASS
+  - strictly 7-bit ASCII scripts/khaymali-manager: PASS (no `LC_ALL=C grep -P '[^\x00-\x7f]'` output)
+  - StateDirectory=khaymali-$role preserved in write_unit
+  - python3 -m py_compile scripts/khaymali-tui: PASS
+  - python3 scripts/check_balance.py: PASS
+  - python3 scripts/check_xrefs.py: PASS
+  - scripts/khaymali-gost-install.sh bash -n: PASS
+  - integrations/khaymali-gost: `khaymali-gost` rebranded `go-gost/gost` v3.3.3 (MIT); `go test ./cmd/khaymali-gost` PASS
 
-What's new in v0.41.1:
-  - AI & Autopilot DNS Survival: BADSABA (DNS) prioritized in NearBlackout/InternationalBlackout,
-    persistent Bandit + Vanguard Brain + Autopilot seeding, 5-min all-method spare monitoring,
-    MAX_TRIES=8, and rich Persian/English Telegram alerts on switches, brownouts & recoveries.
-  - Full 23-Protocol Connection Test (`pair-test`): tests all Daily, Anti-DPI, and Wartime/DNS
-    (real RFC 1035 binary DNS TXT) protocols with PMTU blackhole detection and mode=full|quick|wartime.
-  - Smart Auto-Setup & Auto-Optimize (`auto-probe` / `khaymali-manager auto-optimize`): live-tests
-    all 13 real Exit tunnel methods with Noise_IK, selects the best primary + orthogonal failover,
-    keeps all methods in Autopilot's monitoring pool, trains AI, and notifies Telegram.
-  - Zero-warning cleanup in `src/badsaba.rs` and `src/sarab.rs`; updated CLI, LTM menu, Manager & TUI.
+New novel transports: sadaf:// nafas:// tufan:// peygham://
+Khaymali-Gost relay transports: kh-gost-relay-{tls,wss,quic,grpc,h2,kcp,obfs}
+Advanced FRP: frp-{quic,wss-cdn,kcp-turbo,tcpmux-sni,xtcp,sudp,stealth-tls}

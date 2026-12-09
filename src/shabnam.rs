@@ -231,7 +231,11 @@ impl ShabnamCodec {
                 hdr.push(0x6F);
                 hdr.extend_from_slice(&(frame.seq as u16).to_be_bytes());
                 hdr.extend_from_slice(&((unix_secs as u32).wrapping_mul(48_000)).to_be_bytes());
-                hdr.extend_from_slice(&cid[..4]);
+                // RFC 3550: SSRC identifies the source stream and stays constant for the
+                // session. It must NOT rotate with the key epoch: a periodic SSRC change is a
+                // stable DPI fingerprint. Derive it from the session id with a fixed epoch tag.
+                let ssrc = self.epoch_cid(frame.session_id, 0);
+                hdr.extend_from_slice(&ssrc[..4]);
             }
             ShabnamCloak::DnsEdns => {
                 hdr.extend_from_slice(&cid[..2]);
@@ -788,6 +792,29 @@ mod tests {
             let wire2 = tx.seal(cloak, DIR_C2S, base_ts, &frame);
             assert!(rx.open_any(DIR_C2S, base_ts + 2 * SHABNAM_EPOCH_SECS, &wire2).is_none());
         }
+    }
+
+    #[test]
+    fn rtp_voice_ssrc_is_stable_per_session_across_epochs() {
+        let secret = b"shabnam-ssrc-stability";
+        let tx = ShabnamCodec::from_secret(secret);
+        let base_ts = 1_750_000_000u64;
+        let frame = ShabnamFrame {
+            session_id: 0x42,
+            flags: SFLAG_DATA,
+            seq: 1,
+            ack: 0,
+            sack_bits: 0,
+            ticket: None,
+            payload: vec![0xAA; 32],
+        };
+        let ssrc_of = |wire: &[u8]| -> [u8; 4] { wire[8..12].try_into().unwrap() };
+        let w1 = tx.seal(ShabnamCloak::RtpVoice, DIR_C2S, base_ts, &frame);
+        let w2 = tx.seal(ShabnamCloak::RtpVoice, DIR_C2S, base_ts + 4 * SHABNAM_EPOCH_SECS, &frame);
+        assert_eq!(ssrc_of(&w1), ssrc_of(&w2), "SSRC must not rotate with key epoch");
+        let other = ShabnamFrame { session_id: 0x43, ..frame.clone() };
+        let w3 = tx.seal(ShabnamCloak::RtpVoice, DIR_C2S, base_ts, &other);
+        assert_ne!(ssrc_of(&w1), ssrc_of(&w3), "SSRC must differ per session");
     }
 
     #[test]

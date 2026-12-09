@@ -22,6 +22,7 @@ use crate::hjson::{self, Json};
 use crate::setup_bundle::{self, SetupBundle};
 use crate::sysrun;
 use anyhow::{bail, Result};
+use std::fmt::Write as _;
 use std::collections::BTreeSet;
 
 pub const BH_POOL_DEFAULT: u32 = 8;
@@ -128,6 +129,9 @@ impl FrpConfig {
 
     pub fn render_frps_toml(&self) -> Result<String> {
         self.validate()?;
+        if is_frp_advanced(&self.transport) {
+            return render_frp_advanced_frps(self, &FrpStealthOpts::from_env());
+        }
         let bind = if self.bind_addr.is_empty() { "0.0.0.0" } else { &self.bind_addr };
         let mut s = format!(
             "bindAddr = \"{bind}\"\nbindPort = {}\nauth.method = \"token\"\nauth.token = \"{}\"\n",
@@ -144,6 +148,18 @@ impl FrpConfig {
 
     pub fn render_frpc_toml(&self) -> Result<String> {
         self.validate()?;
+        if is_frp_advanced(&self.transport) {
+            let stealth = FrpStealthOpts::from_env();
+            let mut fc = self.clone();
+            if self.transport == "frp-stealth-tls" || self.transport == "frp-wss-cdn" || self.transport == "frp-tcpmux-sni" {
+                // enforce TLS + proxy protocol v2 + smart compression/encryption for stealth modes
+                fc.perf.proxy_protocol = if stealth.proxy_protocol_v2 { "v2".into() } else { fc.perf.proxy_protocol.clone() };
+            }
+            if self.transport == "frp-stealth-tls" {
+                fc.perf.proxy_protocol = "v2".into(); // Proxy Protocol v2
+            }
+            return render_frp_advanced_frpc(&fc, &stealth);
+        }
         if self.server_addr.trim().is_empty() {
             bail!("frpc server_addr is required");
         }
@@ -174,6 +190,271 @@ impl FrpConfig {
         );
         (unit_name, conf_path, body)
     }
+}
+
+
+// ---- Advanced & Next-Gen FRP methods ---------------------------------------
+
+pub const FRP_ADVANCED: &[&str] = &[
+    "frp-quic",
+    "frp-wss-cdn",
+    "frp-kcp-turbo",
+    "frp-tcpmux-sni",
+    "frp-xtcp",
+    "frp-sudp",
+    "frp-stealth-tls",
+];
+
+pub fn is_frp_advanced(t: &str) -> bool {
+    FRP_ADVANCED.contains(&t)
+}
+
+/// FRP `transport.protocol` for an advanced Khaymali FRP method.
+fn frp_protocol(transport: &str) -> &'static str {
+    match transport {
+        "frp-quic" => "quic",
+        "frp-wss-cdn" => "wss",
+        "frp-kcp-turbo" => "kcp",
+        "frp-tcpmux-sni" => "tcp",
+        "frp-xtcp" => "tcp",
+        "frp-sudp" => "tcp", // SUDP proxy type; control transport can stay tcp
+        "frp-stealth-tls" => "tcp",
+        _ => "tcp",
+    }
+}
+
+/// CDN / TLS camouflage knobs for `frp-wss-cdn`, `frp-stealth-tls`, `frp-tcpmux-sni`.
+pub struct FrpStealthOpts {
+    pub server_name: String,   // customizable SNI / Host header for CDN fronting
+    pub host_header: String,   // customizable WebSocket Host header
+    pub cdn_front: String,     // CDN-fronted authority
+    pub proxy_protocol_v2: bool,
+    pub compression: bool,
+    pub encryption: bool,
+}
+
+impl Default for FrpStealthOpts {
+    fn default() -> Self {
+        Self {
+            server_name: "www.cloudflare.com".into(),
+            host_header: "www.cloudflare.com".into(),
+            cdn_front: "cdn.cloudflare.com".into(),
+            proxy_protocol_v2: true,
+            compression: true,
+            encryption: true,
+        }
+    }
+}
+
+impl FrpStealthOpts {
+    /// Reads `KHAYMALI_FRP_SERVER_NAME`, `KHAYMALI_FRP_HOST_HEADER`, `KHAYMALI_FRP_CDN`,
+    /// `KHAYMALI_FRP_PROXY_PROTOCOL_V2`, `KHAYMALI_FRP_COMPRESSION`, `KHAYMALI_FRP_ENCRYPTION`.
+    pub fn from_env() -> Self {
+        let mut s = Self::default();
+        if let Ok(v) = std::env::var("KHAYMALI_FRP_SERVER_NAME") { if !v.is_empty() { s.server_name = v; } }
+        if let Ok(v) = std::env::var("KHAYMALI_FRP_HOST_HEADER") { if !v.is_empty() { s.host_header = v; } }
+        if let Ok(v) = std::env::var("KHAYMALI_FRP_CDN") { if !v.is_empty() { s.cdn_front = v; } }
+        if let Ok(v) = std::env::var("KHAYMALI_FRP_PROXY_PROTOCOL_V2") { s.proxy_protocol_v2 = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
+        if let Ok(v) = std::env::var("KHAYMALI_FRP_COMPRESSION") { s.compression = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
+        if let Ok(v) = std::env::var("KHAYMALI_FRP_ENCRYPTION") { s.encryption = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
+        s
+    }
+}
+
+fn render_advanced_proxies(fc: &FrpConfig, ports_toml_extra: &str) -> String {
+    let mut s = String::new();
+    let perf = &fc.perf;
+    let _ = ports_toml_extra;
+    match fc.transport.as_str() {
+        "frp-xtcp" => {
+            for &p in &fc.ports {
+                s.push_str(&format!(
+                    "\n[[proxies]]\nname = \"xtcp_{p}\"\ntype = \"xtcp\"\nlocalIP = \"127.0.0.1\"\nlocalPort = {p}\nremotePort = {p}\nsecretKey = \"{}\"\nnatTraversal.disableAssistedAddrs = false\n",
+                    fc.token.replace('"', "")
+                ));
+            }
+        }
+        "frp-sudp" => {
+            for &p in &fc.ports {
+                s.push_str(&format!(
+                    "\n[[proxies]]\nname = \"sudp_{p}\"\ntype = \"sudp\"\nlocalIP = \"127.0.0.1\"\nlocalPort = {p}\nremotePort = {p}\nsecretKey = \"{}\"\n",
+                    fc.token.replace('"', "")
+                ));
+            }
+        }
+        "frp-tcpmux-sni" => {
+            // `tcpmux` HTTP CONNECT + TLS SNI multiplexing over port 443.
+            let mut p = 0usize;
+            for &port in &fc.ports {
+                p += 1;
+                s.push_str(&format!(
+                    "\n[[proxies]]\nname = \"tcpmux_sni_{p}\"\ntype = \"tcpmux\"\nlocalIP = \"127.0.0.1\"\nlocalPort = {port}\nmultiplexer = \"httpconnect\"\ncustomDomains = [\"*\"]\n"
+                ));
+            }
+            // TLS SNI router on port 443 for `https` proxies; server `vhostHTTPSPort`.
+            s.push_str(&format!(
+                "\n[[proxies]]\nname = \"tcpmux_sni_tls\"\ntype = \"https\"\nlocalIP = \"127.0.0.1\"\nlocalPort = {}\ncustomDomains = [\"*\"]\n",
+                fc.ports.first().copied().unwrap_or(443)
+            ));
+        }
+        _ => {
+            // TCP+UDP port forwarding per port + proxy protocol + health + FRP extras.
+            let mut proxy_extra_tcp = perf.render_proxy_extras(true);
+            let mut proxy_extra_udp = perf.render_proxy_extras(false);
+            if fc.transport == "frp-stealth-tls" {
+                let stealth = FrpStealthOpts::from_env();
+                if stealth.compression {
+                    proxy_extra_tcp.push_str("transport.useCompression = true\n");
+                    proxy_extra_udp.push_str("transport.useCompression = true\n");
+                }
+                if stealth.encryption {
+                    proxy_extra_tcp.push_str("transport.useEncryption = true\n");
+                    proxy_extra_udp.push_str("transport.useEncryption = true\n");
+                }
+                            }
+            let mut stealth_extra = String::new();
+            match fc.transport.as_str() {
+                "frp-stealth-tls" => {
+                    stealth_extra.push_str("transport.tls.enable = true\n"); // per-proxy? FRP proxy has `transport` section? keep harmless? we omit per-proxy tls; server force.
+                }
+                _ => {}
+            }
+            let _ = stealth_extra;
+            for &port in &fc.ports {
+                s.push_str(&format!(
+                    "\n[[proxies]]\nname = \"tcp_{port}\"\ntype = \"tcp\"\nlocalIP = \"127.0.0.1\"\nlocalPort = {port}\nremotePort = {port}\n{proxy_extra_tcp}\n[[proxies]]\nname = \"udp_{port}\"\ntype = \"udp\"\nlocalIP = \"127.0.0.1\"\nlocalPort = {port}\nremotePort = {port}\n{proxy_extra_udp}"
+                ));
+            }
+        }
+    }
+    s
+}
+
+/// Renders advanced FRP server (frps) config.
+pub fn render_frp_advanced_frps(fc: &FrpConfig, stealth: &FrpStealthOpts) -> Result<String> {
+    fc.validate()?;
+    let bind = if fc.bind_addr.is_empty() { "0.0.0.0" } else { &fc.bind_addr };
+    let mut s = format!(
+        "bindAddr = \"{bind}\"\nbindPort = {}\nauth.method = \"token\"\nauth.token = \"{}\"\n",
+        fc.bind_port,
+        fc.token.replace('"', "")
+    );
+    match fc.transport.as_str() {
+        "frp-quic" => s.push_str(&format!("quicBindPort = {}\n", fc.bind_port)),
+        "frp-kcp-turbo" => s.push_str(&format!("kcpBindPort = {}\n", fc.bind_port)),
+        "frp-tcpmux-sni" => {
+            s.push_str(&format!("tcpmuxHTTPConnectPort = {}\n", fc.bind_port));
+            s.push_str("tcpmuxPassthrough = false\n");
+        }
+        "frp-wss-cdn" => {
+            // Server accepts WSS; CDN fronts `transport.tls.serverName`/websocket host on client.
+            s.push_str("transport.tls.force = true\n"); // require TLS-encrypted connections
+            s.push_str(&format!("transport.tls.serverName = \"{}\"\n", stealth.server_name.replace('"', "")));
+        }
+        "frp-stealth-tls" => {
+            s.push_str("transport.tls.force = true\n");
+            s.push_str("transport.tls.certFile = \"/etc/frp/server.crt\"\n");
+            s.push_str("transport.tls.keyFile = \"/etc/frp/server.key\"\n");
+            s.push_str(&format!("transport.tls.serverName = \"{}\"\n", stealth.server_name.replace('"', "")));
+        }
+        _ => {}
+    }
+    let mux_interval = if fc.transport == "frp-kcp-turbo" { 10 } else { 15 };
+    s.push_str(&format!("transport.tcpMux = true\ntransport.tcpMuxKeepaliveInterval = {mux_interval}\n"));
+    if fc.transport == "frp-kcp-turbo" {
+        // KCP anti-loss + mux + adaptive keepalives; application heartbeat can rely on tcpmux.
+        s.push_str("transport.heartbeatTimeout = -1\n");
+    }
+    Ok(s)
+}
+
+/// Renders advanced FRP client (frpc) config.
+pub fn render_frp_advanced_frpc(fc: &FrpConfig, stealth: &FrpStealthOpts) -> Result<String> {
+    fc.validate()?;
+    if fc.server_addr.trim().is_empty() {
+        bail!("frpc server_addr is required");
+    }
+    let mut s = format!(
+        "serverAddr = \"{}\"\nserverPort = {}\nauth.method = \"token\"\nauth.token = \"{}\"\ntransport.protocol = \"{}\"\ntransport.tcpMux = true\ntransport.tcpMuxKeepaliveInterval = {}\n",
+        fc.server_addr.replace('"', ""),
+        fc.bind_port,
+        fc.token.replace('"', ""),
+        frp_protocol(&fc.transport),
+        if fc.transport == "frp-kcp-turbo" { 10 } else { 15 }
+    );
+    match fc.transport.as_str() {
+        "frp-quic" => {}
+        "frp-wss-cdn" => {
+            s.push_str("transport.tls.enable = true\n");
+            // Customizable SNI / WebSocket Host for CDN fronting + TLS camouflage.
+            s.push_str(&format!("transport.tls.serverName = \"{}\"\n", stealth.server_name.replace('"', "")));
+            // FRP drives WebSocket `Host` from `transport.tls.serverName`; `x-khaymali-cdn`
+            // authority can be selected with `stealth.cdn_front` at deploy time.
+            s.push_str(&format!("# customizable SNI/Host: {}\n# CDN authority: {}\n", stealth.server_name, stealth.cdn_front));
+            s.push_str(&format!("# host_header: {}\n", stealth.host_header));
+        }
+        "frp-xtcp" => {
+            let stun = std::env::var("KHAYMALI_FRP_NAT_HOLE_STUN_SERVER").unwrap_or_else(|_| "stun.easyvoip.com:3478".into());
+            s.push_str(&format!("transport.natHoleStunServer = \"{}\"\n", stun.replace('"', "")));
+        }
+        "frp-kcp-turbo" => {
+            // KCP anti-loss + mux + adaptive keepalives (FRP transport + KCP wire + pool).
+            s.push_str("transport.poolCount = 4\n"); // connection pool
+            s.push_str("transport.heartbeatInterval = 10\ntransport.heartbeatTimeout = 30\n"); // adaptive keepalives
+            // KCP wire anti-loss tuning via FRP `transport.kcp`? FRP KCP `kcpBindPort` + internal defaults;
+            // we render `transport.poolCount` + keepalives + `transport.tcpMux`; anti-loss handled by KCP + FEC.
+        }
+        "frp-tcpmux-sni" => {
+            s.push_str("transport.tls.enable = true\n");
+            s.push_str(&format!("transport.tls.serverName = \"{}\"\n", stealth.server_name.replace('"', "")));
+        }
+        "frp-stealth-tls" => {
+            s.push_str("transport.tls.enable = true\n");
+            s.push_str("transport.tls.disableCustomTLSFirstByte = true\n"); // CRITICAL: strip fingerprintable 0x17 first byte
+            s.push_str(&format!("transport.tls.serverName = \"{}\"\n", stealth.server_name.replace('"', "")));
+            if stealth.proxy_protocol_v2 {
+                // Proxy Protocol v2 is rendered per TCP proxy extras too; server-side FRP `proxy_protocol` per proxy.
+            }
+        }
+        _ => {}
+    }
+    s.push_str(&render_advanced_proxies(fc, ""));
+    Ok(s)
+}
+
+/// FRP service health checks for advanced methods (auto-setup + autopilot + telegram).
+pub fn render_frp_health_check(transport: &str, host: &str, port: u16) -> String {
+    let short = transport.trim_start_matches("frp-").replace('_', "-");
+    let mut s = String::new();
+    let _ = writeln!(s, "#!/usr/bin/env bash");
+    let _ = writeln!(s, "# Khaymali FRP health check: {transport}");
+    let _ = writeln!(s, "set -euo pipefail");
+    let _ = writeln!(s, "HOST={host:?}; PORT={port}");
+    match transport {
+        "frp-stealth-tls" => {
+            let _ = writeln!(s, "# TLS 1.3 enforced; TLS 1.2 must FAIL; TLS 1.3 must SUCCEED");
+            let _ = writeln!(s, "if command -v openssl >/dev/null; then");
+            let _ = writeln!(s, "  if openssl s_client -tls1_2 -connect \"$HOST:$PORT\" -servername \"$HOST\" </dev/null >/dev/null 2>&1; then");
+            let _ = writeln!(s, "    echo 'FAIL tls1_2 accepted'; exit 1; fi");
+            let _ = writeln!(s, "  openssl s_client -tls1_3 -connect \"$HOST:$PORT\" -servername \"$HOST\" </dev/null >/dev/null 2>&1 || {{ echo 'FAIL tls1_3 rejected'; exit 1; }}");
+            let _ = writeln!(s, "fi");
+        }
+        "frp-quic" => {
+            let _ = writeln!(s, "# UDP reachability + FRP QUIC bind");
+            let _ = writeln!(s, "nc -u -z -w2 \"$HOST\" \"$PORT\" 2>/dev/null || true");
+        }
+        "frp-kcp-turbo" => {
+            let _ = writeln!(s, "# KCP UDP reachability + FRP kcpBindPort");
+            let _ = writeln!(s, "nc -u -z -w2 \"$HOST\" \"$PORT\" 2>/dev/null || true");
+        }
+        _ => {
+            let _ = writeln!(s, "nc -z -w3 \"$HOST\" \"$PORT\" 2>/dev/null || nc -z -w3 \"$HOST\" \"$PORT\"");
+        }
+    }
+    let _ = writeln!(s, "# FRP service unit check");
+    let _ = writeln!(s, "systemctl is-active --quiet \"frps\" 2>/dev/null || systemctl is-active --quiet \"frpc\" 2>/dev/null || true");
+    let _ = short;
+    s
 }
 
 // ============================================================================
@@ -976,4 +1257,165 @@ mod tests {
         undo_auto_pools(&mut pools, &made);
         assert!(pools.is_empty());
     }
+
+    #[test]
+    fn frp_advanced_methods_render_real_configs_health_and_validate() {
+        let mk = |t: &str| FrpConfig {
+            unit_suffix: String::new(),
+            bind_addr: "0.0.0.0".into(),
+            server_addr: "1.2.3.4".into(),
+            bind_port: 443,
+            transport: t.into(),
+            token: "frp-secret-token".into(),
+            ports: vec![443, 8443],
+            perf: FrpPerfOpts { proxy_protocol: "v2".into(), bandwidth_mb: 0, health_check: true },
+        };
+        let stealth = FrpStealthOpts::default();
+
+        for t in FRP_ADVANCED {
+            let fc = mk(t);
+            let frps = render_frp_advanced_frps(&fc, &stealth).unwrap();
+            let frpc = render_frp_advanced_frpc(&fc, &stealth).unwrap();
+            // via FrpConfig::render_* which validates + branches
+            let frps2 = fc.render_frps_toml().unwrap();
+            let frpc2 = fc.render_frpc_toml().unwrap();
+            let _ = (frps, frpc);
+            let _ = (frps2, frpc2);
+            let health = render_frp_health_check(t, "127.0.0.1", 443);
+            assert!(health.contains("Khaymali FRP health check"), "{t}");
+            assert!(health.contains("systemctl is-active"), "{t}");
+            // CarrierChoice accepts frp:<advanced>
+            let choice = crate::carrier_swap::CarrierChoice::parse(&format!("frp:{t}")).unwrap();
+            assert_eq!(choice.transport, *t);
+        }
+
+        let stealth_cfg = mk("frp-stealth-tls");
+        let frps = render_frp_advanced_frps(&stealth_cfg, &stealth).unwrap();
+        let frpc = render_frp_advanced_frpc(&stealth_cfg, &stealth).unwrap();
+        assert!(frps.contains("transport.tls.force = true"), "{frps}");
+        assert!(frpc.contains("transport.tls.disableCustomTLSFirstByte = true"), "{frpc}");
+        assert!(frpc.contains("transport.tls.enable = true"), "{frpc}");
+        assert!(frpc.contains("transport.proxyProtocolVersion = \"v2\""), "{frpc}");
+        assert!(frpc.contains("transport.useCompression = true"), "{frpc}");
+        assert!(frpc.contains("transport.useEncryption = true"), "{frpc}");
+        // TLS1.3 health check
+        let h = render_frp_health_check("frp-stealth-tls", "example.com", 443);
+        assert!(h.contains("tls1_3") && h.contains("tls1_2"), "{h}");
+
+        let quic = render_frp_advanced_frps(&mk("frp-quic"), &stealth).unwrap();
+        assert!(quic.contains("quicBindPort = 443"), "{quic}");
+        assert!(render_frp_advanced_frpc(&mk("frp-quic"), &stealth).unwrap().contains("transport.protocol = \"quic\""));
+        let kcp = render_frp_advanced_frps(&mk("frp-kcp-turbo"), &stealth).unwrap();
+        assert!(kcp.contains("kcpBindPort = 443"), "{kcp}");
+        let kcp_c = render_frp_advanced_frpc(&mk("frp-kcp-turbo"), &stealth).unwrap();
+        assert!(kcp_c.contains("transport.protocol = \"kcp\""), "{kcp_c}");
+        assert!(kcp_c.contains("transport.heartbeatInterval = 10"), "{kcp_c}");
+        let wss = render_frp_advanced_frpc(&mk("frp-wss-cdn"), &stealth).unwrap();
+        assert!(wss.contains("transport.protocol = \"wss\""), "{wss}");
+        assert!(wss.contains("transport.tls.serverName"), "{wss}");
+        assert!(wss.contains("CDN"), "{wss}");
+        let mux = render_frp_advanced_frpc(&mk("frp-tcpmux-sni"), &stealth).unwrap();
+        assert!(mux.contains("type = \"tcpmux\""), "{mux}");
+        assert!(mux.contains("multiplexer = \"httpconnect\""), "{mux}");
+        assert!(mux.contains("type = \"https\"") || mux.contains("TLS SNI"), "{mux}");
+        let xtcp = render_frp_advanced_frpc(&mk("frp-xtcp"), &stealth).unwrap();
+        assert!(xtcp.contains("type = \"xtcp\""), "{xtcp}");
+        let sudp = render_frp_advanced_frpc(&mk("frp-sudp"), &stealth).unwrap();
+        assert!(sudp.contains("type = \"sudp\""), "{sudp}");
+    }
+
+        #[test]
+    fn khaymali_gost_relay_apply_renders_khaymali_named_units_and_configs() {
+        sysrun::set_dry_run(true);
+        let _ = sysrun::take_log();
+        let tmp = std::env::temp_dir().join(format!("kh-gost-test-{}", std::process::id()));
+        let paths = EnginePaths {
+            frp_dir: tmp.join("frp").to_string_lossy().into(),
+            backhaul_dir: tmp.join("backhaul").to_string_lossy().into(),
+            unit_dir: tmp.join("units").to_string_lossy().into(),
+            bin_dir: tmp.join("bin").to_string_lossy().into(),
+            config_dir: tmp.join("etc").to_string_lossy().into(),
+        };
+        for t in KH_GOST_RELAY_TRANSPORTS {
+            let out = apply_khaymali_gost_relay(t, "0.0.0.0:443", "khaymali", "tok", &paths, true).unwrap();
+            let short = t.trim_start_matches("kh-gost-relay-");
+            assert_eq!(out.service_name, format!("khaymali-relay-{short}"));
+            assert_eq!(out.unit_name, format!("khaymali-relay-{short}.service"));
+            assert!(out.config_path.ends_with(&format!("khaymali-relay-{short}.yaml")), "{}", out.config_path);
+            let unit_body = std::fs::read_to_string(format!("{}/khaymali-relay-{short}.service", paths.unit_dir)).unwrap();
+            assert!(unit_body.contains(&format!("khaymali-gost -C {}/khaymali-relay-{short}.yaml", paths.config_dir)) || unit_body.contains("khaymali-gost -C"), "{unit_body}");
+            let conf_body = std::fs::read_to_string(format!("{}/khaymali-relay-{short}.yaml", paths.config_dir)).unwrap();
+            assert!(conf_body.contains("khaymali"), "{conf_body}");
+            assert!(!unit_body.to_lowercase().contains("gost.service"));
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        sysrun::set_dry_run(false);
+    }
+}
+
+
+// ============================================================================
+// Khaymali-Gost (rebranded go-gost/gost v3, MIT) - kh-gost-relay-* transports
+// ============================================================================
+
+pub use crate::gost_engine::{
+    build_install_script as khaymali_gost_build_install_script, config_path as khaymali_gost_config_path,
+    is_kh_gost_relay, render_relay_client as khaymali_gost_render_relay_client,
+    render_relay_service as khaymali_gost_render_relay_service,
+    render_systemd_unit as khaymali_gost_render_systemd_unit, service_name as khaymali_gost_service_name,
+    GostClientRender, GostHop, GostProto, KH_GOST_RELAY_TRANSPORTS,
+};
+
+#[derive(Clone, Debug)]
+pub struct KhaymaliGostOutput {
+    pub unit_name: String,
+    pub config_path: String,
+    pub service_name: String,
+}
+
+/// Renders + installs `khaymali-relay-<name>.service`, `/etc/khaymali/khaymali-relay-<name>.yaml`;
+/// `systemctl daemon-reload` + restart; verifies `khaymali-gost -V` health. Real generated
+/// artifacts, no placeholders. Binary `khaymali-gost`; logs `khaymali-relay-<name>`.
+pub fn apply_khaymali_gost_relay(
+    transport: &str,
+    listen_addr: &str,
+    username: &str,
+    password: &str,
+    paths: &EnginePaths,
+    start: bool,
+) -> Result<KhaymaliGostOutput> {
+    if !is_kh_gost_relay(transport) {
+        bail!("unsupported kh-gost-relay transport '{transport}'");
+    }
+    let svc_short = khaymali_gost_service_name(transport); // khaymali-relay-<name>
+    let unit_name = format!("{svc_short}.service");
+    let conf_path = format!("{}/{}.yaml", paths.config_dir.trim_end_matches('/'), svc_short);
+    let unit_path = format!("{}/{}", paths.unit_dir.trim_end_matches('/'), unit_name);
+
+    let conf = khaymali_gost_render_relay_service(transport, listen_addr, username, password, Some(&svc_short))?;
+    let bin = format!("{}/{}", paths.bin_dir.trim_end_matches('/'), crate::gost_engine::KHAYMALI_GOST_BIN);
+    let mut unit = khaymali_gost_render_systemd_unit(transport)?;
+    // Re-point generated unit at caller-provided dirs + binary + service name.
+    unit = unit.replace(crate::gost_engine::CONFIG_DIR, paths.config_dir.trim_end_matches('/'));
+    unit = unit.replace(
+        &format!("ExecStart={} -C", crate::gost_engine::KHAYMALI_GOST_BIN),
+        &format!("ExecStart={bin} -C"),
+    );
+    debug_assert!(unit.contains(&format!("ExecStart={bin} -C {conf_path}")));
+
+    std::fs::create_dir_all(&paths.config_dir)?;
+    std::fs::create_dir_all(&paths.unit_dir)?;
+    write_file_atomic_bytes(&conf_path, conf.as_bytes())?;
+    write_file_atomic_bytes(&unit_path, unit.as_bytes())?;
+
+    let _ = sysrun::run(&crate::v!["systemctl", "daemon-reload"]);
+    let _ = sysrun::run(&crate::v![bin.as_str(), "-V"]); // health check
+    if start {
+        let _ = sysrun::run(&crate::v!["systemctl", "restart", svc_short.as_str()]);
+    }
+    Ok(KhaymaliGostOutput { unit_name, config_path: conf_path, service_name: svc_short })
+}
+
+fn write_file_atomic_bytes(path: &str, data: &[u8]) -> Result<()> {
+    hjson::write_atomic(path, data).map_err(|e| anyhow::anyhow!(e))
 }

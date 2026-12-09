@@ -121,6 +121,42 @@ pub fn carrier_of(addr: &str) -> &'static str {
         "shabnam"
     } else if addr.starts_with("sangar://") {
         "sangar"
+    } else if addr.starts_with("sadaf://") {
+        "sadaf"
+    } else if addr.starts_with("nafas://") {
+        "nafas"
+    } else if addr.starts_with("tufan://") {
+        "tufan"
+    } else if addr.starts_with("peygham://") {
+        "peygham"
+    } else if addr.starts_with("kh-gost-relay-tls://") {
+        "kh-gost-relay-tls"
+    } else if addr.starts_with("kh-gost-relay-wss://") {
+        "kh-gost-relay-wss"
+    } else if addr.starts_with("kh-gost-relay-quic://") {
+        "kh-gost-relay-quic"
+    } else if addr.starts_with("kh-gost-relay-grpc://") {
+        "kh-gost-relay-grpc"
+    } else if addr.starts_with("kh-gost-relay-h2://") {
+        "kh-gost-relay-h2"
+    } else if addr.starts_with("kh-gost-relay-kcp://") {
+        "kh-gost-relay-kcp"
+    } else if addr.starts_with("kh-gost-relay-obfs://") {
+        "kh-gost-relay-obfs"
+    } else if addr.starts_with("frp-quic://") {
+        "frp-quic"
+    } else if addr.starts_with("frp-wss-cdn://") {
+        "frp-wss-cdn"
+    } else if addr.starts_with("frp-kcp-turbo://") {
+        "frp-kcp-turbo"
+    } else if addr.starts_with("frp-tcpmux-sni://") {
+        "frp-tcpmux-sni"
+    } else if addr.starts_with("frp-xtcp://") {
+        "frp-xtcp"
+    } else if addr.starts_with("frp-sudp://") {
+        "frp-sudp"
+    } else if addr.starts_with("frp-stealth-tls://") {
+        "frp-stealth-tls"
     } else if addr.starts_with("fnt://") {
         "fnt"
     } else if addr.starts_with("phantom://") {
@@ -185,6 +221,24 @@ pub fn transport_family(carrier: &str) -> &'static str {
         "ssh" => "ssh",
         "spoof" | "sarab" | "shabnam" => "asymmetric",
         "sangar" => "baton-tls",
+        "sadaf" => "srtp-media",
+        "nafas" => "quic-h3",
+        "tufan" => "multi-bond",
+        "peygham" => "h2-doh",
+        "kh-gost-relay-tls" => "gost-tls",
+        "kh-gost-relay-wss" => "gost-wss",
+        "kh-gost-relay-quic" => "gost-quic",
+        "kh-gost-relay-grpc" => "gost-grpc",
+        "kh-gost-relay-h2" => "gost-h2",
+        "kh-gost-relay-kcp" => "gost-kcp",
+        "kh-gost-relay-obfs" => "gost-obfs",
+        "frp-quic" => "frp-quic",
+        "frp-wss-cdn" => "frp-wss",
+        "frp-kcp-turbo" => "frp-kcp",
+        "frp-tcpmux-sni" => "frp-mux-sni",
+        "frp-xtcp" => "frp-xtcp",
+        "frp-sudp" => "frp-sudp",
+        "frp-stealth-tls" => "frp-stealth-tls",
         // DNS-shaped last resort: deliberately its own family so cross-family diversity ranking
         // and shadow racing always treat it as an independent fallback path.
         "badsaba" => "dns-covert",
@@ -1213,6 +1267,28 @@ pub fn format_autopilot_telegram(kind: &str, msg: &str) -> Option<String> {
         censor.title_fa(),
         censor.as_str()
     ))
+}
+
+#[cfg(test)]
+mod kh_gost_telegram_tests {
+    use super::*;
+
+    #[test]
+    fn actionable_telegram_for_kh_gost_and_frp_switches_and_recoveries() {
+        let switched = format_autopilot_telegram(
+            "switched",
+            "moved to kh-gost-relay-tls (old -> kh-gost-relay-tls) RTT=42 Loss=1.0 Goodput=120 Regime=near-blackout",
+        )
+        .unwrap();
+        assert!(switched.contains("kh-gost-relay-tls"));
+        assert!(switched.contains("old -> kh-gost-relay-tls"));
+        let frp = format_autopilot_telegram("switched", "frp-stealth-tls old -> frp-stealth-tls").unwrap();
+        assert!(frp.contains("frp-stealth-tls"));
+        let recovered = format_autopilot_telegram("recovered", "kh-gost-relay-quic route recovered").unwrap();
+        assert!(recovered.contains("kh-gost-relay-quic"));
+        let error = format_autopilot_telegram("failed", "frp-quic error").unwrap();
+        assert!(error.contains("frp-quic"));
+    }
 }
 
 /// The runner. `probe(addr)` must do a real dial + handshake and return its duration.

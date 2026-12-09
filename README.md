@@ -1,4 +1,4 @@
-نسخهٔ سورس این راهنما: **0.41.1 (Mirage Wave — Auto-Optimize & Full Matrix)** · مجوز: **MIT** · کانال تلگرام: [t.me/nullroutedev](https://t.me/nullroutedev)
+نسخهٔ سورس این راهنما: **0.42.0 (Nova Carriers + Khaymali-Gost + Advanced FRP)** · مجوز: **MIT** · کانال تلگرام: [t.me/nullroutedev](https://t.me/nullroutedev)
 
 این فایل برای کسی نوشته شده که هیچ چیز از تانل، لینوکس و فیلترینگ بلد نیست. هر دستور را خط به خط توضیح می‌دهد. اگر فقط همین را بخوانید و دستورها را کپی کنید، تانل بالا می‌آید.
 
@@ -128,7 +128,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/inst
 
 ## ۴. ساخت کلید — خط به خط
 
-> **راه سریع‌تر در v0.41.1:** اگر نمی‌خواهید دستی کلید و سرویس بسازید، مستقیم `khaymali-manager` را اجرا کنید و از گزینه **1) Setup Wizard** (ستاپ تمام‌خودکار با تست زندهٔ ۱۳ متد) یا گزینه **3) 2-Server Conn Test → 1-Click Auto-Setup** استفاده کنید.
+> **راه سریع‌تر در v0.42.0:** اگر نمی‌خواهید دستی کلید و سرویس بسازید، مستقیم `khaymali-manager` را اجرا کنید و از گزینه **1) Setup Wizard** (ستاپ تمام‌خودکار با تست زندهٔ ۱۳ متد) یا گزینه **3) 2-Server Conn Test → 1-Click Auto-Setup** استفاده کنید.
 
 برای ساخت دستی روی هر سرور جدا یک جفت کلید بسازید (کلید Exit و کلید Entry یکی نیستند):
 
@@ -594,3 +594,49 @@ cargo build --release --locked --features full
 * **وضعیت پایداری و تست:** کامپایل و تأیید شده روی **Ubuntu 24.04** با `--features full` بدون هیچ خطا یا هشدار (`0 errors, 0 warnings`)، پاس شدن **۶۰۱ تست واحد** (`cargo test --locked --lib`) و **۲۲ تست امنیت منفی** (`neg_security`).
 
 *(برای خلاصهٔ قابلیت‌های v0.40.0 شامل ZALZAL، SHABNAM، SANGAR و هستهٔ Vanguard، فایل [CHANGELOG.md](CHANGELOG.md) و [IDEAS_v0.40_FA.md](IDEAS_v0.40_FA.md) را ببینید.)*
+---
+
+## v0.42.0: Nova Carriers + Khaymali-Gost + Advanced FRP
+
+### Four novel next-gen tunneling methods
+
+| Transport | What it is | Key hardening |
+|-----------|------------|---------------|
+| `sadaf://` | WebRTC-style **SRTP/DTLS-style covert tunnel**; realistic Opus RTP media frames; 20 ms pacing; valid STUN Binding Request/Success | ChaCha20-Poly1305 per-packet AEAD; per-direction keys/salts; replay window; RTP realism; session-stable SSRC; malformed-safe |
+| `nafas://` | **HTTP/3-QUIC frame-paced polymorphic tunnel**; real QUIC v1 + H3; rotating Connection IDs; spin bit; adaptive FEC | TLS1.3 AEAD; replay protection; GREASE + padded frames; web-like packet sizes; pacing; FEC shield |
+| `tufan://` | **Entangled multi-carrier active bonding**; shards sent concurrently on 2+ legs; in-order reassembly; duplicate suppression; one-leg kill tolerance | per-shard AEAD; per-direction seq; session + direction + seq `aad`; replay rejection; `tufan://A+B`; ordered reassembly + gap handling |
+| `peygham://` | **Ultra-stealth CDN / DoH / Fragmented-H2 fallback**; realistic `POST /dns-query` + `application/dns-message` + `:status 200`; CDN `serverName`; fragmented padded DATA | per-frame AEAD; per-direction seq + replay; random session; printable first flight; `mode=doh|h2|fragment`; `sni`/`host`/`authority` |
+
+CLI wiring: `--sadaf-listen`, `--nafas-listen`, `--tufan-listen`, `--peygham-listen`; transport schemes `sadaf://`, `nafas://`, `tufan://`, `peygham://`; `khaymali-manager`, `khaymali-tui`, `auto-probe`, Autopilot monitoring + orthogonal failover + Telegram.
+
+### Khaymali-Gost (`kh-gost-relay-*`; rebranded `khaymali-gost` / `go-gost/gost` v3; MIT + attribution)
+
+* `kh-gost-relay-tls`, `kh-gost-relay-wss`, `kh-gost-relay-quic`, `kh-gost-relay-grpc`, `kh-gost-relay-h2`, `kh-gost-relay-kcp`, `kh-gost-relay-obfs`
+* WebSocket/TLS + multiplexed MWS; QUIC; gRPC; HTTP/2; KCP anti-loss + mux + keepalive; Obfs4-style/TLS obfuscation; **multi-hop chaining (Iran -> Bridge -> Kharej)**; high-speed TCP + UDP port forwarding.
+* Services `khaymali-relay-*.service`; configs `/etc/khaymali/khaymali-relay-*.yaml`; logs `khaymali-relay-*`; binary `khaymali-gost`.
+* `khaymali kh-gost-relay ...`, `khaymali-manager kh-gost-relay ...`, `scripts/khaymali-gost-install.sh`, `install.sh`, `src/engines.rs::apply_khaymali_gost_relay`, health checks, auto-probe, autopilot, Telegram.
+* Original MIT license + copyright preserved in `integrations/khaymali-gost/LICENSE` + `THIRD_PARTY_LICENSES`.
+
+### Advanced FRP methods
+
+* `frp-quic`, `frp-wss-cdn`, `frp-kcp-turbo`, `frp-tcpmux-sni`, `frp-xtcp`, `frp-sudp`, `frp-stealth-tls`.
+* `frp-wss-cdn`: customizable SNI / WebSocket Host + CDN fronting; `frp-tcpmux-sni`: HTTP CONNECT + TLS SNI multiplexing over 443; `frp-xtcp`, `frp-sudp`; `frp-stealth-tls`: `transport.tls.disableCustomTLSFirstByte = true`, Proxy Protocol v2, compression + encryption, TLS 1.3 + `transport.tls.force`.
+* `khaymali frp-render`, `khaymali-manager frp-advanced`, `render_frp_advanced_*`, health checks, auto-setup, auto-probe, autopilot, Telegram.
+
+### Quick start
+
+```bash
+# install + health check Khaymali-Gost (requires Go for source build)
+bash scripts/khaymali-gost-install.sh install
+bash scripts/khaymali-gost-install.sh check
+
+# inspect generated Khaymali-Gost relay config + systemd unit
+khaymali kh-gost-relay kh-gost-relay-tls --listen 0.0.0.0:443
+
+# inspect rendered FRP advanced configs
+khaymali frp-render frp-stealth-tls --server-addr 203.0.113.10 --port 443
+
+# novel transports are selectable anywhere khaymali transports are; e.g.
+khaymali-manager kh-gost-relay kh-gost-relay-wss --listen 0.0.0.0:443
+# append e.g. sadaf://EXIT_IP:2084 nafas://EXIT_IP:2085 tufan://EXIT_IP:2086+EXIT_IP:2087 peygham://EXIT_IP:2087
+```

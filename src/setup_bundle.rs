@@ -589,3 +589,48 @@ healthCheck.type = "tcp"
         assert!(rewritten.contains("healthCheck.type = \"tcp\""));
     }
 }
+
+// ============================================================================
+// Advanced FRP method registry (v0.42): frp-quic / frp-wss-cdn / frp-kcp-turbo /
+// frp-tcpmux-sni / frp-xtcp / frp-sudp / frp-stealth-tls
+// ============================================================================
+
+/// Advanced FRP transport ids accepted in `hsh1_` / `bh1_`-style bundles when the
+/// `frp` engine renders `transport=<id>`; `CarrierChoice` validates them against
+/// `carrier_swap::FRP_PROTOCOLS`, `engines::render_frp_advanced_*` renders configs.
+pub fn frp_advanced_transports() -> &'static [&'static str] {
+    crate::engines::FRP_ADVANCED
+}
+
+/// `make_frp_bundle` passthrough tagging `transport=<advanced-frp>`; validated against
+/// `FRP_PROTOCOLS`. Ports + hop keys identical to classic FRP bundles.
+pub fn make_frp_advanced_bundle(
+    iran_pub: &str,
+    frp_port: u16,
+    iran_gre: &str,
+    foreign_gre: &str,
+    token: &str,
+    ports: &[u16],
+    transport: &str,
+    fou_port1: u16,
+    fou_port2: u16,
+) -> anyhow::Result<String> {
+    if !frp_advanced_transports().contains(&transport) {
+        anyhow::bail!("unknown advanced FRP transport '{transport}'; expected {:?}", frp_advanced_transports());
+    }
+    Ok(make_frp_bundle(iran_pub, frp_port, iran_gre, foreign_gre, token, ports, transport, fou_port1, fou_port2))
+}
+
+#[cfg(test)]
+mod frp_advanced_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn advanced_frp_bundle_transports_roundtrip() {
+        let iran_pub = "0".repeat(32);
+        for t in frp_advanced_transports() {
+            let bundle = make_frp_advanced_bundle(&iran_pub, 443, "10.0.0.1", "10.0.0.2", "tok", &[443], t, 443, 55555).unwrap();
+            assert!(bundle.contains(&format!("tr-{t}")), "{bundle}");
+        }
+    }
+}

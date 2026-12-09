@@ -85,9 +85,11 @@ CATALOG_DIRECT = [
         "fhss://hop", "chirp://sf4", "ark://dtn", "beacon://53",
         "wave://mesh", "sbsx+morph", "baran://spray", "fnt://rateless",
         "kavir://0rtt", "sbsx://wisp", "sbsx://stealth", "sbsx://blackout",
+        "sadaf://srtp", "nafas://h3", "tufan://bond", "peygham://cdn",
     ]),
     ("ENCRYPTED / ANTI-DPI / ASYMMETRIC", [
         "auto://smart", "sangar://markov", "shabnam://rtp", "simorgh://swarm", "sarab://split",
+        "sadaf://srtp-dtls", "nafas://quic-h3", "tufan://multi-carrier", "peygham://doh-h2",
         "polyframe+dtls", "tcp+camo", "wss+camo", "ws-stealth", "ktunnel+mux", "spoof-wg", "ssh-bagher",
     ]),
     ("LINUX TUNNEL MANAGER (LTM L3 + L2)", [
@@ -99,6 +101,10 @@ CATALOG_DIRECT = [
 CATALOG_REVERSE = [
     ("REVERSE & RELAY CARRIERS", [
         "reverse-entry", "bridge-relay", "egress-bridge", "frp:tcp/ws/kcp",
+        "frp-quic", "frp-wss-cdn", "frp-kcp-turbo", "frp-tcpmux-sni",
+        "frp-xtcp", "frp-sudp", "frp-stealth-tls",
+        "kh-gost-relay-tls", "kh-gost-relay-wss", "kh-gost-relay-quic", "kh-gost-relay-grpc",
+        "kh-gost-relay-h2", "kh-gost-relay-kcp", "kh-gost-relay-obfs",
         "backhaul:tcpmux", "backhaul:wss", "gre-backhaul", "ssh-fwd",
     ]),
     ("INTELLIGENCE, ORACLE & SURVIVAL", [
@@ -406,7 +412,7 @@ class DataStore:
             "udp":     {"score": 54.0, "ok_ratio": 0.620},
             "tcp":     {"score": 28.0, "ok_ratio": 0.240},
         }
-        self.status = {"role": "entry", "transport": "zalzal+rlnc", "version": "0.41.1", "uptime_secs": 10800 + self._demo_tick}
+        self.status = {"role": "entry", "transport": "zalzal+rlnc", "version": "0.42.0", "uptime_secs": 10800 + self._demo_tick}
         self.recovery = {
             "pattern": "early_reset", "action": "enable_pacing", "confidence": 94,
             "chunk_bytes": 4096, "pacing_us": 450, "loss_pct": 1.40,
@@ -732,7 +738,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.41.1"
+        ver = store.status.get("version") or "0.42.0"
         title = f"KHAYMALI PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 

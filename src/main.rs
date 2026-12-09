@@ -2092,6 +2092,64 @@ action:     {}",
                 println!("{e}");
             }
         }
+                "frp-render" => {
+            // `khaymali frp-render <frp-*> [--server-addr A] [--listen-addr A] [--token T] [--port N]`
+            let transport = argv.get(1).cloned().ok_or_else(|| anyhow::anyhow!("usage: khaymali frp-render <frp-*>"))?;
+            if !engines::is_frp_advanced(&transport) {
+                bail!("unknown advanced FRP transport '{transport}'; expected {:?}", engines::FRP_ADVANCED);
+            }
+            let fc = engines::FrpConfig {
+                unit_suffix: String::new(),
+                bind_addr: a.get("listen-addr").unwrap_or_else(|| "0.0.0.0".into()),
+                server_addr: a.get("server-addr").unwrap_or_else(|| "127.0.0.1".into()),
+                bind_port: a.get("port").and_then(|p| p.parse().ok()).unwrap_or(443),
+                transport,
+                token: a.get("token").or_else(|| a.get("password")).unwrap_or_else(|| hex(&util::rand_bytes::<16>())),
+                ports: vec![a.get("port").and_then(|p| p.parse().ok()).unwrap_or(443)],
+                perf: engines::FrpPerfOpts { proxy_protocol: "v2".into(), bandwidth_mb: 0, health_check: true },
+            };
+            println!("=== frps.toml ===");
+            println!("{}", fc.render_frps_toml()?);
+            println!("=== frpc.toml ===");
+            println!("{}", fc.render_frpc_toml()?);
+        }
+        "kh-gost-relay" => {
+            // `khaymali kh-gost-relay <transport> [--listen ADDR] [--username U] [--password P] [--render] [--apply]`
+            let transport = argv
+                .get(1)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("usage: khaymali kh-gost-relay <kh-gost-relay-*> [--listen ADDR] [--username U] [--password P] [--render] [--apply]"))?;
+            let listen = a.get("listen").unwrap_or_else(|| "0.0.0.0:443".into());
+            let username = a.get("username").or_else(|| a.get("user")).unwrap_or_else(|| "khaymali".into());
+            let password = match a.get("password").or_else(|| a.get("token")) {
+                Some(p) if !p.is_empty() => p,
+                _ => hex(&util::rand_bytes::<16>()),
+            };
+            if !engines::is_kh_gost_relay(&transport) {
+                bail!("unknown kh-gost-relay transport '{transport}'; expected one of {:?}", engines::KH_GOST_RELAY_TRANSPORTS);
+            }
+            let rendered_service = khaymali::gost_engine::render_relay_service(&transport, &listen, &username, &password, None)?;
+            let rendered_unit = khaymali::gost_engine::render_systemd_unit(&transport)?;
+            if a.flag("render") || !a.flag("apply") {
+                println!("# service config: {}", khaymali::gost_engine::config_path(&transport));
+                println!("{rendered_service}");
+                println!("# systemd unit: khaymali-relay-{}.service", khaymali::gost_engine::short_name(&transport));
+                println!("{rendered_unit}");
+                println!("# generated auth username: {username}");
+                println!("# generated auth token:   {password}");
+            }
+            if a.flag("apply") {
+                let out = engines::apply_khaymali_gost_relay(
+                    &transport,
+                    &listen,
+                    &username,
+                    &password,
+                    &engines::EnginePaths::default(),
+                    true,
+                )?;
+                println!("installed {} at {}", out.service_name, out.config_path);
+            }
+        }
         "version" | "--version" => println!("khaymali {}", env!("CARGO_PKG_VERSION")),
         "exit" => {
             let allowed = a.pubkeys("allow")?;
@@ -2115,6 +2173,10 @@ action:     {}",
                 badsaba_listen: a.get("badsaba-listen"),
                 badsaba_zone: a.get("badsaba-zone"),
                 sangar_listen: a.get("sangar-listen"),
+                sadaf_listen: a.get("sadaf-listen"),
+                nafas_listen: a.get("nafas-listen"),
+                tufan_listen: a.get("tufan-listen"),
+                peygham_listen: a.get("peygham-listen"),
                 ktunnel_listen: a.get("ktunnel-listen"),
                 ws_listen: a.get("ws-listen"),
                 wss_listen: a.get("wss-listen"),

@@ -26,7 +26,17 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::time::sleep;
 
-pub const FRP_PROTOCOLS: &[&str] = &["tcp", "kcp", "quic", "websocket"];
+pub const FRP_PROTOCOLS: &[&str] = &[
+    "tcp", "kcp", "quic", "websocket",
+    // Advanced & next-gen FRP methods (v0.42+)
+    "frp-quic",
+    "frp-wss-cdn",
+    "frp-kcp-turbo",
+    "frp-tcpmux-sni",
+    "frp-xtcp",
+    "frp-sudp",
+    "frp-stealth-tls",
+];
 pub const BACKHAUL_TRANSPORTS: &[&str] = &["tcp", "tcpmux", "ws", "wss", "wsmux", "wssmux", "udp"];
 pub const KHAYMALI_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "sbsx", "tcp"];
 

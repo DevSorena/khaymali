@@ -49,6 +49,10 @@ pub struct ExitCfg {
     pub badsaba_listen: Option<String>,
     pub badsaba_zone: Option<String>,
     pub sangar_listen: Option<String>,
+    pub sadaf_listen: Option<String>,
+    pub nafas_listen: Option<String>,
+    pub tufan_listen: Option<String>,
+    pub peygham_listen: Option<String>,
     pub ktunnel_listen: Option<String>,
     pub ws_listen: Option<String>,
     pub wss_listen: Option<String>,
@@ -221,6 +225,130 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
                 }
             });
         }
+    }
+
+    if let Some(sadaf_addr) = cfg.sadaf_listen.clone() {
+        let key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--sadaf-listen requires --camo-secret"))?;
+        let sl = Arc::new(crate::sadaf::SadafCarrierListener::bind(&sadaf_addr, key).await?);
+        eprintln!("[exit] SADAF WebRTC SRTP/DTLS covert carrier listening on {sadaf_addr}");
+        let (cfg_s, conn_sem_s, peer_quota_s, ctl_s, sreg_s) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_s.drain_notify.notified() => break,
+                    res = sl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_s.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_s.clone(), peer_quota_s.clone(), sreg_s.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] sadaf {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(nafas_addr) = cfg.nafas_listen.clone() {
+        let key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .unwrap_or_default();
+        let sl = Arc::new(crate::nafas::NafasCarrierListener::bind(&nafas_addr, key).await?);
+        eprintln!("[exit] NAFAS HTTP/3-QUIC polymorphic carrier listening on {nafas_addr}");
+        let (cfg_s, conn_sem_s, peer_quota_s, ctl_s, sreg_s) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_s.drain_notify.notified() => break,
+                    res = sl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_s.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_s.clone(), peer_quota_s.clone(), sreg_s.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] nafas {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(tufan_addr) = cfg.tufan_listen.clone() {
+        let key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--tufan-listen requires --camo-secret"))?;
+        let mut sl = crate::tufan::TufanCarrierListener::bind(&tufan_addr, key).await?;
+        eprintln!("[exit] TUFAN multi-carrier active bonding carrier listening on {tufan_addr}");
+        let (cfg_s, conn_sem_s, peer_quota_s, ctl_s, sreg_s) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_s.drain_notify.notified() => break,
+                    res = sl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_s.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_s.clone(), peer_quota_s.clone(), sreg_s.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] tufan {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    if let Some(peygham_addr) = cfg.peygham_listen.clone() {
+        let key = cfg
+            .camo
+            .as_ref()
+            .map(|c| c.secret.clone())
+            .ok_or_else(|| anyhow::anyhow!("--peygham-listen requires --camo-secret"))?;
+        let sl = Arc::new(crate::peygham::PeyghamCarrierListener::bind(&peygham_addr, key).await?);
+        eprintln!("[exit] PEYGHAM ultra-stealth CDN/DoH fragmented-H2 carrier listening on {peygham_addr}");
+        let (cfg_s, conn_sem_s, peer_quota_s, ctl_s, sreg_s) = (
+            cfg.clone(), conn_sem.clone(), peer_quota.clone(), ctl.clone(), session_reg.clone(),
+        );
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ctl_s.drain_notify.notified() => break,
+                    res = sl.accept() => {
+                        let Some((stream, peer)) = res else { break };
+                        let Ok(permit) = conn_sem_s.clone().try_acquire_owned() else { continue };
+                        let (cfg_c, pq_c, sr_c) = (cfg_s.clone(), peer_quota_s.clone(), sreg_s.clone());
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = handle_stream(stream, &cfg_c, &pq_c, &sr_c).await {
+                                stats::log_err_rl(&format!("[exit] peygham {peer}: {e}"));
+                            }
+                        });
+                    }
+                }
+            }
+        });
     }
 
     if let Some(ktun_addr) = cfg.ktunnel_listen.clone() {
