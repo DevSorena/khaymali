@@ -64,15 +64,18 @@ jobs:
       - name: Package tarball & SHA-256 (allowlist-verified)
         run: |
           STAGE="khaymali-${{ matrix.name }}"
-          mkdir -p "$STAGE/deploy" "$STAGE/scripts"
+          mkdir -p "$STAGE/deploy" "$STAGE/scripts" "$STAGE/integrations"
           cp "target/${{ matrix.target }}/release/khaymali" "$STAGE/"
           cp -r deploy/* "$STAGE/deploy/"
           # helpers ship INSIDE the archive so install.sh never has to pull unverified code from main
           cp scripts/khaymali-tui scripts/khaymali-manager "$STAGE/"
+          cp scripts/khaymali-gost-install.sh "$STAGE/scripts/"
           cp install.sh "$STAGE/scripts/"
           cp scripts/server_verify.sh scripts/netns_veth_check.sh scripts/real_path_check.sh "$STAGE/scripts/"
           cp scripts/stress_live_300.sh scripts/check_baseline_regression.py scripts/ab_compare.py scripts/eval_nlp_replay.py scripts/make_annotation_set.py "$STAGE/scripts/"
           cp LICENSE README.md SECURITY.md CHANGELOG.md "$STAGE/"
+          cp THIRD_PARTY_LICENSES "$STAGE/"
+          cp -r integrations/khaymali-gost "$STAGE/integrations/"
           # Audit staged content: reject accidental private keys or backup/temp artifacts
           if find "$STAGE" -type f \( -name '*.pem' -o -name '*.key' -o -name '*.env' -o -name '*.bak' \) | grep -q .; then
             echo "ERROR: unexpected sensitive or temporary file in release staging directory" >&2

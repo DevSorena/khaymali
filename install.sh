@@ -332,15 +332,22 @@ echo "  Help / all commands  : khaymali --help"
 echo "  systemd unit samples : https://github.com/$REPO/tree/main/deploy/systemd"
 # ---------- Khaymali-Gost (rebranded go-gost/gost v3, MIT; kh-gost-relay-* transports) ----------
 if [ "${KHAYMALI_WITH_GOST:-1}" = 1 ]; then
+  KHAYMALI_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+  KHAYMALI_GOST_INSTALLER=""
+  if [ -f "$KHAYMALI_INSTALL_DIR/khaymali-gost-install.sh" ]; then
+    KHAYMALI_GOST_INSTALLER="$KHAYMALI_INSTALL_DIR/khaymali-gost-install.sh"
+  elif [ -f "$KHAYMALI_INSTALL_DIR/scripts/khaymali-gost-install.sh" ]; then
+    KHAYMALI_GOST_INSTALLER="$KHAYMALI_INSTALL_DIR/scripts/khaymali-gost-install.sh"
+  fi
   if [ -x "$PREFIX/khaymali-gost" ]; then
     "$PREFIX/khaymali-gost" -V 2>/dev/null || true
-  elif [ -f "$(dirname "$0")/scripts/khaymali-gost-install.sh" ] && command -v go >/dev/null 2>&1; then
-    if BIN_DIR="$PREFIX" bash "$(dirname "$0")/scripts/khaymali-gost-install.sh" install; then
+  elif [ -n "$KHAYMALI_GOST_INSTALLER" ] && command -v go >/dev/null 2>&1; then
+    if BIN_DIR="$PREFIX" KHAYMALI_GOST_REPO_DIR="$KHAYMALI_INSTALL_DIR/integrations/khaymali-gost" bash "$KHAYMALI_GOST_INSTALLER" install; then
       ok "khaymali-gost installed"
     else
       echo "[!] khaymali-gost install skipped (see logs); Khaymali native transports unaffected"
     fi
-  elif [ -f "$(dirname "$0")/scripts/khaymali-gost-install.sh" ]; then
+  elif [ -n "$KHAYMALI_GOST_INSTALLER" ]; then
     echo "[!] khaymali-gost not installed: Go toolchain missing; run scripts/khaymali-gost-install.sh install when available"
   fi
 fi
