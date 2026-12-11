@@ -1,3 +1,9 @@
+## Unreleased
+
+- **Autopilot quality sentinel:** added confirmed latency / jitter / packet-loss / goodput regression detection with recovery hysteresis; sustained quality drops feed safe `voluntary_switch`, still bounded by existing dwell, retry, thrash, emission, anti-flapping, failover and self-healing checks.
+- **Connection Test output:** added explicit `AVAIL` column alongside packet loss, RTT, jitter, stability, speed, score and verdict; per-tunnel availability is `received / sent`, and stability uses measured availability + jitter + loss.
+- **Auto-setup ranking:** order reachable candidates by score, then real handshake/data stability, jitter, loss and latency; all tested + currently blocked candidates remain in the Autopilot pool; no legacy old-name references remain.
+
 ## v0.44.0 (2026-12-11) — Complete Rebranding + Full Connection Test + Autopilot
 
 ### Complete rebranding to `peyvand`

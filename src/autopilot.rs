@@ -112,6 +112,84 @@ impl Default for Limits {
     }
 }
 
+/// Additional anti-flapping quality sentinel for a still-up tunnel.
+/// It supplements outage, brownout, CUSUM and Vanguard checks; it never removes
+/// any existing guard. A sustained quality regression needs three consecutive bad
+/// samples, and recovery needs three consecutive healthy samples.
+#[derive(Clone, Debug, Default)]
+pub struct QualityDropDetector {
+    pub bad_streak: u32,
+    pub good_streak: u32,
+    pub baseline_rtt_ms: Option<f64>,
+    pub baseline_jitter_ms: Option<f64>,
+    pub baseline_goodput_kbps: Option<f64>,
+    pub event_latched: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QualitySample {
+    pub reachable: bool,
+    pub loss_pct: f64,
+    pub rtt_ms: f64,
+    pub jitter_ms: f64,
+    pub goodput_kbps: f64,
+    pub streams_active: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QualityEvent { Healthy, Suspect, Drop, Recovering, Recovered }
+
+pub const QUALITY_DROP_CONFIRMATIONS: u32 = 3;
+pub const QUALITY_RECOVERY_CONFIRMATIONS: u32 = 3;
+pub const QUALITY_DROP_LOSS_PCT: f64 = 12.0;
+pub const QUALITY_DROP_RTT_FACTOR: f64 = 1.75;
+pub const QUALITY_DROP_RTT_MARGIN_MS: f64 = 30.0;
+pub const QUALITY_DROP_JITTER_FACTOR: f64 = 2.0;
+pub const QUALITY_DROP_JITTER_MARGIN_MS: f64 = 20.0;
+pub const QUALITY_DROP_GOODPUT_FACTOR: f64 = 0.45;
+
+impl QualityDropDetector {
+    pub fn new() -> Self { Self::default() }
+    fn finite(v: f64, fallback: f64) -> f64 { if v.is_finite() && v >= 0.0 { v } else { fallback } }
+
+    pub fn observe(&mut self, s: QualitySample) -> QualityEvent {
+        let rtt = Self::finite(s.rtt_ms, 2000.0);
+        let jitter = Self::finite(s.jitter_ms, 500.0);
+        let goodput = Self::finite(s.goodput_kbps, 0.0);
+        let loss = Self::finite(s.loss_pct, 100.0).clamp(0.0, 100.0);
+        if !s.reachable {
+            self.bad_streak = 0; self.good_streak = 0; return QualityEvent::Recovering;
+        }
+        let baseline_rtt = self.baseline_rtt_ms.unwrap_or(rtt);
+        let baseline_jitter = self.baseline_jitter_ms.unwrap_or(jitter);
+        let baseline_goodput = self.baseline_goodput_kbps.unwrap_or(goodput);
+        let rtt_drop = rtt >= (baseline_rtt * QUALITY_DROP_RTT_FACTOR + QUALITY_DROP_RTT_MARGIN_MS).max(50.0);
+        let jitter_drop = jitter >= (baseline_jitter * QUALITY_DROP_JITTER_FACTOR + QUALITY_DROP_JITTER_MARGIN_MS).max(30.0);
+        let loss_drop = loss >= QUALITY_DROP_LOSS_PCT;
+        let goodput_drop = baseline_goodput > 10.0 && s.streams_active > 0 && goodput < baseline_goodput * QUALITY_DROP_GOODPUT_FACTOR;
+        if loss_drop || rtt_drop || jitter_drop || goodput_drop {
+            self.bad_streak = self.bad_streak.saturating_add(1); self.good_streak = 0;
+            if self.bad_streak == QUALITY_DROP_CONFIRMATIONS && !self.event_latched {
+                self.event_latched = true; return QualityEvent::Drop;
+            }
+            return QualityEvent::Suspect;
+        }
+        self.bad_streak = 0; self.good_streak = self.good_streak.saturating_add(1);
+        let alpha = 0.08_f64;
+        self.baseline_rtt_ms = Some(baseline_rtt * (1.0 - alpha) + rtt * alpha);
+        self.baseline_jitter_ms = Some(baseline_jitter * (1.0 - alpha) + jitter * alpha);
+        if goodput > 0.0 {
+            let base = if baseline_goodput > 0.0 { baseline_goodput } else { goodput };
+            self.baseline_goodput_kbps = Some(base * (1.0 - alpha) + goodput * alpha);
+        }
+        if self.good_streak >= QUALITY_RECOVERY_CONFIRMATIONS {
+            let was = self.event_latched; self.event_latched = false;
+            if was { return QualityEvent::Recovered; }
+        }
+        if self.event_latched { QualityEvent::Recovering } else { QualityEvent::Healthy }
+    }
+}
+
 pub fn carrier_of(addr: &str) -> &'static str {
     if addr.starts_with("sbsx://") {
         "sbsx"
@@ -1353,6 +1431,7 @@ where
         .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let mut next_voluntary_at = 0u64;
+    let mut quality_drop = QualityDropDetector::new();
     let mut next_dns_upgrade_at = 0u64;
     let mut dns_upgrade_hits: HashMap<String, u8> = HashMap::new();
     let mut last_traffic_up = traffic_up_total();
@@ -1442,6 +1521,19 @@ where
                 crate::brain::burn_end(&old, at, false);
             }
             let cur_addr = current_addr(&exits, &snap);
+            let active_jitter_ms = cur_addr
+                .as_deref()
+                .and_then(|a| snap.iter().find(|s| s.addr == a))
+                .map(|s| s.jitter_ms)
+                .unwrap_or(0.0);
+            let quality_drop_detected = quality_drop.observe(QualitySample {
+                reachable: true,
+                loss_pct,
+                rtt_ms,
+                jitter_ms: active_jitter_ms,
+                goodput_kbps,
+                streams_active: stats::STREAMS_ACTIVE.load(Relaxed).max(0) as u32,
+            }) == QualityEvent::Drop;
             if timed_addr != cur_addr {
                 if let Some(old) = timed_addr.take() {
                     crate::brain::burn_end(&old, tick_now, false);
@@ -1457,13 +1549,13 @@ where
             if !was_down && !l.monitor_only && tick_now >= next_voluntary_at {
                 let strangled = brownout_act && crate::brain::brownout_strangled_secs(tick_now) >= BROWNOUT_ACT_SECS;
                 let rotate = rotate_enabled && timed_addr.as_deref().is_some_and(|a| crate::brain::burn_should_rotate(a, tick_now));
-                if (strangled || rotate)
+                if (strangled || rotate || quality_drop_detected)
                     && crate::brain::thrash_switch_ok(tick_now, VOLUNTARY_DWELL_SECS)
                     && crate::brain::emission_allow(tick_now)
                 {
                     next_voluntary_at = tick_now + VOLUNTARY_RETRY_SECS;
                     if let Some(cur) = cur_addr.clone() {
-                        let why = if strangled { "brownout" } else { "burn-clock" };
+                        let why = if quality_drop_detected { "quality-drop" } else if strangled { "brownout" } else { "burn-clock" };
                         match voluntary_switch(&exits, &l, &mut st, &probe, &all_addrs, &cur, tick_now).await {
                             Ok(new_addr) => {
                                 if strangled {
@@ -2022,6 +2114,43 @@ mod tests {
         assert_eq!(decide(&lim(), &st, now, 9999, true), Verdict::Run);
         st.fail_streak = 2; // cooldown 120 min
         assert!(matches!(decide(&lim(), &st, now, 9999, true), Verdict::Wait(m) if m.contains("next run in 60") && m.contains("backoff")));
+    }
+
+    #[test]
+    fn quality_drop_requires_confirmation_and_recovery_hysteresis() {
+        let mut q = QualityDropDetector::new();
+        let healthy = QualitySample { reachable: true, loss_pct: 0.0, rtt_ms: 50.0, jitter_ms: 3.0, goodput_kbps: 1000.0, streams_active: 2 };
+        assert_eq!(q.observe(healthy), QualityEvent::Healthy);
+        let bad = QualitySample { reachable: true, loss_pct: 30.0, ..healthy };
+        assert_eq!(q.observe(bad), QualityEvent::Suspect);
+        assert_eq!(q.observe(bad), QualityEvent::Suspect);
+        assert_eq!(q.observe(bad), QualityEvent::Drop);
+        assert_eq!(q.observe(healthy), QualityEvent::Recovering);
+        assert_eq!(q.observe(healthy), QualityEvent::Recovering);
+        assert_eq!(q.observe(healthy), QualityEvent::Recovered);
+    }
+
+    #[test]
+    fn quality_drop_detects_latency_jitter_loss_and_goodput_regressions() {
+        let base = QualitySample { reachable: true, loss_pct: 0.0, rtt_ms: 50.0, jitter_ms: 3.0, goodput_kbps: 1000.0, streams_active: 2 };
+        for bad in [
+            QualitySample { loss_pct: 20.0, ..base },
+            QualitySample { rtt_ms: 120.0, ..base },
+            QualitySample { jitter_ms: 30.0, ..base },
+            QualitySample { goodput_kbps: 200.0, ..base },
+        ] {
+            let mut q = QualityDropDetector::new();
+            assert_eq!(q.observe(base), QualityEvent::Healthy);
+            for _ in 0..QUALITY_DROP_CONFIRMATIONS - 1 { let _ = q.observe(bad); }
+            assert_eq!(q.observe(bad), QualityEvent::Drop, "sample {bad:?}");
+        }
+    }
+
+    #[test]
+    fn quality_drop_rejects_non_finite_and_single_noisy_sample() {
+        let mut q = QualityDropDetector::new();
+        let s = QualitySample { reachable: true, loss_pct: f64::NAN, rtt_ms: f64::INFINITY, jitter_ms: -3.0, goodput_kbps: 0.0, streams_active: 0 };
+        assert_ne!(q.observe(s), QualityEvent::Drop);
     }
 
     #[test]

@@ -333,14 +333,27 @@ pub struct ProtoProbeResult {
 }
 
 impl ProtoProbeResult {
-    /// Per-tunnel reliability/stability percentage: delivered probes / sent probes.
-    /// Together with `loss_pct`, `reachable`, `rtt_ms`, `jitter_ms`, `throughput_mbps`
-    /// and `score`, this covers the full quality picture per method.
+    /// Availability percentage: valid replies received / probes sent.
+    pub fn availability_pct(&self) -> f64 {
+        if self.sent == 0 { return 0.0; }
+        (100.0 * self.received as f64 / self.sent as f64).clamp(0.0, 100.0)
+    }
+
+    /// Stability index derived only from measured availability, jitter and packet loss.
+    /// Availability itself is shown separately; 100% here requires no additional
+    /// jitter or sustained-loss penalty. Unreachable tunnels score zero.
     pub fn stability_pct(&self) -> f64 {
-        if !self.reachable || self.sent == 0 {
-            return 0.0;
-        }
-        ((self.received as f64 / self.sent as f64) * 100.0).clamp(0.0, 100.0)
+        if !self.reachable { return 0.0; }
+        let availability = self.availability_pct().clamp(0.0, 100.0);
+        let loss = if self.loss_pct.is_finite() { self.loss_pct.clamp(0.0, 100.0) } else { 100.0 };
+        let jitter = if self.jitter_ms.is_finite() { self.jitter_ms.max(0.0) } else { 500.0 };
+        let jitter_penalty = (jitter / 20.0).min(40.0); // 20 ms jitter consumes 1 point; cap 40.
+        (availability - loss * 0.25 - jitter_penalty).clamp(0.0, 100.0)
+    }
+
+    /// Composite per-tunnel score emitted by `compute_proto_score`, clamped for display.
+    pub fn score_pct(&self) -> f64 {
+        if self.score.is_finite() { self.score.clamp(0.0, 100.0) } else { 0.0 }
     }
 }
 
@@ -615,11 +628,12 @@ impl PairMatrixReport {
         ));
         out.push_str("========================================================================================================\n");
         out.push_str(&format!(
-            "  {:<2} {:<24} {:<8} {:<6} {:<14} {:<6} {:<8} {:<8} {:<8} {:<8} {:<12} {:<5} {}\n",
-            "#", "PROTOCOL", "TIER", "TUN?", "FAMILY", "LOSS", "RTT", "JITTER", "SPEED", "STAB", "VERDICT", "SCR", "NOTE"
+            "  {:<2} {:<24} {:<8} {:<6} {:<14} {:<7} {:<6} {:<8} {:<8} {:<8} {:<8} {:<12} {:<5} {}\n",
+            "#", "PROTOCOL", "TIER", "TUN?", "FAMILY", "AVAIL", "LOSS", "RTT", "JITTER", "SPEED", "STAB", "VERDICT", "SCR", "NOTE"
         ));
         out.push_str("--------------------------------------------------------------------------------------------------------\n");
         for (i, r) in self.results.iter().enumerate() {
+            let avail_s = format!("{:.0}%", r.availability_pct());
             let loss_s = format!("{:.0}%", r.loss_pct);
             let rtt_s = if r.reachable { format!("{:.1}ms", r.rtt_ms) } else { "-".into() };
             let jit_s = if r.reachable { format!("{:.1}ms", r.jitter_ms) } else { "-".into() };
@@ -641,12 +655,13 @@ impl PairMatrixReport {
                 r.verdict
             };
             out.push_str(&format!(
-                "  {:<2} {:<24} {:<8} {:<6} {:<14} {:<6} {:<8} {:<8} {:<8} {:<8} {:<12} {:>5.1} {}\n",
+                "  {:<2} {:<24} {:<8} {:<6} {:<14} {:<7} {:<6} {:<8} {:<8} {:<8} {:<8} {:<12} {:>5.1} {}\n",
                 i + 1,
                 r.name,
                 r.tier,
                 tun_s,
                 r.family,
+                avail_s,
                 loss_s,
                 rtt_s,
                 jit_s,
@@ -2643,6 +2658,9 @@ impl AutoProbeReport {
                 .cmp(&a.reachable)
                 .then(a_last.cmp(&b_last))
                 .then(b.score.total_cmp(&a.score))
+                .then(b.handshake_stability_pct.total_cmp(&a.handshake_stability_pct))
+                .then(a.jitter_ms.total_cmp(&b.jitter_ms))
+                .then(a.loss_pct.total_cmp(&b.loss_pct))
                 .then(a.rtt_ms.total_cmp(&b.rtt_ms))
         });
 
@@ -3022,12 +3040,19 @@ pub async fn measure_mini_goodput_via_mux(link: crate::link::Link, handshake_ok:
     // We measured *some* real data? HTTP headers alone count as real transfer but shortfall
     // loss then reflects response size vs requested bytes; that is honest.
     let measured = received > 0;
+    let stability_pct = if handshake_ok && measured {
+        (100.0 - (jitter_ms / 20.0).min(40.0) - loss_pct * 0.25).clamp(0.0, 100.0)
+    } else if handshake_ok {
+        50.0
+    } else {
+        0.0
+    };
     MiniGoodputResult {
         measured,
         throughput_mbps: if measured { throughput_mbps } else { 0.0 },
         jitter_ms,
         loss_pct: if measured { loss_pct } else { 100.0 },
-        handshake_stability_pct: if handshake_ok && measured { 100.0 } else if handshake_ok { 50.0 } else { 0.0 },
+        handshake_stability_pct: stability_pct,
         bytes_received: received,
         bytes_expected: expected,
         note: if measured { format!("mini-goodput {received}B {throughput_mbps:.2}Mbps") } else { "no data".into() },
