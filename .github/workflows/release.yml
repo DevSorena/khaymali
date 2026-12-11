@@ -85,8 +85,11 @@ jobs:
           tar -czf "peyvand-${{ matrix.name }}.tar.gz" "$STAGE"
           sha256sum "peyvand-${{ matrix.name }}.tar.gz" > "peyvand-${{ matrix.name }}.tar.gz.sha256"
 
-      - name: Attest build provenance
+      - name: Attest build provenance (best-effort; Sigstore may be unavailable)
         uses: actions/attest-build-provenance@v2
+        # Release tarballs + SHA-256 checksums are already produced and verified; a transient
+        # Sigstore Rekor outage must not block asset attachment. Attestation is added when available.
+        continue-on-error: true
         with:
           subject-path: "peyvand-${{ matrix.name }}.tar.gz"
 

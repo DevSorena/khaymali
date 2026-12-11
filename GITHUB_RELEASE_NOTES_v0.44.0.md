@@ -64,4 +64,4 @@
 - Version `0.42.0` → `0.44.0`.
 - Tag `v0.44.0`.
 - GitHub Release `v0.44.0`.
-- Release workflow builds `peyvand-linux-amd64.tar.gz`, `peyvand-linux-arm64.tar.gz`, `.sha256`, `RELEASE_MANIFEST.sha256`, provenance attestations; attaches artifacts automatically.
+- Release workflow builds `peyvand-linux-amd64.tar.gz`, `peyvand-linux-arm64.tar.gz`, `.sha256`, `RELEASE_MANIFEST.sha256`; provenance attestations (best-effort) are attempted best-effort when Sigstore is available; attaches artifacts automatically.
