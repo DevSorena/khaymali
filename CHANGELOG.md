@@ -1,4 +1,4 @@
-## v0.43.0 (2026-12-11) — Complete Rebranding + Full Connection Test + Autopilot
+## v0.44.0 (2026-12-11) — Complete Rebranding + Full Connection Test + Autopilot
 
 ### Complete rebranding to `peyvand`
 - **Zero old-name references:** full case-insensitive repo audit; renamed package, binaries, CLI commands, library, env vars (old `*` → `PEYVAND_*`), config/state paths (`/etc`, `/var/lib`, `/run`, light tunnel, ...) to `peyvand*`, systemd units (`*-` → `peyvand-*`), service names, install/uninstall/update scripts, release/workflow assets, docs, tests, identifiers, log output, protocol labels, repo URLs (`DevSorena/peyvand`), and GitHub repo description.
@@ -36,7 +36,7 @@
 - **Auto-Setup** now requires Connection Test across *all available tunnels*: full candidate set built from Exit listeners + env relays + optional FNT/Spoof + Peyvand-Gost/FRP + every created listener; `auto-probe` measures reachability/latency/jitter/loss/stability/throughput; best stable primary + orthogonal failover + harsh + wartime + ranked pool are configured; scoring picks best; recommended MORPH/SBSX/VANGUARD applied; then `apply_role entry` starts `peyvand-entry --autopilot` (continuous monitor + failover + optimize + self-heal); immediate `status` + Telegram handoff.
 
 ### Release
-- Bump `peyvand` `0.42.0` → `0.43.0`; `peyvand-manager` `0.43.0`; release tag `v0.43.0`; GitHub Release notes.
+- Bump `peyvand` `0.42.0` → `0.44.0`; `peyvand-manager` `0.44.0`; release tag `v0.44.0`; GitHub Release notes.
 
 
 ## v0.42.0 (2026-12-09) — Nova Carriers + Peyvand-Gost + Advanced FRP

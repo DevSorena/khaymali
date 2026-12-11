@@ -412,7 +412,7 @@ class DataStore:
             "udp":     {"score": 54.0, "ok_ratio": 0.620},
             "tcp":     {"score": 28.0, "ok_ratio": 0.240},
         }
-        self.status = {"role": "entry", "transport": "zalzal+rlnc", "version": "0.43.0", "uptime_secs": 10800 + self._demo_tick}
+        self.status = {"role": "entry", "transport": "zalzal+rlnc", "version": "0.44.0", "uptime_secs": 10800 + self._demo_tick}
         self.recovery = {
             "pattern": "early_reset", "action": "enable_pacing", "confidence": 94,
             "chunk_bytes": 4096, "pacing_us": 450, "loss_pct": 1.40,
@@ -738,7 +738,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.43.0"
+        ver = store.status.get("version") or "0.44.0"
         title = f"PEYVAND PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 

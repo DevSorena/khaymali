@@ -1,4 +1,4 @@
-# Peyvand v0.43.0 — Complete Rebranding + Full Connection Test + Autopilot
+# Peyvand v0.44.0 — Complete Rebranding + Full Connection Test + Autopilot
 
 ## Highlights
 
@@ -61,7 +61,7 @@
 - Case-insensitive old-name scan, tracked-file scan, file-name scan, Persian old-name scan: **0 matches**
 
 ## Release
-- Version `0.42.0` → `0.43.0`.
-- Tag `v0.43.0`.
-- GitHub Release `v0.43.0`.
+- Version `0.42.0` → `0.44.0`.
+- Tag `v0.44.0`.
+- GitHub Release `v0.44.0`.
 - Release workflow builds `peyvand-linux-amd64.tar.gz`, `peyvand-linux-arm64.tar.gz`, `.sha256`, `RELEASE_MANIFEST.sha256`, provenance attestations; attaches artifacts automatically.

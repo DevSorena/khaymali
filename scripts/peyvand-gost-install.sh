@@ -3,7 +3,7 @@
 # Installs `peyvand-gost`; renders nothing itself (Peyvand `gost_engine` renders configs).
 set -euo pipefail
 
-PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.43.0}"
+PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.44.0}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 BIN="peyvand-gost"
 ETC="${PEYVAND_CONF:-/etc/peyvand}"

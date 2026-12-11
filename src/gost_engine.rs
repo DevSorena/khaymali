@@ -332,7 +332,7 @@ pub fn build_install_script() -> String {
 # Peyvand-Gost build/install + health check. Rebranded go-gost/gost v3 (MIT).
 set -euo pipefail
 
-PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.43.0}"
+PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.44.0}"
 PEYVAND_GOST_REPO_DIR="${PEYVAND_GOST_REPO_DIR:-$(pwd)/integrations/peyvand-gost}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 BIN="peyvand-gost"
