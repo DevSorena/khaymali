@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
-pub struct KmLightConfig {
+pub struct PeyvandLightConfig {
     pub role: String,
     pub listen: String,
     pub remote: String,
@@ -37,7 +37,7 @@ fn get_str(obj: &str, key: &str) -> Option<String> {
     }
 }
 
-impl KmLightConfig {
+impl PeyvandLightConfig {
     /// Structural checks done at setup time and again at start, so a typo fails with a clear message
     /// instead of a systemd crash loop (`Restart=always`, 2 s) on "parse remote".
     pub fn validate(&self) -> Result<()> {
@@ -93,15 +93,15 @@ impl KmLightConfig {
             get_str(&data, k)
         };
         let g = |k: &str, def: &str| text(k).unwrap_or_else(|| def.to_string());
-        Ok(KmLightConfig {
+        Ok(PeyvandLightConfig {
             role: g("role", "server"),
             listen: g("listen", ""),
             remote: g("remote", ""),
             local: g("local", ""),
             secret: g("secret", ""),
             tun_name: {
-                let t = g("tun_name", "kmlight0");
-                if t.is_empty() { "kmlight0".into() } else { t }
+                let t = g("tun_name", "peyvand_light0");
+                if t.is_empty() { "peyvand_light0".into() } else { t }
             },
             tun_ip: g("tun_ip", "10.200.0.1"),
             peer_ip: g("peer_ip", "10.200.0.2"),
@@ -145,14 +145,14 @@ impl KmLightConfig {
 mod tests {
     use super::*;
 
-    fn sample(secret: &str) -> KmLightConfig {
-        KmLightConfig {
+    fn sample(secret: &str) -> PeyvandLightConfig {
+        PeyvandLightConfig {
             role: "client".into(),
             listen: String::new(),
             remote: "203.0.113.9:2096".into(),
             local: String::new(),
             secret: secret.into(),
-            tun_name: "kmlight0".into(),
+            tun_name: "peyvand_light0".into(),
             tun_ip: "10.200.0.2".into(),
             peer_ip: "10.200.0.1".into(),
             prefix: 30,
@@ -163,12 +163,12 @@ mod tests {
 
     #[test]
     fn save_load_roundtrip_survives_awkward_secrets() {
-        let dir = std::env::temp_dir().join(format!("kmlight-cfg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peyvand_light-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for secret in ["plain", "00123", "12345678901234567890", "a\"b\\c", "mtu", "role", "with space"] {
             let p = dir.join("c.json");
             sample(secret).save(&p).unwrap();
-            let back = KmLightConfig::load(&p).unwrap();
+            let back = PeyvandLightConfig::load(&p).unwrap();
             assert_eq!(back.secret, secret, "secret {secret:?}");
             assert_eq!((back.prefix, back.mtu, back.keepalive), (30, 1400, 3));
             assert_eq!(back.remote, "203.0.113.9:2096");
@@ -203,11 +203,11 @@ mod tests {
 
     #[test]
     fn loads_legacy_file_with_unquoted_numeric_secret() {
-        let dir = std::env::temp_dir().join(format!("kmlight-legacy-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peyvand_light-legacy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("old.json");
         std::fs::write(&p, "{\n  \"role\": \"server\",\n  \"secret\": 00123,\n  \"mtu\": 1380\n}\n").unwrap();
-        let c = KmLightConfig::load(&p).unwrap();
+        let c = PeyvandLightConfig::load(&p).unwrap();
         assert_eq!((c.role.as_str(), c.secret.as_str(), c.mtu), ("server", "00123", 1380));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn saved_config_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("kmlight-perm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("peyvand_light-perm-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("c.json");
         sample("s").save(&p).unwrap();

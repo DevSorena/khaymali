@@ -17,14 +17,14 @@
 //!     protection; per-packet AEAD tag verification; malformed frames dropped.
 //!   * Pacing: one media packet per 20 ms per direction (natural VoIP cadence);
 //!     outgoing payloads are packed up to `MAX_RTP_PAYLOAD`; jitter buffering is
-//!     provided by TCP ordering + inner Khaymali session recovery.
+//!     provided by TCP ordering + inner Peyvand session recovery.
 //!   * Hardening: `morph`-style randomised packet sizes (1..=1440 payload bytes),
 //!     entropy-neutral first flight (STUN printable header + opaque attrs),
 //!     connection flood limits handled by the caller; bounded buffers; idle
 //!     timeouts; no panic on any malformed input.
 //!
 //! Reliability: carried over TCP; SRTP itself is lossy on the internet, but the
-//! inner Khaymali Noise/MUX layer runs over this reliable ordered stream, and
+//! inner Peyvand Noise/MUX layer runs over this reliable ordered stream, and
 //! replay/auth checks here reject injected or replayed SRTP packets.
 
 use crate::util::{ct_eq, rand_bytes, BoxRw};
@@ -246,8 +246,8 @@ pub struct DirectionKeys {
 }
 
 pub fn derive_keys(secret: &[u8], session_tag: &[u8; 16], dir_label: &[u8]) -> DirectionKeys {
-    let key = hmac_key(secret, &[b"khaymali/sadaf/key/v1", session_tag, dir_label]);
-    let salt_full = hmac_key(secret, &[b"khaymali/sadaf/salt/v1", session_tag, dir_label]);
+    let key = hmac_key(secret, &[b"peyvand/sadaf/key/v1", session_tag, dir_label]);
+    let salt_full = hmac_key(secret, &[b"peyvand/sadaf/salt/v1", session_tag, dir_label]);
     let mut salt = [0u8; 12];
     salt.copy_from_slice(&salt_full[..12]);
     DirectionKeys { key, salt }
@@ -487,14 +487,14 @@ fn spawn_session(stream: TcpStream, secret: Vec<u8>, session_tag: [u8; 16], ssrc
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn session_tag(secret: &[u8], session_id: u64) -> [u8; 16] {
-    let k = hmac_key(secret, &[b"khaymali/sadaf/session/v1", &session_id.to_be_bytes()]);
+    let k = hmac_key(secret, &[b"peyvand/sadaf/session/v1", &session_id.to_be_bytes()]);
     let mut tag = [0u8; 16];
     tag.copy_from_slice(&k[..16]);
     tag
 }
 
 fn ssrc_for(secret: &[u8], session_id: u64) -> u32 {
-    let k = hmac_key(secret, &[b"khaymali/sadaf/ssrc/v1", &session_id.to_be_bytes()]);
+    let k = hmac_key(secret, &[b"peyvand/sadaf/ssrc/v1", &session_id.to_be_bytes()]);
     u32::from_be_bytes(k[..4].try_into().unwrap())
 }
 
@@ -515,7 +515,7 @@ pub async fn connect(addr: &str, secret: &[u8], connect_timeout: Duration) -> Re
         ^ (std::process::id() as u64) << 32
         ^ u64::from_be_bytes(rand_bytes::<8>());
     let txid = rand_bytes::<12>();
-    let username = format!("khaymali-{:016x}", session_id);
+    let username = format!("peyvand-{:016x}", session_id);
     let req = stun_binding_request(&txid, &username);
 
     timeout(HANDSHAKE_TIMEOUT, async {
@@ -563,14 +563,14 @@ pub async fn accept_server(listener: &TcpListener, secret: &[u8]) -> Option<(Box
     if req.typ != STUN_BINDING_REQUEST {
         return None;
     }
-    // USERNAME format: "khaymali-%016x"
+    // USERNAME format: "peyvand-%016x"
     let session_id = req
         .attributes
         .iter()
         .find(|(t, _)| *t == STUN_ATTR_USERNAME)
         .and_then(|(_, v)| {
             let s = std::str::from_utf8(v).ok()?;
-            let hexpart = s.strip_prefix("khaymali-")?;
+            let hexpart = s.strip_prefix("peyvand-")?;
             u64::from_str_radix(hexpart, 16).ok()
         })?;
     let resp = stun_binding_success(&req.txid, peer);
@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn stun_binding_request_roundtrip_with_fingerprint_and_username() {
         let txid = [7u8; 12];
-        let req = stun_binding_request(&txid, "khaymali-0000000000000042");
+        let req = stun_binding_request(&txid, "peyvand-0000000000000042");
         let parsed = stun_verify(&req).expect("valid STUN");
         assert_eq!(parsed.typ, STUN_BINDING_REQUEST);
         assert_eq!(parsed.txid, txid);
@@ -607,7 +607,7 @@ mod tests {
             .find(|(t, _)| *t == STUN_ATTR_USERNAME)
             .map(|(_, v)| v.clone())
             .unwrap();
-        assert_eq!(uname, b"khaymali-0000000000000042");
+        assert_eq!(uname, b"peyvand-0000000000000042");
         // CRC32 reference vector
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }

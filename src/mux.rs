@@ -738,7 +738,7 @@ impl MuxCarrier {
     }
 
     /// Safely closes this carrier ONLY if it currently holds zero active, pending, or resumable
-    /// streams (used by `KHAYMALI_STEALTH_IDLE=on` in `--mux` mode). Returns `true` if closed.
+    /// streams (used by `PEYVAND_STEALTH_IDLE=on` in `--mux` mode). Returns `true` if closed.
     pub fn close_if_idle(&self) -> bool {
         let can_close = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());

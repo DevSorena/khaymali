@@ -45,7 +45,7 @@ impl ChronoHopper {
     pub fn new() -> Self {
         Self {
             enabled: true,
-            secret: *b"khaymali-v038-chrono-hop-default",
+            secret: *b"peyvand-v038-chrono-hop-default!",
             epoch_secs: DEFAULT_EPOCH_SECS,
             skew_epochs: DEFAULT_SKEW_EPOCHS,
             ports: vec![443, 8443, 2053, 2083, 2087, 2096],
@@ -74,7 +74,7 @@ impl ChronoHopper {
 
     pub fn derive_slot(&self, epoch: u64) -> HopSlot {
         let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.secret).expect("HMAC key");
-        mac.update(b"khaymali-chrono-hop-v1");
+        mac.update(b"peyvand-chrono-hop-v1");
         mac.update(&epoch.to_be_bytes());
         let digest = mac.finalize().into_bytes();
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Loopback end-to-end test of the multi-Exit pool (balance / drain / failover / manual failback).
-# Usage: tests/pool_e2e.sh [path/to/khaymali]
+# Usage: tests/pool_e2e.sh [path/to/peyvand]
 set -u
-B=${1:-$(dirname "$0")/../target/release/khaymali}; B=$(readlink -f "$B")
+B=${1:-$(dirname "$0")/../target/release/peyvand}; B=$(readlink -f "$B")
 T=$(mktemp -d); cd "$T" || exit 1
 PIDS=""; PASS=0; FAIL=0
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }; trap cleanup EXIT

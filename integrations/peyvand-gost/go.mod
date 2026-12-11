@@ -1,4 +1,4 @@
-module khaymali-gost
+module peyvand-gost
 
 go 1.26.3
 

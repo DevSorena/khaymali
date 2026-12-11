@@ -379,7 +379,7 @@ impl SiphonStriper {
     }
 
     pub fn from_text(s: &str) -> Self {
-        let mut st = Self::new("s.khaymali.invalid");
+        let mut st = Self::new("s.peyvand.invalid");
         for line in s.lines() {
             let p: Vec<&str> = line.trim().split('|').collect();
             if p.len() == 3 && p[0] == "siphon" && !p[2].is_empty() {

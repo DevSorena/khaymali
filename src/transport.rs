@@ -219,15 +219,15 @@ impl Transport for ShabnamTransport {
     }
 }
 
-/// `badsaba://` URI for the `auto://` cascade, built from `KHAYMALI_BADSABA_ZONE` and (optionally)
-/// `KHAYMALI_BADSABA_TARGET`; the target defaults to the auto address' host on UDP/53.
+/// `badsaba://` URI for the `auto://` cascade, built from `PEYVAND_BADSABA_ZONE` and (optionally)
+/// `PEYVAND_BADSABA_TARGET`; the target defaults to the auto address' host on UDP/53.
 fn badsaba_auto_uri(auto_addr: &str) -> Option<String> {
-    let zone = std::env::var("KHAYMALI_BADSABA_ZONE").ok()?;
+    let zone = std::env::var("PEYVAND_BADSABA_ZONE").ok()?;
     let zone = zone.trim().trim_matches('.');
     if zone.is_empty() {
         return None;
     }
-    let target = match std::env::var("KHAYMALI_BADSABA_TARGET") {
+    let target = match std::env::var("PEYVAND_BADSABA_TARGET") {
         Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
         _ => {
             let host = auto_addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(auto_addr);
@@ -330,13 +330,13 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
             || e.starts_with("nafas://")
             || e.starts_with("tufan://")
             || e.starts_with("peygham://")
-            || e.starts_with("kh-gost-relay-tls://")
-            || e.starts_with("kh-gost-relay-wss://")
-            || e.starts_with("kh-gost-relay-quic://")
-            || e.starts_with("kh-gost-relay-grpc://")
-            || e.starts_with("kh-gost-relay-h2://")
-            || e.starts_with("kh-gost-relay-kcp://")
-            || e.starts_with("kh-gost-relay-obfs://")
+            || e.starts_with("peyvand-gost-relay-tls://")
+            || e.starts_with("peyvand-gost-relay-wss://")
+            || e.starts_with("peyvand-gost-relay-quic://")
+            || e.starts_with("peyvand-gost-relay-grpc://")
+            || e.starts_with("peyvand-gost-relay-h2://")
+            || e.starts_with("peyvand-gost-relay-kcp://")
+            || e.starts_with("peyvand-gost-relay-obfs://")
             || e.starts_with("frp-quic://")
             || e.starts_with("frp-wss-cdn://")
             || e.starts_with("frp-kcp-turbo://")
@@ -454,7 +454,7 @@ impl Transport for AutoTransport {
                 // Carriers available for this configuration, in the static default order; the
                 // live ranking (`transport_rank`) only re-orders them, it never removes one.
                 let vanguard_auto = matches!(
-                    std::env::var("KHAYMALI_AUTO_VANGUARD")
+                    std::env::var("PEYVAND_AUTO_VANGUARD")
                         .unwrap_or_default()
                         .trim()
                         .to_ascii_lowercase()
@@ -480,7 +480,7 @@ impl Transport for AutoTransport {
                 }
                 default.push(TKind::Tcp);
                 // DNS-shaped last resort: only offered when the operator configured a zone
-                // (`KHAYMALI_BADSABA_ZONE`), because it needs NS delegation or a direct :53 Exit.
+                // (`PEYVAND_BADSABA_ZONE`), because it needs NS delegation or a direct :53 Exit.
                 if !self.udp_auth_key.is_empty() && badsaba_auto_uri(auto_addr).is_some() {
                     default.push(TKind::Badsaba);
                 }
@@ -599,11 +599,11 @@ impl Transport for AutoTransport {
             if addr.starts_with("peygham://") {
                 return crate::peygham::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
             }
-            // `kh-gost-relay-*://` external Khaymali-Gost relay transports
+            // `peyvand-gost-relay-*://` external Peyvand-Gost relay transports
             if crate::gost_transport::scheme_of(addr).is_some() {
                 return crate::gost_transport::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
             }
-            // `frp-*://` advanced FRP relay methods: Khaymali Noise inside FRP-forwarded TCP.
+            // `frp-*://` advanced FRP relay methods: Peyvand Noise inside FRP-forwarded TCP.
             if let Some(scheme) = addr.split("://").next() {
                 if crate::engines::FRP_ADVANCED.contains(&scheme) {
                     let remote = addr.split_once("://").map(|(_, r)| r).unwrap_or(addr);
@@ -679,12 +679,12 @@ pub fn derive_channel_binding_keys(
     let prk = hkdf_extract(handshake_hash, cb_secret);
     ChannelBindingKeys {
         b2e: DirectionKeys {
-            mac_key: hkdf_expand_32(&prk, b"khaymali/cb/v2/b2e/mac"),
-            len_key: hkdf_expand_32(&prk, b"khaymali/cb/v2/b2e/len"),
+            mac_key: hkdf_expand_32(&prk, b"peyvand/cb/v2/b2e/mac"),
+            len_key: hkdf_expand_32(&prk, b"peyvand/cb/v2/b2e/len"),
         },
         e2b: DirectionKeys {
-            mac_key: hkdf_expand_32(&prk, b"khaymali/cb/v2/e2b/mac"),
-            len_key: hkdf_expand_32(&prk, b"khaymali/cb/v2/e2b/len"),
+            mac_key: hkdf_expand_32(&prk, b"peyvand/cb/v2/e2b/mac"),
+            len_key: hkdf_expand_32(&prk, b"peyvand/cb/v2/e2b/len"),
         },
     }
 }

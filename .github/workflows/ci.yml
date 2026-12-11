@@ -44,20 +44,20 @@ jobs:
         run: cargo build --locked --release
 
       - name: Intelligence, Doctor & NLP CLI smoke tests
-        run: bash tests/intelligence_cli.sh target/release/khaymali
+        run: bash tests/intelligence_cli.sh target/release/peyvand
 
       - name: Loopback integration suite (fail-closed)
         run: |
           set +e
-          bash tests/integration.sh target/release/khaymali 2>&1 | tee /tmp/khaymali-integration.log
+          bash tests/integration.sh target/release/peyvand 2>&1 | tee /tmp/peyvand-integration.log
           INT_RC=${PIPESTATUS[0]}
           set -e
-          PASSED=$(grep -cE "^  PASS:" /tmp/khaymali-integration.log || true)
-          TOTAL_FAIL=$(grep -cE "^  FAIL:" /tmp/khaymali-integration.log || true)
-          EXPECTED_FAIL=$(grep -E "^  FAIL:" /tmp/khaymali-integration.log | grep -c "plain-HTTP probe" || true)
+          PASSED=$(grep -cE "^  PASS:" /tmp/peyvand-integration.log || true)
+          TOTAL_FAIL=$(grep -cE "^  FAIL:" /tmp/peyvand-integration.log || true)
+          EXPECTED_FAIL=$(grep -E "^  FAIL:" /tmp/peyvand-integration.log | grep -c "plain-HTTP probe" || true)
           UNEXPECTED_FAIL=$((TOTAL_FAIL - EXPECTED_FAIL))
           printf '{"suite":"integration","exit_code":%d,"passed":%d,"failed":%d,"expected_fail":%d}\n' \
-            "$INT_RC" "$PASSED" "$UNEXPECTED_FAIL" "$EXPECTED_FAIL" | tee /tmp/khaymali-integration-summary.json
+            "$INT_RC" "$PASSED" "$UNEXPECTED_FAIL" "$EXPECTED_FAIL" | tee /tmp/peyvand-integration-summary.json
           test "$PASSED" -gt 0
           test "$UNEXPECTED_FAIL" -eq 0
           if [ "$INT_RC" -ne 0 ] && [ "$EXPECTED_FAIL" -eq 0 ]; then
@@ -66,7 +66,7 @@ jobs:
           fi
 
       - name: Adaptive engine chaos test
-        run: bash tests/chaos.sh target/release/khaymali
+        run: bash tests/chaos.sh target/release/peyvand
 
   scripts-lint:
     name: Shell & Python syntax checks
@@ -80,12 +80,12 @@ jobs:
           done
       - name: Manager / TUI checks
         run: |
-          bash -n scripts/khaymali-manager
+          bash -n scripts/peyvand-manager
           bash tests/manager.sh
-          python3 -m py_compile scripts/khaymali-tui
+          python3 -m py_compile scripts/peyvand-tui
       - name: Python syntax check
         run: python3 -m py_compile scripts/*.py tests/*.py
       - name: Test tooling (stress generator, impairment proxy, A/B gates) - no binary needed
         run: bash tests/scripts_selftest.sh
       - name: Validate Grafana JSON
-        run: python3 -c "import json; json.load(open('deploy/grafana/khaymali-dashboard.json'))"
+        run: python3 -c "import json; json.load(open('deploy/grafana/peyvand-dashboard.json'))"

@@ -1,10 +1,10 @@
-# Khaymali v0.11.5 — NLP Reliability & Recovery
+# Peyvand v0.11.5 — NLP Reliability & Recovery
 
 ## Correctness fixes
 - Online-learning rollback now restores the immutable pretrained known-network vocabulary as well as the weight overlay.
 - Runtime temporal tokens are fed from actual `TransportEvent` values into the bounded NLP event window.
-- NLP runtime defaults to `shadow`; applying actions requires explicit `KHAYMALI_NLP_MODE=active`.
-- Online learning is disabled by default and requires `KHAYMALI_NLP_ONLINE_LEARNING=1` plus clean live telemetry and a stable streak.
+- NLP runtime defaults to `shadow`; applying actions requires explicit `PEYVAND_NLP_MODE=active`.
+- Online learning is disabled by default and requires `PEYVAND_NLP_ONLINE_LEARNING=1` plus clean live telemetry and a stable streak.
 - Byte-freeze action is now named `reduce_chunk_size` and maps to a bounded chunk-size reduction; it no longer claims to perform a handover.
 - Exit/bridge and survival-fallback outputs are explicitly named recommendations because route/fallback ownership remains in their respective controllers.
 - Replay evaluation now supports optional numeric `LinkMetrics` and uses `classify_combined` through `diagnose --stdin-combined`.

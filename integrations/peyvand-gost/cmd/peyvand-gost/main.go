@@ -74,7 +74,7 @@ func worker(id int, args []string, ctx context.Context, ret *atomic.Int32) {
 
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(), fmt.Sprintf("_KHAYMALI_GOST_ID=%d", id))
+	cmd.Env = append(os.Environ(), fmt.Sprintf("_PEYVAND_GOST_ID=%d", id))
 
 	if err := cmd.Run(); err != nil {
 		// Context cancellation is expected when one worker exits early.
@@ -123,7 +123,7 @@ func init() {
 	flag.Parse()
 
 	if printVersion {
-		fmt.Fprintf(os.Stdout, "khaymali-gost %s (%s %s/%s)\n",
+		fmt.Fprintf(os.Stdout, "peyvand-gost %s (%s %s/%s)\n",
 			getVersion(), runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		os.Exit(0)
 	}

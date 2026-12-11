@@ -78,7 +78,7 @@ fn make_auth(secret: &[u8], ts: u64) -> ([u8; 32], [u8; 32]) {
         sid[i] = tsb[i] ^ mask[i];
     }
     // Chameleon: announce flight-transplant support in bytes camo itself never reads (no-op unless
-    // KHAYMALI_CAMO_TRANSPLANT is on)
+    // PEYVAND_CAMO_TRANSPLANT is on)
     crate::chameleon::stamp_capability(&mut sid, &mask);
     (random, sid)
 }
@@ -517,7 +517,7 @@ pub async fn server(
 
     stats::CAMO_OK.fetch_add(1, Relaxed);
     let sni_seed = if cfg.sni.is_empty() {
-        cfg.fallback.as_deref().unwrap_or("khaymali-default")
+        cfg.fallback.as_deref().unwrap_or("peyvand-default")
     } else {
         first_sni(&cfg.sni)
     };
@@ -565,7 +565,7 @@ pub async fn client(mut tcp: TcpStream, cfg: &CamoCfg) -> Result<BoxRw> {
     let hs = timeout(CAMO_HS_TIMEOUT, async {
         let (t, b) = read_record(&mut tcp).await?;
         if t != 0x16 || b.first() != Some(&2) {
-            bail!("camo: unexpected server hello (not a khaymali server?)");
+            bail!("camo: unexpected server hello (not a peyvand server?)");
         }
         if crate::chameleon::enabled() {
             return crate::chameleon::client_finish_flight(&mut tcp, &cfg.secret, &sid_arr, FLIGHT_APPDATA, TLS13_FINISHED_LEN).await;
@@ -599,7 +599,7 @@ pub async fn client(mut tcp: TcpStream, cfg: &CamoCfg) -> Result<BoxRw> {
     Ok(spawn_pumps(tcp, cfg.pad_max))
 }
 
-/// Traffic padding level (`KHAYMALI_PADDING=off|light|heavy`, default off).
+/// Traffic padding level (`PEYVAND_PADDING=off|light|heavy`, default off).
 ///
 /// * `light`: while the link is idle, up to 6 chaff records (random 24-300 byte bodies) are sent
 ///   at random 2-6 s gaps, then the link falls silent again.
@@ -619,7 +619,7 @@ pub enum Padding {
 pub fn padding_mode() -> Padding {
     static M: std::sync::OnceLock<Padding> = std::sync::OnceLock::new();
     *M.get_or_init(|| {
-        match std::env::var("KHAYMALI_PADDING").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        match std::env::var("PEYVAND_PADDING").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
             "light" | "on" | "1" => Padding::Light,
             "heavy" => Padding::Heavy,
             _ => Padding::Off,
@@ -660,7 +660,7 @@ pub fn chaff_gap_with_cap(mode: Padding, sent_while_idle: u32, cap: u32) -> Opti
         Padding::Light => 3200.0,
         Padding::Heavy => 950.0,
     };
-    let override_ms = std::env::var("KHAYMALI_CHAFF_INTERVAL_MS")
+    let override_ms = std::env::var("PEYVAND_CHAFF_INTERVAL_MS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok());
     let base = match override_ms {
@@ -866,6 +866,6 @@ mod tests {
             fallback: None,
             pad_max: 32,
         };
-        std::fs::write("/tmp/khaymali-hello.bin", build_client_hello(&c, now_unix())).unwrap();
+        std::fs::write("/tmp/peyvand-hello.bin", build_client_hello(&c, now_unix())).unwrap();
     }
 }

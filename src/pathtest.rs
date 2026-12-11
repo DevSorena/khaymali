@@ -1,6 +1,6 @@
 //! End-to-End Multi-Carrier Path Test & Carrier Benchmark (`src/pathtest.rs`).
 //!
-//! Ported from Khaymali's `pathtest.go` & `benchmark.go`.
+//! Ported from Peyvand's `pathtest.go` & `benchmark.go`.
 
 use crate::camo::{self, CamoCfg, Replay};
 use crate::fallback::FallbackLimiter;
@@ -269,7 +269,7 @@ pub async fn serve(
     println!("pathtest-code: {}", code.encode());
     println!("ports:         {}..={} (TCP/UDP, Camo, WS, WSS, UDP+FEC, Ktunnel, SBS-X)", base_port, base_port + OFF_SBSX);
     println!("expires-in:    {} minute(s)", minutes);
-    println!("Run on the other server:\n  khaymali pathtest run {}", code.encode());
+    println!("Run on the other server:\n  peyvand pathtest run {}", code.encode());
 
     tokio::time::sleep(Duration::from_secs((minutes as u64) * 60)).await;
     Ok(())

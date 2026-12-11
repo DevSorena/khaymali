@@ -1,12 +1,12 @@
 [package]
-name = "khaymali"
-version = "0.42.0"
+name = "peyvand"
+version = "0.43.0"
 edition = "2021"
-description = "Khaymali Tunnel v0.42.0 (Nova Carriers + Khaymali-Gost + Advanced FRP) — high-performance, pure-Rust censorship-circumvention tunnel (Entry ↔ Bridge ↔ Exit) with Noise_IK, ZALZAL (GF256 multi-lane RLNC), SHABNAM (0-RTT stateless asymmetric cloak), SARAB (rotating-cover split-path carrier), BADSABA (DNS-shaped last-resort carrier), SANGAR (anti-guillotine TCP-443 Markov baton relay), Vanguard Regime FSM + 6D contextual learner, Adaptive Omega, Sentinel Wave, session resume, adaptive FEC and cluster mesh."
+description = "Peyvand Tunnel v0.43.0 (Nova Carriers + Peyvand-Gost + Advanced FRP) — high-performance, pure-Rust censorship-circumvention tunnel (Entry ↔ Bridge ↔ Exit) with Noise_IK, ZALZAL (GF256 multi-lane RLNC), SHABNAM (0-RTT stateless asymmetric cloak), SARAB (rotating-cover split-path carrier), BADSABA (DNS-shaped last-resort carrier), SANGAR (anti-guillotine TCP-443 Markov baton relay), Vanguard Regime FSM + 6D contextual learner, Adaptive Omega, Sentinel Wave, session resume, adaptive FEC and cluster mesh."
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/DevSorena/khaymali"
-homepage = "https://github.com/DevSorena/khaymali"
+repository = "https://github.com/DevSorena/peyvand"
+homepage = "https://github.com/DevSorena/peyvand"
 keywords = ["tunnel", "proxy", "censorship", "noise", "vpn", "iran"]
 categories = ["network-programming", "command-line-utilities"]
 authors = ["DevSorena"]

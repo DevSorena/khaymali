@@ -1,11 +1,11 @@
-NAME=khaymali-gost
+NAME=peyvand-gost
 BINDIR=bin
-VERSION=$(shell sed -n 's/^const buildVersionFallback = "\(.*\)"/\1/p' cmd/khaymali-gost/version.go)
+VERSION=$(shell sed -n 's/^const buildVersionFallback = "\(.*\)"/\1/p' cmd/peyvand-gost/version.go)
 ifeq ($(VERSION),)
-$(error cmd/khaymali-gost/version.go: could not read buildVersionFallback)
+$(error cmd/peyvand-gost/version.go: could not read buildVersionFallback)
 endif
-GOBUILD=CGO_ENABLED=0 go build --ldflags="-s -w" -v -x -a -o khaymali-gost
-GOFILES=cmd/khaymali-gost/*.go
+GOBUILD=CGO_ENABLED=0 go build --ldflags="-s -w" -v -x -a -o peyvand-gost
+GOFILES=cmd/peyvand-gost/*.go
 
 PLATFORM_LIST = \
 	darwin-amd64 \

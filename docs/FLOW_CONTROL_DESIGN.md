@@ -77,7 +77,7 @@ them needs its own design (credit must be restored after reattach) and is a late
 
 ## 8. Rollout and rollback
 
-- Release 1: implement behind `KHAYMALI_FLOW_CREDIT=off` (default off). Old behavior unchanged.
+- Release 1: implement behind `PEYVAND_FLOW_CREDIT=off` (default off). Old behavior unchanged.
 - Release 2: default on after the tests above and a soak run.
-- Rollback: `KHAYMALI_FLOW_CREDIT=off` on either side disables the feature for that carrier because the
+- Rollback: `PEYVAND_FLOW_CREDIT=off` on either side disables the feature for that carrier because the
   feature bit is not announced.

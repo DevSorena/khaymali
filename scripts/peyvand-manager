@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# khaymali-manager - interactive setup & management menu (ASCII only)
+# peyvand-manager - interactive setup & management menu (ASCII only)
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.42.0"
-REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
-TG_CHAN="${KHAYMALI_TG_CHAN:-https://t.me/nullroutedev}"
-BIN="${KHAYMALI_BINPATH:-${KHAYMALI_BIN:-/usr/local/bin/khaymali}}"
-ETC="${KHAYMALI_CONF:-/etc/khaymali}"
+VERSION_MGR="0.43.0"
+REPO="${PEYVAND_REPO:-DevSorena/peyvand}"
+TG_CHAN="${PEYVAND_TG_CHAN:-https://t.me/nullroutedev}"
+BIN="${PEYVAND_BINPATH:-${PEYVAND_BIN:-/usr/local/bin/peyvand}}"
+ETC="${PEYVAND_CONF:-/etc/peyvand}"
 CONF="$ETC"   # legacy name used by tests
-UNIT="${KHAYMALI_UNITDIR:-/etc/systemd/system}"
-BK="${KHAYMALI_BACKUP_DIR:-/var/backups/khaymali}"
-POOL_DEFAULT="${KHAYMALI_POOL:-16}"
+UNIT="${PEYVAND_UNITDIR:-/etc/systemd/system}"
+BK="${PEYVAND_BACKUP_DIR:-/var/backups/peyvand}"
+POOL_DEFAULT="${PEYVAND_POOL:-16}"
 MAX_SKEW=90   # the tunnel rejects >120s; warn earlier
 
 c_g=$'\e[32m'; c_r=$'\e[31m'; c_y=$'\e[33m'; c_b=$'\e[1m'; c_0=$'\e[0m'
 [ -t 1 ] || { c_g=; c_r=; c_y=; c_b=; c_0=; }
-ok(){ echo "${c_g}[ok]${c_0} $*"; }
-warn(){ echo "${c_y}[!]${c_0} $*"; }
-err(){ echo "${c_r}[x]${c_0} $*" >&2; }
+LAST_RESULT=""
+ok(){ echo "${c_g}[ok]${c_0} $*"; LAST_RESULT="[ok] $*"; }
+warn(){ echo "${c_y}[!]${c_0} $*"; LAST_RESULT="[!] $*"; }
+err(){ echo "${c_r}[x]${c_0} $*" >&2; LAST_RESULT="[x] $*"; }
 pause(){ [ -t 0 ] && read -rp "Press Enter..." _ ; }
 trim(){ local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; echo "${v%"${v##*[![:space:]]}"}"; }
 ask(){ local p="$1" d="${2:-}" v; read -rp "$p${d:+ [$d]}: " v; v=$(trim "$v"); echo "${v:-$d}"; }
@@ -40,16 +41,40 @@ myip(){ local ip; ip=$(curl -4 -fsS -m 4 ifconfig.me 2>/dev/null | tr -d '\r\n' 
 conf(){ echo "$ETC/$1.conf"; }
 envf(){ echo "$ETC/$1.env"; }
 conf_get(){ grep -E "^$2=" "$ETC/$1.conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'; }
-conf_set(){ local f="$ETC/$1.conf"; touch "$f"; chmod 600 "$f"
-  if grep -qE "^$2=" "$f"; then sed -i "s|^$2=.*|$2=\"$3\"|" "$f"; else echo "$2=\"$3\"" >>"$f"; fi; }
+conf_key_ok(){ [[ "$1" =~ ^[A-Z_][A-Z0-9_]*$ ]]; }
+conf_value_ok(){ local v="$1"
+  [[ "$v" != *$'\n'* && "$v" != *$'\r'* && "$v" != *'"'* && "$v" != *'`'* && "$v" != *'$'* && "$v" != *'\'* ]]; }
+conf_set(){ local role="$1" key="$2" val="$3" f="$ETC/$1.conf" tmp line replaced=0
+  conf_key_ok "$key" || { err "invalid config key: $key"; return 1; }
+  conf_value_ok "$val" || { err "unsafe config value for $key (quotes/backslash/dollar/backtick/newline are not allowed)"; return 1; }
+  mkdir -p "$ETC"; touch "$f"; chmod 600 "$f"
+  tmp=$(mktemp "$f.tmp.XXXXXX")
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" == "$key="* ]]; then
+      if [ "$replaced" = 0 ]; then printf '%s="%s"\n' "$key" "$val" >>"$tmp"; replaced=1; fi
+    else
+      printf '%s\n' "$line" >>"$tmp"
+    fi
+  done <"$f"
+  [ "$replaced" = 1 ] || printf '%s="%s"\n' "$key" "$val" >>"$tmp"
+  chmod 600 "$tmp"; mv -f "$tmp" "$f"; }
+conf_unset(){ local role="$1" key="$2" f="$ETC/$1.conf" tmp line
+  conf_key_ok "$key" || { err "invalid config key: $key"; return 1; }
+  [ -f "$f" ] || return 0
+  tmp=$(mktemp)
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" == "$key="* ]] || printf '%s\n' "$line" >>"$tmp"
+  done <"$f"
+  cat "$tmp" >"$f"; rm -f "$tmp"; chmod 600 "$f"; }
+
 save_kv(){ local f="$1"; shift; touch "$f"; while [ $# -ge 2 ]; do
   if grep -qE "^$1=" "$f"; then sed -i "s|^$1=.*|$1=\"$2\"|" "$f"; else echo "$1=\"$2\"" >>"$f"; fi; shift 2; done; }
 # strict format: the file is sourced by root
-conf_valid(){ ! grep -vE '^([A-Z_][A-Z0-9_]*="[^"`$;\\]*"|[A-Z_][A-Z0-9_]*=[^"`$;\\ ]*|#.*|)$' "$1" | grep -q .; }
+conf_valid(){ ! grep -vE '^([A-Z_][A-Z0-9_]*="[^"`$\\]*"|[A-Z_][A-Z0-9_]*=[^"`$;\\ ]*|#.*|)$' "$1" | grep -q .; }
 list_dedup(){ tr ' ' '\n' <<<"$1" | sed '/^$/d' | awk '!s[$0]++' | xargs; }
 list_add(){ list_dedup "$1 $2"; }
 qparam(){ sed -n "s/.*[?&]$2=\([^&]*\).*/\1/p" <<<"$1"; }
-join_check(){ [[ "$1" == khaymali://v1\?* ]] || { err "invalid join code"; return 1; }; }
+join_check(){ [[ "$1" == peyvand://v1\?* ]] || { err "invalid join code"; return 1; }; }
 
 # ---------- forwards ----------
 # spec: PORT | PORT/udp | LOCAL=REMOTE | A-B   optionally @name=X,target=HOST:PORT
@@ -80,12 +105,12 @@ clock_skew(){ local r; r=$(ref_time "${1:-}") || { echo "?"; return 1; }; echo $
 clock_report(){
   local s; s=$(clock_skew "${1:-}")
   if [ "$s" = "?" ]; then warn "clock: no time reference reachable (now $(date -u '+%F %T') UTC)"; return 0; fi
-  if [ "${s#-}" -gt "$MAX_SKEW" ]; then err "clock skew ${s}s (tunnel rejects >120s) -> khaymali-manager fix-clock"; return 1; fi
+  if [ "${s#-}" -gt "$MAX_SKEW" ]; then err "clock skew ${s}s (tunnel rejects >120s) -> peyvand-manager fix-clock"; return 1; fi
   ok "clock skew ${s}s"; }
 install_ktime(){ # for servers without NTP: resync every 10 min (via tunnel when possible)
   cat >/usr/local/bin/ktime <<'EOF'
 #!/bin/bash
-S=$(grep -E '^SOCKS=' /etc/khaymali/entry.conf 2>/dev/null | cut -d= -f2- | tr -d '"')
+S=$(grep -E '^SOCKS=' /etc/peyvand/entry.conf 2>/dev/null | cut -d= -f2- | tr -d '"')
 for via in "${S:+--socks5-hostname $S}" ""; do
   for u in https://www.google.com https://www.cloudflare.com; do
     D=$(curl -skI -m 10 $via "$u" 2>/dev/null | grep -i '^date:' | cut -d' ' -f2- | tr -d '\r')
@@ -95,7 +120,7 @@ done
 exit 1
 EOF
   chmod 755 /usr/local/bin/ktime
-  echo "*/10 * * * * root /usr/local/bin/ktime" >/etc/cron.d/khaymali-ktime
+  echo "*/10 * * * * root /usr/local/bin/ktime" >/etc/cron.d/peyvand-ktime
   ok "ktime installed (clock resync every 10 min)"; }
 fix_clock(){
   if timedatectl set-ntp true 2>/dev/null; then sleep 4
@@ -113,7 +138,7 @@ ensure_clock(){ # called by every setup
 write_unit(){ (
   local role=$1 args="" mp
   conf_valid "$ETC/$role.conf" || { err "$ETC/$role.conf has invalid lines"; return 1; }
-  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SARAB_LISTEN BADSABA_LISTEN BADSABA_ZONE BADSABA_TARGET SANGAR_LISTEN SADAF_LISTEN NAFAS_LISTEN TUFAN_LISTEN PEYGHAM_LISTEN UDP_LISTEN WS_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW CAMO FALLBACK REVERSE_ENTRY EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE MORPH_MODE AUTOPILOT_SPARE PADDING STEALTH_IDLE PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX ENTRY ENTRY_PUB NLP_MODE PATH_INTEL
+  unset LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SARAB_LISTEN BADSABA_LISTEN BADSABA_ZONE BADSABA_TARGET SANGAR_LISTEN SADAF_LISTEN NAFAS_LISTEN TUFAN_LISTEN PEYGHAM_LISTEN UDP_LISTEN WS_LISTEN WSS_LISTEN KTUNNEL_LISTEN ALLOW ALLOW_PRIVATE CAMO CAMO_SNI CAMO_PAD FALLBACK REVERSE_ENTRY REVERSE_POOL EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY ALERT_WEBHOOK SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE AUTOPILOT_NO_PATH_TEST AUTOPILOT_MONITOR_ONLY MORPH_MODE AUTOPILOT_SPARE AUTOPILOT_DOWN AUTOPILOT_COOLDOWN AUTOPILOT_PER_DAY AUTOPILOT_QUIET AUTOPILOT_CARRIERS AUTOPILOT_TZ_OFFSET_MIN PADDING STEALTH_IDLE STEALTH_IDLE_TIMEOUT_SECS PREDICT BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX POOL_MODE FAILBACK MAX_AGE MUX MUX_CARRIERS SESSION_RESUME ADAPT REQUIRE_CHANNEL_BINDING LISTEN_EXIT TUN_IF TUN_CIDR EGRESS_BRIDGE DIAL_MODE DIAL_GRE_ADDR DIAL_PUBLIC_ADDR ENTRY ENTRY_PUB NLP_MODE PATH_INTEL
   # shellcheck disable=SC1090
   set -f; set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
@@ -135,59 +160,98 @@ write_unit(){ (
       [ -n "${WSS_LISTEN:-}" ] && args+=" --wss-listen ${WSS_LISTEN}"
       [ -n "${KTUNNEL_LISTEN:-}" ] && args+=" --ktunnel-listen ${KTUNNEL_LISTEN}"
       for k in $(list_dedup "${ALLOW:-}"); do args+=" --allow $k"; done
-      [ -n "${CAMO:-}" ] && args+=" --camo-secret ${CAMO} --camo-fallback ${FALLBACK}"
-      [ -n "${REVERSE_ENTRY:-}" ] && args+=" --reverse-entry ${REVERSE_ENTRY}" ;;
+      [ "$(lc "${ALLOW_PRIVATE:-off}")" = on ] && args+=" --allow-private"
+      if [ -n "${CAMO:-}" ]; then
+        args+=" --camo-secret ${CAMO}"
+        [ -n "${FALLBACK:-}" ] && args+=" --camo-fallback ${FALLBACK}"
+        [ -n "${CAMO_SNI:-}" ] && args+=" --camo-sni ${CAMO_SNI}"
+        [ -n "${CAMO_PAD:-}" ] && args+=" --camo-pad ${CAMO_PAD}"
+      fi
+      [ -n "${REVERSE_ENTRY:-}" ] && { args+=" --reverse-entry ${REVERSE_ENTRY}"; [ -n "${REVERSE_POOL:-}" ] && args+=" --reverse-pool ${REVERSE_POOL}"; }
+      [ -n "${TUN_IF:-}" ] && { args+=" --tun ${TUN_IF}"; [ -n "${TUN_CIDR:-}" ] && args+=" --tun-cidr ${TUN_CIDR}"; } ;;
     entry)
       args="entry --exit-pub ${EXIT_PUB} --socks ${SOCKS} --pool ${POOL:-$POOL_DEFAULT} --pool-max ${POOL_MAX:-128}"
+      args+=" --max-age ${MAX_AGE:-120} --mux-carriers ${MUX_CARRIERS:-4}"
+      [ "$(lc "${MUX:-on}")" = off ] && args+=" --no-mux"
+      [ "$(lc "${SESSION_RESUME:-on}")" = off ] && args+=" --no-session-resume"
+      [ "$(lc "${ADAPT:-on}")" = off ] && args+=" --no-adapt"
+      [ "$(lc "${REQUIRE_CHANNEL_BINDING:-off}")" = on ] && args+=" --require-channel-binding"
+      [ -n "${LISTEN_EXIT:-}" ] && args+=" --listen-exit ${LISTEN_EXIT}"
+      [ -n "${TUN_IF:-}" ] && args+=" --tun ${TUN_IF}"
       if [ "$(lc "${MODE:-direct}")" = bridge ]; then
         args+=" --bridge-listen ${BRIDGE_LISTEN}"
         for k in $(list_dedup "${ALLOW_BRIDGE:-}"); do args+=" --allow-bridge $k"; done
       else
         for x in ${EXIT:-${EXITS:-}}; do args+=" --exit ${x//,/ --exit }"; done
-        [ -n "${CAMO:-}" ] && args+=" --camo-secret ${CAMO} --camo-sni ${SNI:-www.microsoft.com}"
+        if [ -n "${CAMO:-}" ]; then
+          args+=" --camo-secret ${CAMO} --camo-sni ${SNI:-www.microsoft.com}"
+          [ -n "${CAMO_PAD:-}" ] && args+=" --camo-pad ${CAMO_PAD}"
+        fi
       fi
       if [ -n "${FORWARDS:-}" ]; then local f; for f in ${FORWARDS//;/ }; do args+=" --forward $f"; done; fi
-      [ "$(lc "${AUTOPILOT:-off}")" = on ] && args+=" --autopilot --ap-down 2 --ap-cooldown 10 --ap-per-day 24 --ap-state /var/lib/khaymali/autopilot.state"
+      if [ "$(lc "${AUTOPILOT:-off}")" = on ]; then
+        args+=" --autopilot"
+        args+=" --ap-down ${AUTOPILOT_DOWN:-2} --ap-cooldown ${AUTOPILOT_COOLDOWN:-10} --ap-per-day ${AUTOPILOT_PER_DAY:-24}"
+        args+=" --ap-state ${AUTOPILOT_STATE:-/var/lib/peyvand/autopilot.state}"
+        [ -n "${AUTOPILOT_QUIET:-}" ] && args+=" --ap-quiet ${AUTOPILOT_QUIET}"
+        [ -n "${AUTOPILOT_CARRIERS:-}" ] && args+=" --ap-carriers ${AUTOPILOT_CARRIERS}"
+        [ "$(lc "${AUTOPILOT_NO_PATH_TEST:-off}")" = on ] && args+=" --ap-no-path-test"
+        [ "$(lc "${AUTOPILOT_MONITOR_ONLY:-off}")" = on ] && args+=" --ap-monitor-only"
+      fi
+      [ -n "${POOL_MODE:-}" ] && args+=" --pool-mode ${POOL_MODE}"
+      [ -n "${FAILBACK:-}" ] && args+=" --failback ${FAILBACK}"
+      [ -n "${EGRESS_BRIDGE:-}" ] && args+=" --egress-bridge ${EGRESS_BRIDGE}"
       [ -n "${ALERT_TELEGRAM:-}" ] && args+=" --alert-telegram ${ALERT_TELEGRAM}"
-      [ -n "${ALERT_PROXY:-}" ] && args+=" --alert-proxy ${ALERT_PROXY}" ;;
+      [ -n "${ALERT_WEBHOOK:-}" ] && args+=" --alert-webhook ${ALERT_WEBHOOK}"
+      [ -n "${ALERT_PROXY:-}" ] && args+=" --alert-proxy ${ALERT_PROXY}"
+      if [ -n "${DIAL_MODE:-}" ] && [ -n "${DIAL_GRE_ADDR:-}" ] && [ -n "${DIAL_PUBLIC_ADDR:-}" ]; then
+        args+=" --dial-mode ${DIAL_MODE} --dial-gre-addr ${DIAL_GRE_ADDR} --dial-public-addr ${DIAL_PUBLIC_ADDR}"
+      fi ;;
     bridge)
-      args="bridge --entry ${ENTRY} --entry-pub ${ENTRY_PUB} --pool ${POOL:-$POOL_DEFAULT} --camo-secret ${CAMO} --camo-sni ${SNI:-www.microsoft.com}"
+      args="bridge --entry ${ENTRY} --entry-pub ${ENTRY_PUB} --pool ${POOL:-$POOL_DEFAULT}"
+      if [ -n "${CAMO:-}" ]; then
+        args+=" --camo-secret ${CAMO} --camo-sni ${SNI:-www.microsoft.com}"
+        [ -n "${CAMO_PAD:-}" ] && args+=" --camo-pad ${CAMO_PAD}"
+      fi
+      [ "$(lc "${ADAPT:-on}")" = off ] && args+=" --no-adapt"
       for x in ${EXIT//,/ }; do args+=" --exit $x"; done ;;
   esac
-  args+=" --metrics 127.0.0.1:$mp --control /run/khaymali/$role.sock --adapt-state /var/lib/khaymali-$role/adapt.state"
-  mkdir -p "$UNIT" /var/lib/khaymali
-  cat >"$UNIT/khaymali-$role.service" <<EOF
+  args+=" --metrics 127.0.0.1:$mp --control /run/peyvand/$role.sock --adapt-state ${ADAPT_STATE:-/var/lib/peyvand-$role/adapt.state}"
+  mkdir -p "$UNIT" /var/lib/peyvand
+  cat >"$UNIT/peyvand-$role.service" <<EOF
 [Unit]
-Description=Khaymali $role (managed by khaymali-manager)
+Description=Peyvand $role (managed by peyvand-manager)
 After=network-online.target time-sync.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=$ETC/$role.env
-${SBSX_PROFILE:+Environment=KHAYMALI_SBSX_PROFILE=${SBSX_PROFILE}}
-${SBSX_POLICY:+Environment=KHAYMALI_SBSX_POLICY=${SBSX_POLICY}}
-${SBSX_CLOAK:+Environment=KHAYMALI_SBSX_CLOAK=${SBSX_CLOAK}}
-${ZALZAL_CLOAK:+Environment=KHAYMALI_ZALZAL_CLOAK=${ZALZAL_CLOAK}}
-${AUTO_VANGUARD:+Environment=KHAYMALI_AUTO_VANGUARD=${AUTO_VANGUARD}}
-${BADSABA_ZONE:+Environment=KHAYMALI_BADSABA_ZONE=${BADSABA_ZONE}}
-${BADSABA_TARGET:+Environment=KHAYMALI_BADSABA_TARGET=${BADSABA_TARGET}}
-${AUTOPILOT_BROWNOUT:+Environment=KHAYMALI_AUTOPILOT_BROWNOUT=${AUTOPILOT_BROWNOUT}}
-${AUTOPILOT_ROTATE:+Environment=KHAYMALI_AUTOPILOT_ROTATE=${AUTOPILOT_ROTATE}}
-${MORPH_MODE:+Environment=KHAYMALI_MORPH=${MORPH_MODE}}
-${AUTOPILOT_SPARE:+Environment=KHAYMALI_AUTOPILOT_SPARE=${AUTOPILOT_SPARE}}
-${PADDING:+Environment=KHAYMALI_PADDING=${PADDING}}
-${STEALTH_IDLE:+Environment=KHAYMALI_STEALTH_IDLE=${STEALTH_IDLE}}
-${PREDICT:+Environment=KHAYMALI_PREDICTIVE_RECONNECT=${PREDICT}}
-${BOOTSTRAP_PUBKEY:+Environment=KHAYMALI_BOOTSTRAP_PUBKEY=${BOOTSTRAP_PUBKEY}}
-${BOOTSTRAP_CHANNELS:+Environment=KHAYMALI_BOOTSTRAP_CHANNELS=${BOOTSTRAP_CHANNELS}}
-${CENSOR_COOLDOWN:+Environment=KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS=${CENSOR_COOLDOWN}}
-${NLP_MODE:+Environment=KHAYMALI_NLP_MODE=${NLP_MODE}}
-${PATH_INTEL:+Environment=KHAYMALI_PATH_INTEL=${PATH_INTEL}}
+${SBSX_PROFILE:+Environment=PEYVAND_SBSX_PROFILE=${SBSX_PROFILE}}
+${SBSX_POLICY:+Environment=PEYVAND_SBSX_POLICY=${SBSX_POLICY}}
+${SBSX_CLOAK:+Environment=PEYVAND_SBSX_CLOAK=${SBSX_CLOAK}}
+${ZALZAL_CLOAK:+Environment=PEYVAND_ZALZAL_CLOAK=${ZALZAL_CLOAK}}
+${AUTO_VANGUARD:+Environment=PEYVAND_AUTO_VANGUARD=${AUTO_VANGUARD}}
+${BADSABA_ZONE:+Environment=PEYVAND_BADSABA_ZONE=${BADSABA_ZONE}}
+${BADSABA_TARGET:+Environment=PEYVAND_BADSABA_TARGET=${BADSABA_TARGET}}
+${AUTOPILOT_BROWNOUT:+Environment=PEYVAND_AUTOPILOT_BROWNOUT=${AUTOPILOT_BROWNOUT}}
+${AUTOPILOT_ROTATE:+Environment=PEYVAND_AUTOPILOT_ROTATE=${AUTOPILOT_ROTATE}}
+${MORPH_MODE:+Environment=PEYVAND_MORPH=${MORPH_MODE}}
+${AUTOPILOT_SPARE:+Environment=PEYVAND_AUTOPILOT_SPARE=${AUTOPILOT_SPARE}}
+${PADDING:+Environment=PEYVAND_PADDING=${PADDING}}
+${STEALTH_IDLE:+Environment=PEYVAND_STEALTH_IDLE=${STEALTH_IDLE}}
+${STEALTH_IDLE_TIMEOUT_SECS:+Environment=PEYVAND_STEALTH_IDLE_TIMEOUT_SECS=${STEALTH_IDLE_TIMEOUT_SECS}}
+${PREDICT:+Environment=PEYVAND_PREDICTIVE_RECONNECT=${PREDICT}}
+${AUTOPILOT_TZ_OFFSET_MIN:+Environment=PEYVAND_TZ_OFFSET_MIN=${AUTOPILOT_TZ_OFFSET_MIN}}
+${BOOTSTRAP_PUBKEY:+Environment=PEYVAND_BOOTSTRAP_PUBKEY=${BOOTSTRAP_PUBKEY}}
+${BOOTSTRAP_CHANNELS:+Environment=PEYVAND_BOOTSTRAP_CHANNELS=${BOOTSTRAP_CHANNELS}}
+${CENSOR_COOLDOWN:+Environment=PEYVAND_CENSOR_ALERT_COOLDOWN_SECS=${CENSOR_COOLDOWN}}
+${NLP_MODE:+Environment=PEYVAND_NLP_MODE=${NLP_MODE}}
+${PATH_INTEL:+Environment=PEYVAND_PATH_INTEL=${PATH_INTEL}}
 ExecStart=$BIN $args
-RuntimeDirectory=khaymali
+RuntimeDirectory=peyvand
 RuntimeDirectoryPreserve=yes
-StateDirectory=khaymali-$role
+StateDirectory=peyvand-$role
 Restart=always
 RestartSec=3
 LimitNOFILE=1048576
@@ -198,24 +262,24 @@ NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
 EOF
-  chmod 644 "$UNIT/khaymali-$role.service"
+  chmod 644 "$UNIT/peyvand-$role.service"
   systemctl daemon-reload
 ); }
 apply_role(){ # validate + restart with rollback
   local role=$1
-  local bak="$UNIT/khaymali-$role.service.prev"
-  [ -f "$UNIT/khaymali-$role.service" ] && cp "$UNIT/khaymali-$role.service" "$bak"
+  local bak="$UNIT/peyvand-$role.service.prev"
+  [ -f "$UNIT/peyvand-$role.service" ] && cp "$UNIT/peyvand-$role.service" "$bak"
   write_unit "$role" || return 1
-  systemctl enable "khaymali-$role" >/dev/null 2>&1
-  systemctl restart "khaymali-$role"; sleep 4
-  if systemctl is-active -q "khaymali-$role"; then ok "khaymali-$role is running"; rm -f "$bak"
+  systemctl enable "peyvand-$role" >/dev/null 2>&1
+  systemctl restart "peyvand-$role"; sleep 4
+  if systemctl is-active -q "peyvand-$role"; then ok "peyvand-$role is running"; rm -f "$bak"
   else
-    err "khaymali-$role failed to start:"; journalctl -u "khaymali-$role" -n 12 --no-pager -o cat
-    if [ -f "$bak" ]; then warn "rolling back to previous unit"; mv "$bak" "$UNIT/khaymali-$role.service"; systemctl daemon-reload; systemctl restart "khaymali-$role"; fi
+    err "peyvand-$role failed to start:"; journalctl -u "peyvand-$role" -n 12 --no-pager -o cat
+    if [ -f "$bak" ]; then warn "rolling back to previous unit"; mv "$bak" "$UNIT/peyvand-$role.service"; systemctl daemon-reload; systemctl restart "peyvand-$role"; fi
     return 1
   fi
 }
-write_env(){ ( umask 077; printf 'KHAYMALI_KEY=%s\nKHAYMALI_NLP_MODE=%s\n' "$2" "${3:-shadow}" >"$ETC/$1.env" ); chmod 600 "$ETC/$1.env"; }
+write_env(){ ( umask 077; printf 'PEYVAND_KEY=%s\nPEYVAND_NLP_MODE=%s\n' "$2" "${3:-shadow}" >"$ETC/$1.env" ); chmod 600 "$ETC/$1.env"; }
 open_port(){ command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active' && ufw allow "$1" >/dev/null 2>&1; true; }
 path_ok(){ local okc=0; for _ in 1 2 3; do timeout 4 bash -c "echo > /dev/tcp/$1/$2" 2>/dev/null && okc=$((okc+1)); done; [ $okc -ge 2 ]; }
 
@@ -236,9 +300,10 @@ send_tg_note(){
 
 # ---------- 1. EXIT (abroad - ALL 11 Listeners for Iran Full Auto-Setup) ----------
 setup_exit(){
-  mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
+  mkdir -p "$ETC" /var/lib/peyvand; chmod 700 "$ETC"
   local port sbsx_port zal_p="" shb_p="" sar_p="" udp_p="" sgr_p="" wss_p="" ws_p="" kt_p="" bs_p="" bs_z=""
   local sadaf_p="" nafas_p="" tufan_p="" peygham_p=""
+  local fnt_p="" spoof_p=""
   local fb ip priv pub camo epriv epub bpriv bpub full_mc opt_kern
   port=$(ask "Listen main TCP+Camo port" 443)
   sbsx_port=$(ask "SBS-X radio/stealth UDP port (same port recommended, empty=off)" "$port")
@@ -247,6 +312,7 @@ setup_exit(){
     zal_p="4444"; shb_p="4445"; sar_p="4446"; udp_p="4447"
     sgr_p="8443"; wss_p="2053"; ws_p="2052"; kt_p="2083"
     sadaf_p="2084"; nafas_p="2085"; tufan_p="2086"; peygham_p="2087"
+    fnt_p="2088"; spoof_p="2089"
     bs_z=$(ask "Optional BADSABA DNS wartime zone delegated to this server (blank=skip)" "")
     [ -n "$bs_z" ] && bs_p=$(ask "BADSABA DNS UDP listen port" "53")
   fi
@@ -257,6 +323,7 @@ setup_exit(){
   camo=$("$BIN" secret | tail -1)
   write_env exit "$priv" "active"
   : >"$ETC/exit.conf"
+  if [ -n "$fnt_p" ]; then env_set "$ETC/exit.env" PEYVAND_FNT_LISTEN "0.0.0.0:$fnt_p"; fi
   conf_set exit LISTEN "0.0.0.0:$port"; conf_set exit FALLBACK "$fb"; conf_set exit CAMO "$camo"
   [ -n "$sbsx_port" ] && conf_set exit SBSX_LISTEN "0.0.0.0:$sbsx_port"
   [ -n "$zal_p" ] && conf_set exit ZALZAL_LISTEN "0.0.0.0:$zal_p"
@@ -286,11 +353,13 @@ setup_exit(){
   [ -n "$nafas_p" ] && extra+="&nafas=$nafas_p"
   [ -n "$tufan_p" ] && extra+="&tufan=$tufan_p"
   [ -n "$peygham_p" ] && extra+="&peygham=$peygham_p"
+  [ -n "$fnt_p" ] && extra+="&fnt=$fnt_p"
+  [ -n "$spoof_p" ] && extra+="&spoof=$spoof_p"
   [ -n "$wss_p" ] && extra+="&wss=$wss_p"
   [ -n "$ws_p" ] && extra+="&ws=$ws_p"
   [ -n "$kt_p" ] && extra+="&kt=$kt_p"
   [ -n "$bs_z" ] && extra+="&bz=$bs_z&bp=${bs_p:-53}"
-  conf_set exit JOIN "khaymali://v1?ep=$ip:$port&pk=$pub&sni=${fb%%:*}&sec=$camo&ek=$epriv&epk=$epub&bk=$bpriv&bpk=$bpub${extra}"
+  conf_set exit JOIN "peyvand://v1?ep=$ip:$port&pk=$pub&sni=${fb%%:*}&sec=$camo&ek=$epriv&epk=$epub&bk=$bpriv&bpk=$bpub${extra}"
   open_port "$port/tcp"
   [ -n "$sbsx_port" ] && open_port "$sbsx_port/udp"
   [ -n "$zal_p" ] && open_port "$zal_p/udp"
@@ -305,6 +374,8 @@ setup_exit(){
   [ -n "$wss_p" ] && open_port "$wss_p/tcp"
   [ -n "$ws_p" ] && open_port "$ws_p/tcp"
   [ -n "$kt_p" ] && open_port "$kt_p/tcp"
+  [ -n "$fnt_p" ] && open_port "$fnt_p/udp"
+  [ -n "$spoof_p" ] && open_port "$spoof_p/tcp"
   [ -n "$bs_p" ] && open_port "$bs_p/udp"
   opt_kern=$(lc "$(ask "Apply kernel BBR/FQ optimization now? [y/n]" "y")")
   [ "$opt_kern" = y ] && tune
@@ -320,28 +391,29 @@ show_join(){
   echo "bash <(curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh) --join '$j'"
   echo
   echo "${c_b}If GitHub is blocked on the Iran server, run this here (on the Exit) instead:${c_0}"
-  echo "  khaymali-manager push root@IRAN_IP"
+  echo "  peyvand-manager push root@IRAN_IP"
   echo
 }
 # copy binary + scripts to the Iran server over SSH and run the join there
 push_to(){
   local dst="$1" j; j=$(conf_get exit JOIN); [ -z "$dst" ] && dst=$(ask "Iran server (user@ip, or user@ip via jump: -J root@JUMP)")
   [ -z "$j" ] && { err "set up the Exit first"; return 1; }
-  local files=("$BIN" /usr/local/bin/khaymali-manager); [ -x /usr/local/bin/khaymali-tui ] && files+=(/usr/local/bin/khaymali-tui)
+  local files=("$BIN" /usr/local/bin/peyvand-manager); [ -x /usr/local/bin/peyvand-tui ] && files+=(/usr/local/bin/peyvand-tui)
   # shellcheck disable=SC2086
   scp ${SSH_OPTS:-} "${files[@]}" "$dst:/usr/local/bin/" && \
-  ssh -t ${SSH_OPTS:-} "$dst" "chmod +x /usr/local/bin/khaymali*; khaymali-manager join '$j'"
+  ssh -t ${SSH_OPTS:-} "$dst" "chmod +x /usr/local/bin/peyvand*; peyvand-manager join '$j'"
 }
 
 # ---------- 2. ENTRY (Iran - Smart Auto-Setup: Live Test ALL 13 Methods -> AI -> Autopilot -> Telegram) ----------
-AUTO_PROBE_ENV="/tmp/khaymali-auto-probe.env"
-AUTO_PROBE_TXT="/tmp/khaymali-auto-probe.txt"
+AUTO_PROBE_ENV="/tmp/peyvand-auto-probe.env"
+AUTO_PROBE_TXT="/tmp/peyvand-auto-probe.txt"
 
 setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
-  mkdir -p "$ETC" /var/lib/khaymali; chmod 700 "$ETC"
+  mkdir -p "$ETC" /var/lib/peyvand; chmod 700 "$ETC"
   local code="${1:-}" mode="${2:-}" priv pub ep host main_p pk sni sec
   local sbsx_p zal_p shb_p sar_p udp_p sgr_p wss_p ws_p kt_p bs_z bs_p tg_spec opt_kern
   local sadaf_p nafas_p tufan_p peygham_p
+  local fnt_p spoof_p
   [ -z "$code" ] && code=$(ask "Paste Exit join code")
   join_check "$code" || return 1
   ep=$(qparam "$code" ep); pk=$(qparam "$code" pk); sni=$(qparam "$code" sni); sec=$(qparam "$code" sec)
@@ -350,14 +422,15 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   wss_p=$(qparam "$code" wss); ws_p=$(qparam "$code" ws); kt_p=$(qparam "$code" kt)
   sadaf_p=$(qparam "$code" sadaf); nafas_p=$(qparam "$code" nafas)
   tufan_p=$(qparam "$code" tufan); peygham_p=$(qparam "$code" peygham)
+  fnt_p=$(qparam "$code" fnt); spoof_p=$(qparam "$code" spoof)
   bs_z=$(qparam "$code" bz); bs_p=$(qparam "$code" bp)
   host="${ep%:*}"; main_p="${ep##*:}"
   valid_key "$pk" || { err "join code has no valid exit key"; return 1; }
   priv=$(qparam "$code" ek); pub=$(qparam "$code" epk)
-  if ! valid_key "$priv"; then read -r priv pub < <(keypair); warn "old-style code: on the Exit run  khaymali-manager allow $pub"; fi
+  if ! valid_key "$priv"; then read -r priv pub < <(keypair); warn "old-style code: on the Exit run  peyvand-manager allow $pub"; fi
 
   write_env entry "$priv" "active"
-  local socks_addr="${KHAYMALI_SOCKS:-127.0.0.1:1080}"
+  local socks_addr="${PEYVAND_SOCKS:-127.0.0.1:1080}"
   local exit_spec="$ep" rec_morph="off" rec_sbsx="wisp" rec_vg="on" probe_ok=0 best_c="tcp" fail_c="none" assess="direct"
 
   if [ -z "$mode" ] || [ "$(lc "$mode")" = direct ]; then
@@ -371,12 +444,14 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     [ -n "$nafas_p" ] && cand_args+=(--candidate "nafas://$host:$nafas_p")
     [ -n "$tufan_p" ] && cand_args+=(--candidate "tufan://$host:$tufan_p")
     [ -n "$peygham_p" ] && cand_args+=(--candidate "peygham://$host:$peygham_p")
+    [ -n "$fnt_p" ] && cand_args+=(--candidate "fnt://$host:$fnt_p")
+    [ -n "$spoof_p" ] && cand_args+=(--candidate "spoof://$host:$spoof_p")
 
-    # Optional Khaymali-Gost relay + advanced FRP relays already deployed on the remote host:
-    # KH_GOST_RELAY_ADDRS="kh-gost-relay-tls://HOST:443 kh-gost-relay-quic://HOST:443 ..."
-    if [ -n "${KH_GOST_RELAY_ADDRS:-}" ]; then
+    # Optional Peyvand-Gost relay + advanced FRP relays already deployed on the remote host:
+    # PEYVAND_GOST_RELAY_ADDRS="peyvand-gost-relay-tls://HOST:443 peyvand-gost-relay-quic://HOST:443 ..."
+    if [ -n "${PEYVAND_GOST_RELAY_ADDRS:-}" ]; then
       local kg
-      for kg in ${KH_GOST_RELAY_ADDRS//,/ }; do [ -n "$kg" ] && cand_args+=(--candidate "$kg"); done
+      for kg in ${PEYVAND_GOST_RELAY_ADDRS//,/ }; do [ -n "$kg" ] && cand_args+=(--candidate "$kg"); done
     fi
     if [ -n "${FRP_ADVANCED_ADDRS:-}" ]; then
       local fa
@@ -392,8 +467,8 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     echo "${c_b}=== Smart Auto-Setup: Live-Testing ALL Tunnel Methods -> Seeding AI & Autopilot ===${c_0}"
     local -a camo_args=()
     [ -n "$sec" ] && camo_args=(--camo-secret "$sec" --camo-sni "${sni:-www.microsoft.com}")
-    if KHAYMALI_KEY="$priv" "$BIN" auto-probe --exit-pub "$pk" "${camo_args[@]}" "${cand_args[@]}" \
-         --rounds 2 --timeout 6 --ap-state /var/lib/khaymali/autopilot.state \
+    if PEYVAND_KEY="$priv" "$BIN" auto-probe --exit-pub "$pk" "${camo_args[@]}" "${cand_args[@]}" \
+         --rounds 2 --timeout 6 --ap-state /var/lib/peyvand/autopilot.state \
          --out-env "$AUTO_PROBE_ENV" --out-txt "$AUTO_PROBE_TXT"; then
       if [ -f "$AUTO_PROBE_ENV" ]; then
         local AUTO_PROBE_OK_COUNT=0 BEST_EXIT_POOL="" BEST_PRIMARY_CARRIER="" BEST_FAILOVER_CARRIER=""
@@ -445,13 +520,13 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   fi
 
   if [ "$mode" = bridge ]; then
-    local bp ip bk bpk; bp=${KHAYMALI_BRIDGE_PORT:-4443}; ip=$(myip)
+    local bp ip bk bpk; bp=${PEYVAND_BRIDGE_PORT:-4443}; ip=$(myip)
     bk=$(qparam "$code" bk); bpk=$(qparam "$code" bpk)
     conf_set entry BRIDGE_LISTEN "0.0.0.0:$bp"
     valid_key "$bpk" && conf_set entry ALLOW_BRIDGE "$bpk"
     open_port "$bp/tcp"
     echo; echo "${c_b}Run this on the Bridge (an Iran server WITH international access):${c_0}"
-    echo "  khaymali-manager join-bridge 'khaymali://v1?ep=$ip:$bp&pk=$pub&x=$ep&xpk=$pk&sni=${sni}&sec=$sec&bk=$bk&bpk=$bpk'"
+    echo "  peyvand-manager join-bridge 'peyvand://v1?ep=$ip:$bp&pk=$pub&x=$ep&xpk=$pk&sni=${sni}&sec=$sec&bk=$bk&bpk=$bpk'"
     echo "  (second Bridge for failover: menu 8 -> n)"
   fi
 
@@ -466,7 +541,7 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     sleep 3
     status
     if [ -n "$tg_spec" ]; then
-      send_tg_note "[OK] Khaymali Auto-Setup complete
+      send_tg_note "[OK] Peyvand Auto-Setup complete
 - Primary winner: $best_c
 - Failover: $fail_c
 - Assessment: $assess
@@ -480,7 +555,7 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
 auto_optimize_entry(){
   has_role entry || { warn "Entry role not configured yet. Run Setup Wizard -> Auto-Setup Entry first."; return 1; }
   local key_hex pk sec sni cur_exit host bsz bst
-  key_hex=$(grep -E '^KHAYMALI_KEY=' "$ETC/entry.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)
+  key_hex=$(grep -E '^PEYVAND_KEY=' "$ETC/entry.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)
   pk=$(conf_get entry EXIT_PUB); sec=$(conf_get entry CAMO); sni=$(conf_get entry SNI)
   cur_exit=$(conf_get entry EXIT); bsz=$(conf_get entry BADSABA_ZONE); bst=$(conf_get entry BADSABA_TARGET)
   [ -n "$key_hex" ] && [ -n "$pk" ] || { err "missing Entry key or EXIT_PUB"; return 1; }
@@ -507,7 +582,9 @@ auto_optimize_entry(){
     "wss://$host:2053" \
     "ws://$host:2052" \
     "ktunnel://$host:2083" \
-    "udp://$host:4447"; do
+    "udp://$host:4447" \
+    "fnt://$host:2088" \
+    "spoof://$host:2089"; do
     seen=0
     for x in "${cands[@]}"; do [ "$x" = "$u" ] && seen=1 && break; done
     [ "$seen" = 0 ] && cands+=("$u")
@@ -518,9 +595,9 @@ auto_optimize_entry(){
     for x in "${cands[@]}"; do [ "$x" = "$bu" ] && seen=1 && break; done
     [ "$seen" = 0 ] && cands+=("$bu")
   fi
-  if [ -n "${KH_GOST_RELAY_ADDRS:-}" ]; then
+  if [ -n "${PEYVAND_GOST_RELAY_ADDRS:-}" ]; then
     local kg
-    for kg in ${KH_GOST_RELAY_ADDRS//,/ }; do [ -n "$kg" ] && cands+=("$kg"); done
+    for kg in ${PEYVAND_GOST_RELAY_ADDRS//,/ }; do [ -n "$kg" ] && cands+=("$kg"); done
   fi
   if [ -n "${FRP_ADVANCED_ADDRS:-}" ]; then
     local fa
@@ -534,8 +611,8 @@ auto_optimize_entry(){
   [ -n "$sec" ] && camo_args=(--camo-secret "$sec" --camo-sni "${sni:-www.microsoft.com}")
 
   echo "${c_b}=== Full Live Optimization: Testing ALL ${#cands[@]} Tunnel Methods -> Seeding AI & Autopilot ===${c_0}"
-  KHAYMALI_KEY="$key_hex" "$BIN" auto-probe --exit-pub "$pk" "${camo_args[@]}" "${cand_args[@]}" \
-    --rounds 2 --timeout 6 --ap-state /var/lib/khaymali/autopilot.state \
+  PEYVAND_KEY="$key_hex" "$BIN" auto-probe --exit-pub "$pk" "${camo_args[@]}" "${cand_args[@]}" \
+    --rounds 2 --timeout 6 --ap-state /var/lib/peyvand/autopilot.state \
     --out-env "$AUTO_PROBE_ENV" --out-txt "$AUTO_PROBE_TXT" || return 1
 
   [ -f "$AUTO_PROBE_ENV" ] || return 1
@@ -561,7 +638,7 @@ auto_optimize_entry(){
     tune
     apply_role entry
     sleep 2
-    send_tg_note "[OK] Khaymali Auto-Optimize complete
+    send_tg_note "[OK] Peyvand Auto-Optimize complete
 - New winner: $BEST_PRIMARY_CARRIER
 - Failover: $BEST_FAILOVER_CARRIER
 - Assessment: $NETWORK_ASSESSMENT
@@ -580,7 +657,7 @@ setup_bridge(){
   [ -z "$code" ] && code=$(ask "Paste Bridge join code")
   join_check "$code" || return 1
   priv=$(qparam "$code" bk); pub=$(qparam "$code" bpk)
-  if ! valid_key "$priv"; then read -r priv pub < <(keypair); warn "old-style code: run  khaymali-manager allow $pub  on the Entry AND the Exit"; fi
+  if ! valid_key "$priv"; then read -r priv pub < <(keypair); warn "old-style code: run  peyvand-manager allow $pub  on the Entry AND the Exit"; fi
   write_env bridge "$priv"
   : >"$ETC/bridge.conf"
   conf_set bridge ENTRY "$(qparam "$code" ep)"; conf_set bridge ENTRY_PUB "$(qparam "$code" pk)"
@@ -594,12 +671,12 @@ setup_bridge(){
 }
 
 # ---------- 4. STATUS ----------
-m(){ grep -E "^khaymali_$2 " <<<"$1" | awk '{print $2}' | head -1; }
+m(){ grep -E "^peyvand_$2 " <<<"$1" | awk '{print $2}' | head -1; }
 status(){
   local any=0 r
   for r in $(roles); do
     any=1; local M; M=$(curl -s -m 3 "127.0.0.1:$(metrics_port "$r")/metrics")
-    echo "${c_b}=== $r ===${c_0}  service: $(systemctl is-active "khaymali-$r" 2>/dev/null)   pubkey: $(conf_get "$r" PUB | cut -c1-16)..."
+    echo "${c_b}=== $r ===${c_0}  service: $(systemctl is-active "peyvand-$r" 2>/dev/null)   pubkey: $(conf_get "$r" PUB | cut -c1-16)..."
     if [ -z "$M" ]; then warn "metrics not reachable"; else
       printf "  links_ready %-6s streams %s active / %s total   link_fails %s\n" "$(m "$M" links_ready)" "$(m "$M" streams_active)" "$(m "$M" streams_total)" "$(m "$M" link_failures_total)"
       local dn up; dn=$(m "$M" bytes_down_total); up=$(m "$M" bytes_up_total); dn=${dn%.*}; up=${up%.*}
@@ -610,8 +687,8 @@ status(){
       local cr cnames=(clean blackout rst_dpi sni_block udp_drop pmtu_drop radio_fading throttle route_flap); cr=$(m "$M" censor_regime); cr=${cr%.*}
       printf "  censor regime %s   confidence %s%%   transitions %s   tg_alerts %s\n" "${cnames[${cr:-0}]:-?}" "$(m "$M" censor_confidence)" "$(m "$M" censor_transitions_total)" "$(m "$M" censor_alerts_sent_total)"
     fi
-    local sk; sk=$(journalctl -u "khaymali-$r" --since "-2min" --no-pager -o cat 2>/dev/null | grep -o 'timestamp skew [0-9]*s' | tail -1)
-    [ -n "$sk" ] && err "peer rejected because of clock: $sk -> run  khaymali-manager fix-clock  on BOTH servers"
+    local sk; sk=$(journalctl -u "peyvand-$r" --since "-2min" --no-pager -o cat 2>/dev/null | grep -o 'timestamp skew [0-9]*s' | tail -1)
+    [ -n "$sk" ] && err "peer rejected because of clock: $sk -> run  peyvand-manager fix-clock  on BOTH servers"
     [ "$r" = entry ] && echo "  exit ip via tunnel: $(curl -s -m 8 --socks5-hostname "$(conf_get entry SOCKS)" https://ifconfig.me || echo FAILED)"
   done
   clock_report
@@ -637,8 +714,8 @@ manage_keys(){
     n) [ "$r" = entry ] || { warn "only on the Entry (bridge mode)"; return; }
        local bpriv bpub; read -r bpriv bpub < <(keypair)
        conf_set entry ALLOW_BRIDGE "$(list_add "$(conf_get entry ALLOW_BRIDGE)" "$bpub")"; apply_role entry
-       echo "1) On the EXIT:       khaymali-manager allow $bpub"
-       echo "2) On the new Bridge: khaymali-manager join-bridge 'khaymali://v1?ep=$(myip):$(conf_get entry BRIDGE_LISTEN | cut -d: -f2)&pk=$(conf_get entry PUB)&x=$(conf_get entry EXIT)&xpk=$(conf_get entry EXIT_PUB)&sni=$(conf_get entry SNI)&sec=$(conf_get entry CAMO)&bk=$bpriv&bpk=$bpub'" ;;
+       echo "1) On the EXIT:       peyvand-manager allow $bpub"
+       echo "2) On the new Bridge: peyvand-manager join-bridge 'peyvand://v1?ep=$(myip):$(conf_get entry BRIDGE_LISTEN | cut -d: -f2)&pk=$(conf_get entry PUB)&x=$(conf_get entry EXIT)&xpk=$(conf_get entry EXIT_PUB)&sni=$(conf_get entry SNI)&sec=$(conf_get entry CAMO)&bk=$bpriv&bpk=$bpub'" ;;
   esac
 }
 allow_key(){ local r v k; k=$(lc "$(trim "$1")"); valid_key "$k" || { err "invalid key"; return 1; }
@@ -677,15 +754,15 @@ forwards(){
 }
 
 # ---------- misc ----------
-edit_cfg(){ local r; r=$(lc "$(ask "Role" "$(roles | head -1)")"); ${EDITOR:-nano} "$ETC/$r.conf"; apply_role "$r"; }
+edit_cfg(){ menu_role_config; }  # in-menu key editor; no external editor required
 interval_spec(){ case $(lc "$1") in 1hour|hourly) echo hourly;; 1day|daily) echo daily;; 1week|weekly) echo weekly;; *) return 1;; esac; }
 timers(){
   local r h; r=$(lc "$(ask "Role" "$(roles | head -1)")"); h=$(ask "Daily restart hour (empty = disable)" 4)
-  if [ -z "$h" ]; then systemctl disable --now "khaymali-restart-$r.timer" 2>/dev/null; rm -f "$UNIT/khaymali-restart-$r".*; ok "disabled"; return; fi
+  if [ -z "$h" ]; then systemctl disable --now "peyvand-restart-$r.timer" 2>/dev/null; rm -f "$UNIT/peyvand-restart-$r".*; ok "disabled"; return; fi
   [[ "$h" =~ ^[0-9]+$ ]] && [ "$h" -lt 24 ] || { err "hour 0-23"; return; }
-  printf '[Service]\nType=oneshot\nExecStart=/bin/systemctl restart khaymali-%s\n' "$r" >"$UNIT/khaymali-restart-$r.service"
-  printf '[Timer]\nOnCalendar=*-*-* %02d:00:00\n[Install]\nWantedBy=timers.target\n' "$h" >"$UNIT/khaymali-restart-$r.timer"
-  systemctl daemon-reload; systemctl enable --now "khaymali-restart-$r.timer" && ok "restart daily at $h:00"
+  printf '[Service]\nType=oneshot\nExecStart=/bin/systemctl restart peyvand-%s\n' "$r" >"$UNIT/peyvand-restart-$r.service"
+  printf '[Timer]\nOnCalendar=*-*-* %02d:00:00\n[Install]\nWantedBy=timers.target\n' "$h" >"$UNIT/peyvand-restart-$r.timer"
+  systemctl daemon-reload; systemctl enable --now "peyvand-restart-$r.timer" && ok "restart daily at $h:00"
 }
 tune_pairs(){ cat <<'EOF'
 net.core.default_qdisc=fq
@@ -702,11 +779,11 @@ net.ipv4.ip_local_port_range=10240 65535
 fs.file-max=2097152
 EOF
 }
-tune(){ tune_pairs | sed 's/=/ = /' >/etc/sysctl.d/99-khaymali.conf; modprobe tcp_bbr 2>/dev/null
-  grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || sed -i '/congestion_control/d' /etc/sysctl.d/99-khaymali.conf
+tune(){ tune_pairs | sed 's/=/ = /' >/etc/sysctl.d/99-peyvand.conf; modprobe tcp_bbr 2>/dev/null
+  grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || sed -i '/congestion_control/d' /etc/sysctl.d/99-peyvand.conf
   sysctl --system >/dev/null 2>&1; ok "tuning applied: $(sysctl -n net.ipv4.tcp_congestion_control)"; }
-tune_revert(){ rm -f /etc/sysctl.d/99-khaymali.conf; sysctl -w net.ipv4.tcp_congestion_control=cubic >/dev/null 2>&1; sysctl --system >/dev/null 2>&1; ok "tuning reverted"; }
-backup_conf(){ mkdir -p "$BK"; local f="$BK/khaymali-conf-$(date +%Y%m%d-%H%M%S).tar.gz"
+tune_revert(){ rm -f /etc/sysctl.d/99-peyvand.conf; sysctl -w net.ipv4.tcp_congestion_control=cubic >/dev/null 2>&1; sysctl --system >/dev/null 2>&1; ok "tuning reverted"; }
+backup_conf(){ mkdir -p "$BK"; local f="$BK/peyvand-conf-$(date +%Y%m%d-%H%M%S).tar.gz"
   tar -czf "$f" -C "$(dirname "$ETC")" "$(basename "$ETC")" 2>/dev/null && chmod 600 "$f" && { [ "${1:-}" = quiet ] || ok "backup: $f (contains private keys!)"; }; }
 backup(){ backup_conf "$@"; }
 restore(){ local f=${1:-}; [ -z "$f" ] && { ls -1 "$BK" 2>/dev/null; f=$(ask "File" "$(ls -1t "$BK"/*.tar.gz 2>/dev/null | head -1)"); }
@@ -718,26 +795,26 @@ restore(){ local f=${1:-}; [ -z "$f" ] && { ls -1 "$BK" 2>/dev/null; f=$(ask "Fi
   tar -xzf "$f" -C "$(dirname "$ETC")" && for r in $(roles); do apply_role "$r"; done; }
 cleanup(){ journalctl --vacuum-size=100M >/dev/null 2>&1; ls -1t "$BK"/*.tar.gz 2>/dev/null | tail -n +6 | xargs -r rm -f; ok "logs vacuumed to 100M, old backups pruned"; df -h / | tail -1; }
 update(){
-  local v; v=${KHAYMALI_VERSION:-$(ask "Version tag (latest ignores pre-releases)" latest)}
-  KHAYMALI_NO_MENU=1 KHAYMALI_VERSION=$v bash <(curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install.sh") || { err "update failed (GitHub blocked? use  khaymali-manager push  from the Exit)"; return 1; }
+  local v; v=${PEYVAND_VERSION:-$(ask "Version tag (latest ignores pre-releases)" latest)}
+  PEYVAND_NO_MENU=1 PEYVAND_VERSION=$v bash <(curl -fsSL "https://raw.githubusercontent.com/$REPO/main/install.sh") || { err "update failed (GitHub blocked? use  peyvand-manager push  from the Exit)"; return 1; }
   update_manager; for r in $(roles); do apply_role "$r"; done; ok "updated: $("$BIN" version)"
 }
-update_manager(){ local f; for f in khaymali-manager khaymali-tui; do
+update_manager(){ local f; for f in peyvand-manager peyvand-tui; do
   curl -fsSL "https://raw.githubusercontent.com/$REPO/main/scripts/$f" -o "/tmp/$f" || continue
-  if [ $f = khaymali-manager ]; then bash -n /tmp/$f || continue; fi
+  if [ $f = peyvand-manager ]; then bash -n /tmp/$f || continue; fi
   sed -i 's/\r$//' "/tmp/$f"; install -m755 "/tmp/$f" "/usr/local/bin/$f" && ok "$f updated"; done; }
-logs(){ local r; r=$(roles | head -1); [ "$(roles | wc -l)" -gt 1 ] && r=$(lc "$(ask "Role" "$r")"); journalctl -u "khaymali-$r" -n 60 --no-pager -o cat; }
-svc(){ local r; r=$(lc "$(ask "Role" "$(roles | head -1)")"); systemctl "$1" "khaymali-$r" && ok "$1 khaymali-$r"; }
-uninstall(){ [ "$(ask 'Type YES to remove all khaymali services and config')" = YES ] || return
-  backup; for r in exit entry bridge; do systemctl disable --now "khaymali-$r" 2>/dev/null; rm -f "$UNIT/khaymali-$r.service"; done
-  rm -f /etc/cron.d/khaymali-ktime /usr/local/bin/ktime; rm -rf "$ETC"; systemctl daemon-reload; ok "removed (binary kept at $BIN, backup in $BK)"; }
+logs(){ local r; r=$(roles | head -1); [ "$(roles | wc -l)" -gt 1 ] && r=$(lc "$(ask "Role" "$r")"); journalctl -u "peyvand-$r" -n 60 --no-pager -o cat; }
+svc(){ local r; r=$(lc "$(ask "Role" "$(roles | head -1)")"); systemctl "$1" "peyvand-$r" && ok "$1 peyvand-$r"; }
+uninstall(){ [ "$(ask 'Type YES to remove all peyvand services and config')" = YES ] || return
+  backup; for r in exit entry bridge; do systemctl disable --now "peyvand-$r" 2>/dev/null; rm -f "$UNIT/peyvand-$r.service"; done
+  rm -f /etc/cron.d/peyvand-ktime /usr/local/bin/ktime; rm -rf "$ETC"; systemctl daemon-reload; ok "removed (binary kept at $BIN, backup in $BK)"; }
 
 # ---------- Pro UI & Menus (v0.30.0 - Double-Line Frame + Dual-Panel, ASCII source) ----------
 c_d=$'\e[2m'; c_w=$'\e[1;97m'; c_R=$'\e[1;31m'; c_bgR=$'\e[1;97;41m'; c_bgG=$'\e[1;30;42m'
 [ -t 1 ] || { c_d=; c_w=; c_R=; c_bgR=; c_bgG=; }
 
 # Double-line outer frame & thin inner connectors via ANSI-C UTF-8 hex (keeps script pure ASCII)
-if [ "${KHAYMALI_ASCII:-0}" = 1 ]; then
+if [ "${PEYVAND_ASCII:-0}" = 1 ]; then
   B_TL="+"; B_TR="+"; B_BL="+"; B_BR="+"; B_H="="; B_V="|"
   B_ML="+"; B_MR="+"; B_TM="+"; B_BM="+"; B_X="+"
   S_H="-"; S_V="|"; S_ML="+"; S_MR="+"; S_TM="+"; S_BM="+"; S_MJ="+"; S_SQ="#"; S_BAR="|"
@@ -806,9 +883,9 @@ box_split_row(){
     "${c_d}" "$B_V" "${c_0}"
 }
 
-# Talk directly to Khaymali Unix control socket via python3 (no socat required)
+# Talk directly to Peyvand Unix control socket via python3 (no socat required)
 ctl_rpc(){
-  local sock="${1:-/run/khaymali/entry.sock}" method="${2:-status}"
+  local sock="${1:-/run/peyvand/entry.sock}" method="${2:-status}"
   [ -S "$sock" ] || { echo '{"ok":false,"error":"control socket not found"}'; return 1; }
   python3 - "$sock" "$method" <<'PY'
 import json, socket, sys
@@ -834,7 +911,7 @@ finally:
 PY
 }
 
-svc_badge(){ local st; st=$(systemctl is-active "khaymali-$1" 2>/dev/null)
+svc_badge(){ local st; st=$(systemctl is-active "peyvand-$1" 2>/dev/null)
   case $st in active) echo "${c_g}[ON]${c_0}";; failed) echo "${c_R}[FAIL]${c_0}";; *) echo "${c_d}[OFF]${c_0}";; esac; }
 
 # Cache live metrics snapshot once per screen render so header & right pane stay fast
@@ -891,7 +968,7 @@ header(){
   [ -z "$line" ] && line=" ${c_y}none${c_0}"
 
   box_top "$SUB_W"
-  box_row "$SUB_W" "$(printf " %s%s%s %sKHAYMALI PRO v%s%s   %st.me/nullroutedev%s   %s" "${c_R}" "$S_SQ" "${c_0}" "${c_w}" "$VERSION_MGR" "${c_0}" "${c_d}" "${c_0}" "$badge")"
+  box_row "$SUB_W" "$(printf " %s%s%s %sPEYVAND PRO v%s%s   %st.me/nullroutedev%s   %s" "${c_R}" "$S_SQ" "${c_0}" "${c_w}" "$VERSION_MGR" "${c_0}" "${c_d}" "${c_0}" "$badge")"
   box_row "$SUB_W" "$(printf " %sbin:%s %-17s %sroles:%s%s" "${c_d}" "${c_0}" "${v:-?}" "${c_d}" "${c_0}" "$line")"
   if has_role entry; then
     local ex sp pol pd st pr ap tg
@@ -956,6 +1033,7 @@ render_main_menu(){
   fi
 
   local ex_s="-" sp_s="wisp" pol_s="parity" pd_s="off" st_s="off" pr_s="off" ap_s="off" tg_s="off"
+  local result_s="${LAST_RESULT:-no operation yet}"
   if has_role entry; then
     ex_s=$(conf_get entry EXIT); [ -z "$ex_s" ] && ex_s="-"
     sp_s=$(conf_get entry SBSX_PROFILE); sp_s=${sp_s:-wisp}
@@ -974,23 +1052,26 @@ render_main_menu(){
     local lw=59 rw=54 full=114
     box_split_top "$lw" "$rw"
     box_split_row "$lw" "$rw" \
-      "${c_R}     __ __ __                            ___${c_0}" \
+      "${c_R}  P E Y V A N D   -   Peyvand Tunnel${c_0}" \
       "$(printf " %s%s%s %sSYSTEM & LIVE NODE%s" "${c_R}" "$S_SQ" "${c_0}" "${c_w}" "${c_0}")"
     box_split_row "$lw" "$rw" \
-      "${c_R}    / //_// /_  ____ ___  ______ ___  __/ (_)${c_0}" \
+      "${c_d}  adaptive censorship-resistant tunnel${c_0}" \
       "$(printf " %sbin%s    %-17s %shost%s  %s" "${c_d}" "${c_0}" "${v:-?}" "${c_d}" "${c_0}" "${host_s:0:19}")"
     box_split_row "$lw" "$rw" \
-      "${c_R}   / ,<  / __ \\/ __ \`/ / / / __ \`__ \\/ / / /${c_0}" \
+      "${c_d}  full carrier matrix + autopilot${c_0}" \
       "$(printf " %sroles%s %s" "${c_d}" "${c_0}" "$roles_s")"
     box_split_row "$lw" "$rw" \
-      "${c_R}  / /| |/ / / / /_/ / /_/ / / / / / / / / /${c_0}" \
+      "${c_d}  connection test + self-healing core${c_0}" \
       "$(printf " %snet%s    %s    %spre%s=%s" "${c_d}" "${c_0}" "$badge" "${c_d}" "${c_0}" "$([ "$prewarm" -ge 1 ] && echo ON || echo off)")"
     box_split_row "$lw" "$rw" \
-      "${c_R} /_/ |_/_/ /_/\\__,_/\\__, /_/ /_/ /_/_/_/_/${c_0}" \
-      "$(printf " %sexit%s   %s" "${c_d}" "${c_0}" "${ex_s:0:42}")"
+      "${c_d}  https://github.com/DevSorena/peyvand${c_0}" \
+      "$(printf " %stunnel%s %s" "${c_d}" "${c_0}" "${ex_s:0:42}")"
     box_split_row "$lw" "$rw" \
-      "$(printf "  %sKhaymali v%s   |   %s%s" "${c_d}" "$VERSION_MGR" "$TG_CHAN" "${c_0}")" \
+      "$(printf "  %sPeyvand v%s   |   %s%s" "${c_d}" "$VERSION_MGR" "$TG_CHAN" "${c_0}")" \
       "$(printf " %score%s   sbsx=%s/%s  pad=%s  ap=%s  tg=%s" "${c_d}" "${c_0}" "$sp_s" "$pol_s" "$pd_s" "$ap_s" "$tg_s")"
+    box_split_row "$lw" "$rw" \
+      "$(printf " %sresult%s %s" "${c_d}" "${c_0}" "${result_s:0:48}")" \
+      "$(printf " %smode%s   %s" "${c_d}" "${c_0}" "$(conf_get entry MODE 2>/dev/null || echo direct)")"
 
     printf " %s%s%s%s%s%s%s\n" "${c_d}" "$B_ML" "$(rep_ch "$B_H" "$lw")" "$B_X" "$(rep_ch "$B_H" "$rw")" "$B_MR" "${c_0}"
 
@@ -1009,7 +1090,7 @@ render_main_menu(){
       "$(printf " %slinks%s     %-4s %sstreams%s %-4s  %stg-alerts%s %s" "${c_d}" "${c_0}" "$links" "${c_d}" "${c_0}" "$strms" "${c_d}" "${c_0}" "$tg_tot")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(m_row 3 '2-Server Conn Test' 'all 23 tunnels + wartime')" \
+      "$(m_row 3 '2-Server Conn Test' 'all registered tunnels + wartime')" \
       "$(printf " %straffic%s   dn %s MB  /  up %s MB" "${c_d}" "${c_0}" "$dn_mb" "$up_mb")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
@@ -1033,7 +1114,7 @@ render_main_menu(){
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 7 'Intel & Autopilot v5' 'MORPH, spare, tactical')" \
-      "$(printf " %sLTM L3%s    kmlight  gre  ipip  sit  6to4  wg" "${c_R}" "${c_0}")"
+      "$(printf " %sLTM L3%s    peyvand_light  gre  ipip  sit  6to4  wg" "${c_R}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 8 'Linux Tunnel Mgr (LTM)' 'GRE/VXLAN/L2TP/Light/QoS')" \
@@ -1052,11 +1133,15 @@ render_main_menu(){
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 10 'Service, Keys & Ports' 'systemd, keys, forwards')" \
-      "$(printf " %scli%s   khaymali-manager conntest | ltm | sbsx" "${c_d}" "${c_0}")"
+      "$(printf " %scli%s   peyvand-manager conntest | ltm | sbsx" "${c_d}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 11 'Optimize & Backup' 'BBR, clock, backup, wipe')" \
-      "$(printf " %stui%s   khaymali-tui [--tab autopilot|test]" "${c_d}" "${c_0}")"
+      "$(printf " %stui%s   peyvand-tui [--tab autopilot|test]" "${c_d}" "${c_0}")"
+    box_split_row "$lw" "$rw" "" ""
+    box_split_row "$lw" "$rw" \
+      "$(m_row 12 'Complete Feature Console' 'every carrier, engine, knob, CLI')" \
+      "$(printf " %sall%s   transports + pool + autopilot + relays + config" "${c_d}" "${c_0}")"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
       "$(m_row 0 'Exit' '')" \
@@ -1072,7 +1157,7 @@ render_main_menu(){
     section "QUICK START & LIVE VIEW"
     item 1 "Setup Wizard"           "exit (kharej) / entry (iran) / bridge"
     item 2 "Live Dashboard (TUI)"   "BackPack-style graphs, forensics, tabs"
-    item 3 "2-Server Conn Test"     "all 23 tunnels, wartime/DNS, auto-setup"
+    item 3 "2-Server Conn Test"     "all registered tunnels, wartime/DNS, auto-setup"
     item 4 "Protocol Catalog"       "LTM + 40 Omega direct & wave carriers"
     section "RADIO, KERNEL LTM & INTELLIGENCE"
     item 5 "Radio, Wave & MORPH"    "SBS-X, MORPH, FHSS, CHIRP, BARAN, KAVIR"
@@ -1083,8 +1168,11 @@ render_main_menu(){
     section "OPERATIONS"
     item 10 "Service, Keys & Ports" "start/stop, logs, keys, port forwards"
     item 11 "Optimize & Backup"     "BBR/fq, clock, backup, update, wipe"
+    item 12 "Complete Feature Console" "every carrier, engine, knob, CLI"
     item 0 "Exit"                   ""
     box_row "$SUB_W" ""
+    box_row "$SUB_W" "$(printf " %stunnel%s %s" "${c_d}" "${c_0}" "${ex_s:0:60}")"
+    box_row "$SUB_W" "$(printf " %sresult%s %s" "${c_d}" "${c_0}" "${result_s:0:56}")"
     box_mid "$SUB_W"
     box_row "$SUB_W" "$(printf " %skeys:%s e=exit i=iran l=ltm s=sbsx f=filter c=catalog t=tui   %st.me/nullroutedev%s" "${c_w}" "${c_0}" "${c_d}" "${c_0}")"
     footer
@@ -1142,7 +1230,7 @@ show_catalog(){
       " ${c_R}OBSERVABILITY, QOS & SECURITY . 6${c_0}"
     box_split_row "$lw" "$rw" "" ""
     box_split_row "$lw" "$rw" \
-      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "kmlight:2096" "${c_0}" "gre" "ipip" "sit (6in4)")" \
+      "$(printf " %s%-14s%s %-13s %-11s %s" "${c_w}" "peyvand_light:2096" "${c_0}" "gre" "ipip" "sit (6in4)")" \
       "$(printf " %-15s %-15s %s" "cake / htb" "iperf3-bench" "grafana-8pan")"
     box_split_row "$lw" "$rw" \
       "$(printf " %-14s %-13s %-11s %s" "gretap (L2)" "vxlan:4789" "geneve:6081" "l2tpv3:5000")" \
@@ -1174,7 +1262,7 @@ show_catalog(){
     box_row "$w" ""
     box_row "$w" " ${c_R}LINUX TUNNEL MANAGER (LTM L3 + L2) . 11${c_0}"
     box_row "$w" ""
-    box_row "$w" "$(printf " %s%-17s%s %-17s %-16s %s" "${c_w}" "kmlight:2096" "${c_0}" "gre" "ipip" "sit (6in4)")"
+    box_row "$w" "$(printf " %s%-17s%s %-17s %-16s %s" "${c_w}" "peyvand_light:2096" "${c_0}" "gre" "ipip" "sit (6in4)")"
     box_row "$w" "$(printf " %-17s %-17s %-16s %s" "gretap (L2)" "vxlan:4789" "geneve:6081" "l2tpv3:5000")"
     box_row "$w" "$(printf " %-17s %-17s %-16s %s" "wireguard" "tun-l3" "6to4" "4in6")"
     box_row "$w" ""
@@ -1199,8 +1287,8 @@ show_catalog(){
 }
 
 # ---------- 2-Server Paired Multi-Protocol Connection Test & Smart Auto-Setup ----------
-PAIR_ENV="/tmp/khaymali-pair-best.env"
-PAIR_TXT="/tmp/khaymali-pair-last.txt"
+PAIR_ENV="/tmp/peyvand-pair-best.env"
+PAIR_TXT="/tmp/peyvand-pair-last.txt"
 
 conntest_start_server(){
   header "2-Server Connection Test -- Start Responder"
@@ -1273,13 +1361,20 @@ conntest_apply_best(){
       sangar)                     echo "sangar://$h:8443" ;;
       badsaba)                    [ -n "$zone" ] && echo "badsaba://${dtarget:-$h:53}/$zone" || echo "auto://$h:$pt" ;;
       sbsx|sbsx+morph|sbsx-pmtu)  echo "sbsx://$h:$pt" ;;
-      fnt)                        echo "fnt://$h:4444" ;;
+      sadaf)                      echo "sadaf://$h:2084" ;;
+      nafas)                      echo "nafas://$h:2085" ;;
+      tufan)                      echo "tufan://$h:2086" ;;
+      peygham)                    echo "peygham://$h:2087" ;;
+      fnt)                        echo "fnt://$h:2088" ;;
+      spoof)                      echo "spoof://$h:2089" ;;
       ktunnel)                    echo "ktunnel://$h:2083" ;;
       udp)                        echo "udp://$h:4447" ;;
       wss)                        echo "wss://$h:2053" ;;
       ws)                         echo "ws://$h:2052" ;;
       ssh)                        echo "ssh://$h:22" ;;
       tcp|tcp+camo)               echo "auto://$h:$pt" ;;
+      peyvand-gost-relay-*)       echo "$proto://$h:443" ;;
+      frp-*)                      echo "$proto://$h:443" ;;
       *)                          echo "auto://$h:$pt" ;;
     esac
   }
@@ -1316,12 +1411,12 @@ conntest_apply_best(){
 conntest_join_peer(){
   local raw="${1:-}" mode="${2:-full}"
   if [ -z "$raw" ]; then
-    echo "  Paste the khpair:// link (or the full command) printed on the OTHER server:"
+    echo "  Paste the peyvand-pair:// link (or the full command) printed on the OTHER server:"
     raw=$(ask "Pairing link" "")
   fi
   [ -n "$raw" ] || { warn "No pairing link provided"; return 1; }
   local uri
-  uri=$(printf '%s\n' "$raw" | tr -d "\"'" | grep -oE 'khpair://[^[:space:]]+' | head -n1 || true)
+  uri=$(printf '%s\n' "$raw" | tr -d "\"'" | grep -oE 'peyvand-pair://[^[:space:]]+' | head -n1 || true)
   [ -n "$uri" ] || uri="$raw"
   "$BIN" pair-test client "$uri" --mode "$mode" --out-env "$PAIR_ENV" --out-txt "$PAIR_TXT" || return 1
   echo
@@ -1343,16 +1438,16 @@ cli_conntest(){
   esac
 }
 
-menu_conntest(){ while true; do header "2-Server Full-Matrix Connection Test (All 23 Protocols + Wartime)"
+menu_conntest(){ while true; do header "2-Server Full-Matrix Connection Test (All Registered Protocols + Wartime)"
   section "TWO-SERVER FULL MATRIX (DAILY + ANTI-DPI + WARTIME/DNS)"
   item 1 "Start Responder"        "on Kharej/Server A -> get 1-line link"
-  item 2 "Full Matrix (All 23)"   "test every single tunnel + speed + PMTU"
+  item 2 "Full Matrix (All)"      "test every single tunnel + speed + PMTU + stability"
   item 3 "Wartime / DNS Sweep"    "test blackout/DNS survivors (badsaba..)"
-  item 4 "Quick Matrix Check"     "fast sweep across all 23 protocols"
+  item 4 "Quick Matrix Check"     "fast sweep across all registered protocols"
   item 5 "1-Click Auto-Setup"     "apply Daily / Anti-DPI / Wartime winner"
   item 6 "View Last Scoreboard"   "show full matrix & wartime verdict"
   section "AUTO-OPTIMIZE & LOCAL HEALTH"
-  item 7 "Auto-Optimize Entry"    "live-test all 13 Exit tunnels + AI"
+  item 7 "Auto-Optimize Entry"    "live-test all available Exit tunnels + AI"
   item 8 "Status & Doctor"        "service links, clock, DNS, firewall"
   item 9 "Local Omega Core Bench" "BARAN/FNT/KAVIR/SIMORGH/MORPH/RADIO"
   item 0 "Back"                   ""
@@ -1372,9 +1467,9 @@ menu_conntest(){ while true; do header "2-Server Full-Matrix Connection Test (Al
 
 menu_setup(){ while true; do header "Setup Wizard"
   section "INSTALL A ROLE ON THIS SERVER"
-  item 1 "Auto-Setup Exit"     "Kharej: ALL 11 listeners + join code"
-  item 2 "Auto-Setup Entry"    "Iran: live-test ALL -> Best + AI + AP"
-  item 3 "Auto-Optimize Entry" "re-test ALL 13 methods -> retrain AI"
+  item 1 "Auto-Setup Exit"     "Kharej: ALL multi-carrier listeners + join code"
+  item 2 "Auto-Setup Entry"    "Iran: test ALL available -> Best + AI + Autopilot"
+  item 3 "Auto-Optimize Entry" "re-test ALL available methods -> retrain AI"
   item 4 "Setup Bridge"        "Iran relay with international access"
   item 5 "Show Join Code"      "print one-line Iran install command"
   item 6 "Push to Iran (SSH)"  "copy binary + scripts over SSH"
@@ -1401,9 +1496,9 @@ menu_manage(){ while true; do header "Service, Keys & Ports"
   footer
   case $(choice "[0-9]") in
     1) status;;
-    2) if command -v khaymali-tui >/dev/null; then khaymali-tui; else warn "khaymali-tui not installed"; fi;;
+    2) if command -v peyvand-tui >/dev/null; then peyvand-tui; else warn "peyvand-tui not installed"; fi;;
     3) logs;;
-    4) r=$(role_pick) && journalctl -u "khaymali-$r" -f -o cat;;
+    4) r=$(role_pick) && journalctl -u "peyvand-$r" -f -o cat;;
     5) svc restart;;
     6) svc stop;;
     7) manage_keys;;
@@ -1415,15 +1510,15 @@ menu_manage(){ while true; do header "Service, Keys & Ports"
 menu_tgbot(){
   local role="" tok admin sock unit s def_px="" px
   if [ "$(roles | wc -l)" = 0 ]; then
-    s=$(ls /run/khaymali/*.sock 2>/dev/null | head -1)
+    s=$(ls /run/peyvand/*.sock 2>/dev/null | head -1)
     warn "no exit/entry/bridge config in $ETC; using control socket"
-    sock=$(ask "Control socket path" "${s:-/run/khaymali/entry.sock}")
+    sock=$(ask "Control socket path" "${s:-/run/peyvand/entry.sock}")
     [ -n "$sock" ] || { warn "control socket required"; return 1; }
   else
     role=$(role_pick) || return 1
     [ -n "$role" ] || { warn "no role selected"; return 1; }
     has_role "$role" || { warn "unknown role: $role"; return 1; }
-    sock="/run/khaymali/$role.sock"
+    sock="/run/peyvand/$role.sock"
   fi
   header "Telegram Control Bot"
   box_row "$SUB_W" "1) Get token from @BotFather (/newbot)"
@@ -1439,20 +1534,20 @@ menu_tgbot(){
   has_role entry && def_px="socks5h://$(conf_get entry SOCKS)"
   px=$(ask "Proxy URL for Telegram API (empty=direct)" "$def_px")
 
-  unit="$UNIT/khaymali-tgbot.service"
+  unit="$UNIT/peyvand-tgbot.service"
   mkdir -p "$ETC"
   umask 077
   cat >"$ETC/tgbot.env" <<ENVEOF
-KHAYMALI_TGBOT_TOKEN=$tok
-KHAYMALI_TGBOT_ADMIN=$admin
-KHAYMALI_TG_PROXY=$px
+PEYVAND_TGBOT_TOKEN=$tok
+PEYVAND_TGBOT_ADMIN=$admin
+PEYVAND_TG_PROXY=$px
 ENVEOF
   cat >"$unit" <<UNITEOF
 [Unit]
-Description=Khaymali Telegram bot (managed by khaymali-manager)
-After=network-online.target ${role:+khaymali-$role.service}
+Description=Peyvand Telegram bot (managed by peyvand-manager)
+After=network-online.target ${role:+peyvand-$role.service}
 Wants=network-online.target
-${role:+BindsTo=khaymali-$role.service}
+${role:+BindsTo=peyvand-$role.service}
 StartLimitIntervalSec=0
 
 [Service]
@@ -1466,20 +1561,20 @@ NoNewPrivileges=yes
 WantedBy=multi-user.target
 UNITEOF
   systemctl daemon-reload
-  systemctl enable --now khaymali-tgbot
+  systemctl enable --now peyvand-tgbot
   sleep 2
-  if systemctl is-active --quiet khaymali-tgbot; then
+  if systemctl is-active --quiet peyvand-tgbot; then
     ok "Telegram bot running (try /censor, /intel, /sbsx, /status)"
   else
-    err "khaymali-tgbot failed. See: journalctl -u khaymali-tgbot -n 30"
+    err "peyvand-tgbot failed. See: journalctl -u peyvand-tgbot -n 30"
     return 1
   fi
 }
 
 show_censor_live(){
-  local sock="/run/khaymali/entry.sock"
-  [ -S "$sock" ] || sock=$(ls /run/khaymali/*.sock 2>/dev/null | head -1)
-  [ -S "${sock:-}" ] || { warn "no live control socket found under /run/khaymali/"; return 1; }
+  local sock="/run/peyvand/entry.sock"
+  [ -S "$sock" ] || sock=$(ls /run/peyvand/*.sock 2>/dev/null | head -1)
+  [ -S "${sock:-}" ] || { warn "no live control socket found under /run/peyvand/"; return 1; }
   local cj sj
   cj=$(ctl_rpc "$sock" "censor.status")
   sj=$(ctl_rpc "$sock" "sbsx.status")
@@ -1520,7 +1615,7 @@ menu_forensics(){ while true; do header "Forensics & Telegram Alerts"
   footer
   case $(choice "[0-5]") in
     1) show_censor_live ;;
-    2) if command -v khaymali-tui >/dev/null; then khaymali-tui --tab forensics; else warn "khaymali-tui not installed"; fi ;;
+    2) if command -v peyvand-tui >/dev/null; then peyvand-tui --tab forensics; else warn "peyvand-tui not installed"; fi ;;
     3) has_role entry || { warn "instant alerts live on Entry role"; pause; continue; }
        local tg px def_px="socks5h://$(conf_get entry SOCKS)"
        tg=$(ask "Telegram BOT_TOKEN:CHAT_ID (blank=disable)" "$(conf_get entry ALERT_TELEGRAM)")
@@ -1551,7 +1646,7 @@ menu_intel(){ while true; do header "Intelligence, Stealth & Bootstrap"
   item 10 "Autopilot v5 Status"   "win-rates, 6h blocks, heals & bandit"
   section "VANGUARD, SENTINEL & WARTIME DNS (v0.41)"
   item 11 "Vanguard / Omega Live" "6-regime FSM, 6D contextual learner, Sentinel"
-  item 12 "Toggle Brownout/Rotate""opt-in voluntary failover on throttle/burn"
+  item 12 "Toggle Brownout/Rotate" "opt-in voluntary failover on throttle/burn"
   item 13 "Wartime DNS Survival"  "configure BADSABA DNS + Autopilot blackout"
   item 0 "Back"                   ""
   footer
@@ -1684,7 +1779,7 @@ menu_sbsx(){ while true; do header "SBS-X & Vanguard Carriers (ZALZAL / SHABNAM 
          local M; M=$(curl -s -m 3 "127.0.0.1:$(metrics_port "$r")/metrics")
          if [ -z "$M" ]; then warn "[$r] metrics not reachable"; else
            echo "${c_w}[$r]${c_0} active=$(m "$M" sbsx_sessions_active) rs_fec=$(m "$M" sbsx_fec_recovered_total) cross=$(m "$M" sbsx_cross_path_shards_total) roam=$(m "$M" sbsx_roam_events_total) replay=$(m "$M" sbsx_replay_dropped_total)"
-           grep '^khaymali_transport_rank_' <<<"$M" | sed 's/^/  /'
+           grep '^peyvand_transport_rank_' <<<"$M" | sed 's/^/  /'
          fi
        done ;;
     7) "$BIN" transports || true ;;
@@ -1716,7 +1811,7 @@ menu_optimize(){ while true; do header "Optimize, Backup & Update"
   item 5 "Backup Now"             "all roles + keys in one archive"
   item 6 "Restore Backup"         "pick archive, re-apply roles"
   item 7 "Disk Cleanup"           "vacuum logs, keep 5 newest backups"
-  item 8 "Update Khaymali"        "latest GitHub release + re-apply"
+  item 8 "Update Peyvand"        "latest GitHub release + re-apply"
   item 9 "Uninstall"              "remove services (backup kept)"
   item 0 "Back"                   ""
   footer
@@ -1726,10 +1821,10 @@ menu_optimize(){ while true; do header "Optimize, Backup & Update"
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
-ltm_dir(){ echo "${KHAYMALI_LTM_DIR:-/etc/khaymali/tunnels}"; }
+ltm_dir(){ echo "${PEYVAND_LTM_DIR:-/etc/peyvand/tunnels}"; }
 ltm_tunnels_json(){ echo "$(ltm_dir)/tunnels.json"; }
-kmlight_dir(){ echo "${KHAYMALI_LIGHT_DIR:-/etc/khaymali-light}"; }
-kmlight_cfg(){ echo "$(kmlight_dir)/config.json"; }
+peyvand_light_dir(){ echo "${PEYVAND_LIGHT_DIR:-/etc/peyvand-light}"; }
+peyvand_light_cfg(){ echo "$(peyvand_light_dir)/config.json"; }
 
 ltm_list_saved(){
   local f; f=$(ltm_tunnels_json)
@@ -1769,14 +1864,14 @@ ltm_create_tunnel(){
   footer
   echo
   local proto remote local_ip my_ip peer_ip mtu dev port="null"
-  proto=$(lc "$(ask "Protocol [gre|ipip|gretap|vxlan|geneve|sit|l2tp|wireguard]" "gre")")
+  proto=$(lc "$(ask "Protocol [gre|ipip|gretap|vxlan|geneve|sit|l2tp|wireguard|peyvand_light]" "gre")")
   case "$proto" in
     gre|ipip|gretap|sit) port="null" ;;
     vxlan) port="4789" ;;
     geneve) port="6081" ;;
     l2tp) port="5000" ;;
     wireguard) port="51820" ;;
-    kmlight) ltm_light_setup; return $? ;;
+    peyvand_light) ltm_light_setup; return $? ;;
     *) warn "unsupported protocol: $proto"; return 1 ;;
   esac
   if [ "$proto" != "wireguard" ]; then
@@ -1829,7 +1924,7 @@ PY
 }
 
 ltm_light_setup(){
-  header "Khaymali Light Setup (Stamped-UDP TUN)"
+  header "Peyvand Light Setup (Stamped-UDP TUN)"
   box_thin "$SUB_W"
   box_row "$SUB_W" "$(printf "%sFast encrypted L3 TUN over UDP (default port 2096, mode 0600)%s" "${c_d}" "${c_0}")"
   footer
@@ -1842,7 +1937,7 @@ ltm_light_setup(){
     secret=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
   fi
   [ "${#secret}" -ge 8 ] || { warn "secret must be at least 8 characters"; return 1; }
-  tun_name=$(ask "TUN interface name" "kmlight0")
+  tun_name=$(ask "TUN interface name" "peyvand_light0")
   if [ "$role" = "server" ]; then
     tun_ip=$(ask "Inner local IP" "10.200.0.1")
     peer_ip=$(ask "Inner peer IP" "10.200.0.2")
@@ -1864,9 +1959,9 @@ ltm_light_setup(){
     [ -n "$remote_addr" ] || { warn "remote host:port required"; return 1; }
   fi
 
-  mkdir -p "$(kmlight_dir)"
-  chmod 700 "$(kmlight_dir)"
-  local cfg_f; cfg_f=$(kmlight_cfg)
+  mkdir -p "$(peyvand_light_dir)"
+  chmod 700 "$(peyvand_light_dir)"
+  local cfg_f; cfg_f=$(peyvand_light_cfg)
   python3 - "$cfg_f" "$role" "$listen_addr" "$remote_addr" "$secret" "$tun_name" "$tun_ip" "$peer_ip" "$mtu" <<'PY'
 import json, os, sys
 path, role, listen, remote, secret, tun_name, tun_ip, peer_ip, mtu = sys.argv[1:]
@@ -1891,9 +1986,9 @@ os.replace(tmp, path)
 os.chmod(path, 0o600)
 PY
 
-  cat >"$UNIT/khaymali-light.service" <<UNITEOF
+  cat >"$UNIT/peyvand-light.service" <<UNITEOF
 [Unit]
-Description=Khaymali Light tunnel
+Description=Peyvand Light tunnel
 After=network-online.target
 Wants=network-online.target
 
@@ -1908,21 +2003,21 @@ LimitNOFILE=1048576
 WantedBy=multi-user.target
 UNITEOF
   systemctl daemon-reload
-  systemctl enable --now khaymali-light
+  systemctl enable --now peyvand-light
   sleep 1
-  if systemctl is-active --quiet khaymali-light; then
-    ok "Khaymali Light ($role) is active on $tun_name ($tun_ip <-> $peer_ip)"
+  if systemctl is-active --quiet peyvand-light; then
+    ok "Peyvand Light ($role) is active on $tun_name ($tun_ip <-> $peer_ip)"
     echo "  ${c_w}Shared Secret:${c_0} $secret"
   else
-    err "khaymali-light failed to start. Check: journalctl -u khaymali-light -n 25"
+    err "peyvand-light failed to start. Check: journalctl -u peyvand-light -n 25"
     return 1
   fi
 }
 
 ltm_install_boot(){
-  cat >"$UNIT/khaymali-tunnels-restore.service" <<UNITEOF
+  cat >"$UNIT/peyvand-tunnels-restore.service" <<UNITEOF
 [Unit]
-Description=Restore Khaymali classic tunnels
+Description=Restore Peyvand classic tunnels
 After=network-online.target
 Wants=network-online.target
 
@@ -1935,14 +2030,14 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 UNITEOF
   systemctl daemon-reload
-  systemctl enable khaymali-tunnels-restore
-  ok "khaymali-tunnels-restore.service enabled for boot"
+  systemctl enable peyvand-tunnels-restore
+  ok "peyvand-tunnels-restore.service enabled for boot"
 }
 
 menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
-  section "KERNEL TUNNELS & KHAYMALI LIGHT"
+  section "KERNEL TUNNELS & PEYVAND LIGHT"
   item 1 "Create Kernel Tunnel"     "GRE, IPIP, GRETAP, VXLAN, GENEVE, WG"
-  item 2 "Khaymali Light Setup"     "encrypted UDP TUN server/client (:2096)"
+  item 2 "Peyvand Light Setup"     "encrypted UDP TUN server/client (:2096)"
   item 3 "Light Service Control"    "status / restart / stop / logs"
   item 4 "Saved Tunnels & Restore"  "view tunnels.json, restore, boot unit"
   section "QOS, BENCHMARK & CLEANUP"
@@ -1951,17 +2046,17 @@ menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
   item 7 "Clean Temp Interfaces"    "remove temporary LTM interfaces"
   box_thin "$SUB_W"
   box_row "$SUB_W" ""
-  box_row "$SUB_W" "$(printf "  %sLTM:%s kmlight, ipip, gre, gretap, vxlan, geneve, sit, l2tp, wireguard" "${c_d}" "${c_0}")"
+  box_row "$SUB_W" "$(printf "  %sLTM:%s peyvand_light, ipip, gre, gretap, vxlan, geneve, sit, l2tp, wireguard" "${c_d}" "${c_0}")"
   item 0 "Back"                     ""
   footer
   case $(choice "[0-7]") in
     1) ltm_create_tunnel ;;
     2) ltm_light_setup ;;
-    3) local act; act=$(lc "$(ask "khaymali-light [status|restart|stop|logs]" "status")")
+    3) local act; act=$(lc "$(ask "peyvand-light [status|restart|stop|logs]" "status")")
        case "$act" in
-         restart|stop) systemctl "$act" khaymali-light && ok "$act khaymali-light" ;;
-         logs) journalctl -u khaymali-light -n 35 --no-pager -o cat || true ;;
-         *) systemctl status khaymali-light --no-pager -n 15 || true ;;
+         restart|stop) systemctl "$act" peyvand-light && ok "$act peyvand-light" ;;
+         logs) journalctl -u peyvand-light -n 35 --no-pager -o cat || true ;;
+         *) systemctl status peyvand-light --no-pager -n 15 || true ;;
        esac ;;
     4) ltm_list_saved
        local sub; sub=$(lc "$(ask "Action [restore|boot-enable|skip]" "restore")")
@@ -1970,7 +2065,7 @@ menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
          boot-enable|boot) ltm_install_boot ;;
        esac ;;
     5) local dev prof rate
-       dev=$(ask "Active tunnel interface" "kmlight0")
+       dev=$(ask "Active tunnel interface" "peyvand_light0")
        prof=$(lc "$(ask "Profile [cake|cake-limit|low-latency|htb|host|status|clear]" "cake")")
        case "$prof" in
          cake-limit|htb) rate=$(ask "Bandwidth limit (e.g. 80mbit)" "80mbit")
@@ -1993,7 +2088,7 @@ menu_ltm(){ while true; do header "Linux Tunnel Manager (Core LTM)"
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
-menu_tunnel_suite(){ while true; do header "Khaymali Tunneling Suite"
+menu_tunnel_suite(){ while true; do header "Peyvand Tunneling Suite"
   section "DIAGNOSTICS & ROUTING"
   item 1 "Tunnel Health (3-layer)"  "service + session + live data check"
   item 2 "Dial Route (auto/gre)"    "show or change smart dial mode"
@@ -2041,25 +2136,373 @@ menu_tunnel_suite(){ while true; do header "Khaymali Tunneling Suite"
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
+# ---------- Complete Feature Console: every carrier, engine, knob & operation ----------
+PV_TRANSPORTS=(
+  tcp tcp+camo udp ktunnel ws wss ssh spoof zalzal shabnam sarab badsaba sangar
+  sadaf nafas tufan peygham sbsx sbsx+morph fnt auto
+  peyvand-gost-relay-tls peyvand-gost-relay-wss peyvand-gost-relay-quic peyvand-gost-relay-grpc
+  peyvand-gost-relay-h2 peyvand-gost-relay-kcp peyvand-gost-relay-obfs
+  frp-quic frp-wss-cdn frp-kcp-turbo frp-tcpmux-sni frp-xtcp frp-sudp frp-stealth-tls
+  masque media phantom ghost siphon chrono
+)
+
+env_value_ok(){ local v="$1"; [[ "$v" != *$'\n'* && "$v" != *$'\r'* && "$v" != *'"'* && "$v" != *'\'* ]]; }
+
+env_set(){ local f="$1" key="$2" val="$3" tmp line replaced=0
+  conf_key_ok "$key" || { err "invalid env key: $key"; return 1; }
+  env_value_ok "$val" || { err "unsafe env value for $key (newline/quote/backslash not allowed)"; return 1; }
+  mkdir -p "$(dirname "$f")"; touch "$f"; chmod 600 "$f"
+  tmp=$(mktemp)
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" == "$key="* ]]; then
+      if [ "$replaced" = 0 ]; then printf '%s="%s"\n' "$key" "$val" >>"$tmp"; replaced=1; fi
+    else
+      printf '%s\n' "$line" >>"$tmp"
+    fi
+  done <"$f"
+  [ "$replaced" = 1 ] || printf '%s\n' "$key=\"$val\"" >>"$tmp"
+  cat "$tmp" >"$f"; rm -f "$tmp"; chmod 600 "$f"; }
+
+env_unset(){ local f="$1" key="$2" tmp line
+  [ -f "$f" ] || return 0
+  tmp=$(mktemp)
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" == "$key="* ]] || printf '%s\n' "$line" >>"$tmp"
+  done <"$f"
+  cat "$tmp" >"$f"; rm -f "$tmp"; chmod 600 "$f"; }
+
+mask_secret_value(){ local key="$1" val="$2"
+  case "$key" in *KEY*|*SECRET*|*TOKEN*|*PASS*|*CAMO*|*PRIVATE*|*PRIV*|*SEED*|*PASSWORD*) echo "********";; *) echo "${val:-}";; esac; }
+
+menu_role_config(){
+  local r key val line k n=1 cur keys="" f
+  r=$(role_pick) || return 1
+  f="$ETC/$r.conf"
+  [ -f "$f" ] || touch "$f"
+  while true; do
+    header "Role Configuration: $r"
+    keys=$( { printf '%s\n' \
+      LISTEN SBSX_LISTEN ZALZAL_LISTEN SHABNAM_LISTEN SARAB_LISTEN BADSABA_LISTEN BADSABA_ZONE BADSABA_TARGET \
+      SANGAR_LISTEN SADAF_LISTEN NAFAS_LISTEN TUFAN_LISTEN PEYGHAM_LISTEN UDP_LISTEN WS_LISTEN WSS_LISTEN KTUNNEL_LISTEN \
+      ALLOW CAMO FALLBACK CAMO_SNI CAMO_PAD REVERSE_ENTRY REVERSE_POOL EXIT EXITS EXIT_PUB SOCKS SNI MODE BRIDGE_LISTEN ALLOW_BRIDGE \
+      FORWARDS AUTOPILOT ALERT_TELEGRAM ALERT_PROXY ALERT_WEBHOOK SBSX_PROFILE SBSX_POLICY SBSX_CLOAK ZALZAL_CLOAK AUTO_VANGUARD \
+      AUTOPILOT_BROWNOUT AUTOPILOT_ROTATE AUTOPILOT_SPARE MORPH_MODE PADDING STEALTH_IDLE STEALTH_IDLE_TIMEOUT_SECS PREDICT \
+      BOOTSTRAP_PUBKEY BOOTSTRAP_CHANNELS CENSOR_COOLDOWN METRICS POOL POOL_MAX POOL_MODE FAILBACK MAX_AGE MUX MUX_CARRIERS \
+      SESSION_RESUME ADAPT REQUIRE_CHANNEL_BINDING LISTEN_EXIT TUN_IF TUN_CIDR EGRESS_BRIDGE DIAL_MODE DIAL_GRE_ADDR DIAL_PUBLIC_ADDR \
+      AUTOPILOT_DOWN AUTOPILOT_COOLDOWN AUTOPILOT_PER_DAY AUTOPILOT_QUIET AUTOPILOT_CARRIERS AUTOPILOT_TZ_OFFSET_MIN \
+      NLP_MODE PATH_INTEL ENTRY ENTRY_PUB PUB; \
+      [ ! -f "$f" ] || sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' "$f"; } | sort -u )
+    n=1
+    if [ -n "$keys" ]; then
+      while IFS= read -r k; do
+        cur=$(conf_get "$r" "$k")
+        printf "  %3s) %-34s %s\n" "$n" "$k" "$(mask_secret_value "$k" "$cur")"; n=$((n+1))
+      done <<<"$keys"
+    else
+      echo "  (no keys set)"
+    fi
+    echo
+    echo "  s) set key   u) unset key   e) runtime env   a) apply/restart   p) show raw safe keys   b) back"
+    case $(choice) in
+      s|set)
+        key=$(ask "Key (A-Z, _; e.g. EXIT, SOCKS, AUTOPILOT_DOWN)" ""); key=$(lc "$key"); key=$(tr '[:lower:]' '[:upper:]' <<<"$key")
+        val=$(ask "Value" "$(conf_get "$r" "$key")"); conf_set "$r" "$key" "$val" && ok "set $r.$key" ;;
+      u|unset)
+        key=$(ask "Key to unset" ""); key=$(tr '[:lower:]' '[:upper:]' <<<"$(trim "$key")")
+        [ -n "$key" ] && conf_unset "$r" "$key" && ok "unset $r.$key" ;;
+      e|env) menu_runtime_env "$r" ;;
+      a|apply|restart) apply_role "$r" ;;
+      p) conf_valid "$f" && ok "config syntax valid" || warn "config syntax invalid" ;;
+      b|back|0|q) return 0 ;;
+      "") continue ;;
+      *) warn "unknown choice" ;;
+    esac; pause
+  done
+}
+
+menu_runtime_env(){
+  local r="${1:-}" key val ef known
+  [ -n "$r" ] || r=$(role_pick) || return 1
+  ef=$(envf "$r")
+  header "Runtime Environment: $r"
+  echo "  EnvironmentFile: $ef"
+  echo "  Currently set:"
+  if [ -s "$ef" ]; then sed -E 's/(KEY|SECRET|TOKEN|PASSWORD|PASS)="[^"]*"/\1="********"/' "$ef" | sed 's/^/    /'; else echo "    (none)"; fi
+  echo
+  known='PEYVAND_KEY PEYVAND_NLP_MODE PEYVAND_SBSX_PROFILE PEYVAND_SBSX_POLICY PEYVAND_SBSX_CLOAK
+PEYVAND_SBSX_JUNK PEYVAND_MORPH PEYVAND_MORPH_EPOCH_SECS PEYVAND_PADDING PEYVAND_CHAFF_INTERVAL_MS
+PEYVAND_STEALTH_IDLE PEYVAND_STEALTH_IDLE_TIMEOUT_SECS PEYVAND_PREDICTIVE_RECONNECT PEYVAND_PREDICT_STATE
+PEYVAND_PREDICT_LEAD_SECS PEYVAND_PREDICT_MIN_DAYS PEYVAND_PREDICT_THRESHOLD PEYVAND_PROBE_GUARD
+PEYVAND_TRANSPORT_RANK PEYVAND_TRANSPORT_RANK_WINDOW PEYVAND_TRANSPORTS PEYVAND_DNS_CACHE_SECS
+PEYVAND_NETWATCH PEYVAND_NETWATCH_TARGETS PEYVAND_LEARN_STATE PEYVAND_TZ_OFFSET_MIN PEYVAND_FRAGMENT
+PEYVAND_CAMO_TRANSPLANT PEYVAND_BOND_MODE PEYVAND_FEC PEYVAND_UDP_WINDOW PEYVAND_MANGLE
+PEYVAND_FNT_LISTEN PEYVAND_FNT_PPS PEYVAND_FNT_RTO_MS PEYVAND_FNT_K PEYVAND_FNT_PAD
+PEYVAND_GOST_BIN PEYVAND_GOST_BIN_PATH PEYVAND_GOST_TOKEN PEYVAND_GOST_RELAY_TRANSPORTS PEYVAND_GOST_RELAY_ADDRS
+FRP_ADVANCED_ADDRS PEYVAND_FRP_SERVER_NAME PEYVAND_FRP_HOST_HEADER PEYVAND_FRP_CDN PEYVAND_FRP_COMPRESSION
+PEYVAND_FRP_ENCRYPTION PEYVAND_FRP_PROXY_PROTOCOL_V2 PEYVAND_FRP_NAT_HOLE_STUN_SERVER
+PEYVAND_AUTOPILOT_BROWNOUT PEYVAND_AUTOPILOT_ROTATE PEYVAND_AUTOPILOT_SPARE PEYVAND_AUTOPILOT_STATE
+PEYVAND_AUTO_VANGUARD PEYVAND_BADSABA_ZONE PEYVAND_BADSABA_TARGET PEYVAND_ALERT_TELEGRAM PEYVAND_ALERT_WEBHOOK
+PEYVAND_ALERT_PROXY PEYVAND_CENSOR_ALERT_COOLDOWN_SECS PEYVAND_AUTO_PROBE_GOODPUT_TARGET PEYVAND_AUTO_PROBE_GOODPUT_HOST
+PEYVAND_AUTO_PROBE_GOODPUT_PORT PEYVAND_AUTO_PROBE_GOODPUT_PATH PEYVAND_CAMO_SECRET'
+  echo "  Known Peyvand knobs (set any PEYVAND_* / transport knob; blank value clears nothing, use u to unset):"
+  tr ' ' '\n' <<<"$known" | sort -u | sed 's/^/    /' | head -80
+  echo
+  key=$(ask "Variable name (PEYVAND_* or transport knob)" ""); key=$(tr '[:lower:]' '[:upper:]' <<<"$(trim "$key")")
+  [ -n "$key" ] || return 0
+  val=$(ask "Value" ""); env_set "$ef" "$key" "$val" && ok "set runtime env $key"
+  if ask "Restart service to apply? [y/n]" y | grep -qiE '^(y|yes)$'; then apply_role "$r"; fi; }
+
+menu_choose_tunnel(){
+  local schemes=("${PV_TRANSPORTS[@]}") i pick scheme="" host port uri zone query target
+  header "Choose Currently Selected Tunnel"
+  echo "  Available tunnel types / methods (or paste a full URI):"
+  for i in "${!schemes[@]}"; do printf "  %3s) %s\n" "$((i+1))" "${schemes[$i]}"; done
+  echo
+  pick=$(ask "Tunnel number, scheme, or full URI" "${schemes[0]}")
+  if [[ "$pick" == *"://"* ]]; then
+    uri="$pick"; scheme="${pick%%://*}"
+  elif [[ "$pick" =~ ^[0-9]+$ ]] && [ "$pick" -ge 1 ] && [ "$pick" -le "${#schemes[@]}" ]; then
+    scheme="${schemes[$((pick-1))]}"
+  else
+    scheme=$(lc "$pick")
+  fi
+  if [ -n "${uri:-}" ]; then :; else
+    case "$scheme" in
+      tcp+camo-sni) scheme=tcp+camo ;;
+    esac
+    host=$(ask "Remote host / address (or blank if scheme needs custom syntax)" "$(strip_uri_host "$(conf_get entry EXIT 2>/dev/null || echo 127.0.0.1)")"); host="${host:-127.0.0.1}"
+    port=$(ask "Remote port" "443"); [[ "$port" =~ ^[0-9]+$ ]] || port=443
+    case "$scheme" in
+      tcp) uri="$host:$port" ;;
+      tcp+camo) uri="$host:$port" ;;
+      badsaba)
+        zone=$(ask "DNS zone delegated to Exit" "t.example.com"); target="${host}:${port}"; uri="badsaba://$target/$zone" ;;
+      shabnam)
+        query=$(lc "$(ask "Cloak [quic|rtp|dns]" "quic")"); uri="shabnam://$host:$port?cloak=$query" ;;
+      peyvand-gost-relay-*)
+        target=$(ask "Relay target HOST:PORT (blank=Exit)" ""); query=""; [ -n "$target" ] && query="?target=$target"
+        uri="$scheme://$host:$port$query" ;;
+      sbsx+morph)
+        uri="sbsx://$host:$port" ;;  # MORPH_MODE controls shaping; sbsx+morph alias uses SBS-X + MORPH env
+      masque|media|phantom|ghost|siphon|chrono|fnt|sbsx|zalzal|shabnam|sarab|sangar|sadaf|nafas|tufan|peygham|ktunnel|ws|wss|ssh|spoof|frp-*|peyvand-gost-relay-*|auto)
+        uri="$scheme://$host:$port" ;;
+      *) uri="$scheme://$host:$port" ;;
+    esac
+  fi
+  echo; echo "  URI: $uri"
+  if ask "Replace currently selected tunnel on Entry? [y/n]" y | grep -qiE '^(y|yes)$'; then
+    has_role entry || { warn "Entry role required"; return 1; }
+    if [ "${scheme:-}" = tcp+camo ]; then
+      local camo_secret camo_sni
+      camo_secret=$(ask "Camouflage secret (64 hex)" "$(conf_get entry CAMO)"); camo_sni=$(ask "Camouflage SNI" "$(conf_get entry SNI || echo www.microsoft.com)")
+      [ -n "$camo_secret" ] && conf_set entry CAMO "$camo_secret" || return 1
+      conf_set entry SNI "${camo_sni:-www.microsoft.com}"
+    fi
+    if [ "${scheme:-}" = sbsx+morph ]; then conf_set entry MORPH_MODE auto; fi
+    conf_set entry EXIT "$uri"; ok "selected tunnel: $uri"; apply_role entry
+  fi
+}
+
+menu_candidate_pool(){
+  local cur add remove_line policy_uri policy idx pick mode keep="" x i key val
+  has_role entry || { warn "Entry role required"; return 1; }
+  cur=$(conf_get entry EXIT)
+  header "Candidate Pool & Per-Exit Policy"
+  echo "  Current pool (comma-separated): ${cur:-none}"
+  echo "  Per-exit options: URI;w=1..1000;p=N;max=N;standby;drain   (aliases weight/priority/max-conn/backup)"
+  echo
+  pick=$(lc "$(ask "Action [show|replace|add|remove|clear|policy|pool-mode|failback]" show)")
+  case "$pick" in
+    show) ;;
+    replace)
+      read -rp "  New pool (comma-separated URIs + ;opts): " cur; [ -n "$cur" ] && conf_set entry EXIT "$cur";;
+    add)
+      add=$(ask "Candidate URI + optional ;w=N;p=N;max=N;standby;drain" ""); [ -n "$add" ] && conf_set entry EXIT "${cur:+$cur,}$add";;
+    remove)
+      remove_line=$(ask "Candidate prefix or full spec to remove" ""); keep=""
+      local -a items=(); IFS=, read -ra items <<<"$cur"
+      for x in "${items[@]:-}"; do
+        [ -n "$x" ] || continue
+        [[ "$x" == "$remove_line"* ]] || keep="${keep:+$keep,}$x"
+      done
+      conf_set entry EXIT "$keep";;
+    clear) conf_set entry EXIT ""; ok "candidate pool cleared";;
+    policy)
+      local -a items=(); IFS=, read -ra items <<<"$cur"
+      for i in "${!items[@]}"; do echo "  $((i+1))) ${items[$i]}"; done
+      idx=$(ask "Candidate number" "1"); [[ "$idx" =~ ^[0-9]+$ ]] || return 1
+      [ "$idx" -ge 1 ] && [ "$idx" -le "${#items[@]}" ] || return 1
+      policy_uri="${items[$((idx-1))]}"; local base="${policy_uri%%;*}" default_opts=""
+      [[ "$policy_uri" == *';'* ]] && default_opts="${policy_uri#*;}"
+      policy=$(ask "Options e.g. w=2;p=1;max=32;standby or drain; empty clears" "$default_opts")
+      policy="${policy#;}"
+      local -a rebuilt=(); rebuilt=("${items[@]:-}")
+      rebuilt[$((idx-1))]="$base${policy:+;$policy}"
+      cur=""; for x in "${rebuilt[@]:-}"; do [ -n "$x" ] && cur="${cur:+$cur,}$x"; done; conf_set entry EXIT "$cur";;
+    pool-mode)
+      mode=$(lc "$(ask "Pool mode [failover|balance|sticky|latency|least]" "$(conf_get entry POOL_MODE || echo failover)")")
+      case "$mode" in failover|balance|sticky|latency|least) conf_set entry POOL_MODE "$mode";; *) warn invalid; return 1;; esac;;
+    failback)
+      mode=$(lc "$(ask "Failback [auto|manual]" "$(conf_get entry FAILBACK || echo auto)")"); [ "$mode" = manual ] || mode=auto; conf_set entry FAILBACK "$mode";;
+    *) warn unknown; return 1 ;;
+  esac
+  if [ "$pick" != show ]; then apply_role entry; fi
+}
+
+menu_autopilot_settings(){
+  local cur v n
+  has_role entry || { warn "Entry role required"; return 1; }
+  header "Autopilot Tuning & Self-Healing"
+  cur=$(lc "$(conf_get entry AUTOPILOT)"); cur="${cur:-off}"
+  v=$(lc "$(ask "Autopilot [on|off]" "$cur")"); [ "$v" = on ] && conf_set entry AUTOPILOT on || conf_set entry AUTOPILOT off
+  n=$(ask "Down threshold (minutes)" "$(conf_get entry AUTOPILOT_DOWN || echo 2)"); [[ "$n" =~ ^[0-9]+$ ]] && conf_set entry AUTOPILOT_DOWN "$n" || warn "integer required"
+  n=$(ask "Cooldown minutes" "$(conf_get entry AUTOPILOT_COOLDOWN || echo 10)"); [[ "$n" =~ ^[0-9]+$ ]] && conf_set entry AUTOPILOT_COOLDOWN "$n" || warn "integer required"
+  n=$(ask "Max switches per day" "$(conf_get entry AUTOPILOT_PER_DAY || echo 24)"); [[ "$n" =~ ^[0-9]+$ ]] && conf_set entry AUTOPILOT_PER_DAY "$n" || warn "integer required"
+  v=$(ask "Quiet hours FROM-TO (empty=none, e.g. 2-5)" "$(conf_get entry AUTOPILOT_QUIET)"); conf_set entry AUTOPILOT_QUIET "$v" || return 1
+  v=$(ask "Allowed carriers CSV (empty=all)" "$(conf_get entry AUTOPILOT_CARRIERS)"); conf_set entry AUTOPILOT_CARRIERS "$v" || return 1
+  n=$(ask "Timezone offset minutes" "$(conf_get entry AUTOPILOT_TZ_OFFSET_MIN || echo 0)"); [[ "$n" =~ ^-?[0-9]+$ ]] && conf_set entry AUTOPILOT_TZ_OFFSET_MIN "$n" || warn "integer required"
+  v=$(lc "$(ask "Path test before switching? [on|off]" on)"); [ "$v" = off ] && conf_set entry AUTOPILOT_NO_PATH_TEST on || conf_set entry AUTOPILOT_NO_PATH_TEST ""
+  v=$(lc "$(ask "Only monitor, no switching? [y/n]" n)"); [ "$v" = y ] && conf_set entry AUTOPILOT_MONITOR_ONLY on || conf_set entry AUTOPILOT_MONITOR_ONLY ""
+  v=$(lc "$(ask "Continuous candidate spare checks? [y/n]" y)"); [ "$v" = y ] && conf_set entry AUTOPILOT_SPARE 1 || conf_set entry AUTOPILOT_SPARE 0
+  v=$(lc "$(ask "Brownout voluntary failover [off|act]" "$(conf_get entry AUTOPILOT_BROWNOUT || echo act)")"); [ "$v" = act ] && conf_set entry AUTOPILOT_BROWNOUT act || conf_set entry AUTOPILOT_BROWNOUT ""
+  v=$(lc "$(ask "Burn-clock pre-rotation [off|on]" "$(conf_get entry AUTOPILOT_ROTATE || echo on)")"); [ "$v" = on ] && conf_set entry AUTOPILOT_ROTATE on || conf_set entry AUTOPILOT_ROTATE ""
+  v=$(lc "$(ask "Vanguard auto dialing [off|on]" "$(conf_get entry AUTO_VANGUARD || echo on)")"); [ "$v" = on ] && conf_set entry AUTO_VANGUARD on || conf_set entry AUTO_VANGUARD ""
+  v=$(lc "$(ask "Stealth idle [off|on]" "$(conf_get entry STEALTH_IDLE || echo off)")"); [ "$v" = on ] && conf_set entry STEALTH_IDLE on || conf_set entry STEALTH_IDLE ""
+  v=$(lc "$(ask "Predictive reconnect [off|on]" "$(conf_get entry PREDICT || echo on)")"); [ "$v" = on ] && conf_set entry PREDICT on || conf_set entry PREDICT ""
+  apply_role entry
+}
+
+menu_peyvand_gost_relay(){
+  local transports=(peyvand-gost-relay-tls peyvand-gost-relay-wss peyvand-gost-relay-quic peyvand-gost-relay-grpc peyvand-gost-relay-h2 peyvand-gost-relay-kcp peyvand-gost-relay-obfs)
+  local i pick listen username password apply render_only t
+  header "Peyvand-Gost Relay (7 transports + multi-hop + UDP/TCP forwarding)"
+  echo "  Transports:"; for i in "${!transports[@]}"; do echo "    $((i+1))) ${transports[$i]}"; done
+  pick=$(ask "Transport number or name" "1")
+  if [[ "$pick" =~ ^[0-9]+$ ]]; then t="${transports[$((pick-1))]:-}"; else t=$(lc "$pick"); fi
+  [ -n "$t" ] || { warn "no transport selected"; return 1; }
+  listen=$(ask "Listen address" "0.0.0.0:443"); username=$(ask "Relay username" "peyvand"); password=$(ask "Relay token (blank=auto)" "")
+  render_only=$(lc "$(ask "Render only (do not install)? [y/n]" y)")
+  if [ "$render_only" = y ] || [ "$render_only" = yes ]; then
+    "$BIN" peyvand-gost-relay "$t" --listen "$listen" --username "$username" ${password:+--password "$password"} --render || return 1
+  else
+    "$BIN" peyvand-gost-relay "$t" --listen "$listen" --username "$username" ${password:+--password "$password"} --apply || return 1
+  fi
+  echo
+  echo "  Add to Entry pool: $t://HOST:PORT[?target=HOST:PORT&sni=NAME]"
+  echo "  Per-method render/apply, chaining, TCP+UDP forwarding are also reachable from CLI Command Runner."
+}
+
+menu_advanced_frp(){
+  local transports=(frp-quic frp-wss-cdn frp-kcp-turbo frp-tcpmux-sni frp-xtcp frp-sudp frp-stealth-tls)
+  local i pick t server listen token port
+  header "Advanced FRP (all 7 methods + classic tcp/kcp/quic/websocket + Backhaul)"
+  for i in "${!transports[@]}"; do echo "  $((i+1))) ${transports[$i]}"; done
+  pick=$(ask "FRP transport number or name" "1")
+  if [[ "$pick" =~ ^[0-9]+$ ]]; then t="${transports[$((pick-1))]:-}"; else t=$(lc "$pick"); fi
+  [ -n "$t" ] || return 1
+  server=$(ask "FRP server address" "127.0.0.1"); listen=$(ask "Local listen address" "0.0.0.0"); port=$(ask "Port" "443"); token=$(ask "Shared token (blank=auto)" "")
+  "$BIN" frp-render "$t" --server-addr "$server" --listen-addr "$listen" --port "$port" ${token:+--token "$token"} || true
+  echo
+  echo "  Classic FRP protocols: tcp kcp quic websocket"
+  echo "  Backhaul transports: tcp tcpmux ws wss wsmux wssmux udp"
+  echo "  Use FRP / Backhaul Setup for full rendered units, bundles, rollback, multi-hop."
+}
+
+menu_cli_runner(){
+  local line args=() rc first
+  header "CLI Command Runner (every peyvand subcommand, no shell)"
+  "$BIN" usage 2>&1 | head -80 || "$BIN" --help 2>&1 | head -80 || true
+  echo
+  echo "  Enter arguments after 'peyvand'. Examples: transports | autopilot | mirage status | sentinel status"
+  read -rp "  peyvand args (q=back): " line; line=$(trim "$line"); [ -n "$line" ] || return 0
+  [ "$(lc "$line")" = q ] && return 0
+  [[ "$line" == peyvand\ * ]] && line="${line#peyvand }" || true
+  [[ "$line" == "$BIN"\ * ]] && line="${line#$BIN }" || true
+  read -ra args <<<"$line"; [ "${#args[@]}" -ge 1 ] || return 0
+  first=$(lc "${args[0]}")
+  case "$first" in
+    uninstall|remove|delete|cleanup|tunnels-clean|revert-tune|tune-revert|down|stop|restart|restore|apply|swap|fix|repair|reset*)
+      ask "Type RUN to execute this operation" "" | grep -qx RUN || { warn "cancelled"; return 0; } ;;
+  esac
+  "$BIN" "${args[@]}"; rc=$?
+  if [ "$rc" = 0 ]; then ok "command succeeded: peyvand $line"; else err "command failed (rc=$rc): peyvand $line"; fi
+}
+
+menu_advanced(){ while true; do header "Complete Feature Console - no manual editing required"
+  section "CARRIERS & CURRENT SELECTION"
+  item 1  "Full Transport Catalog"     "every registered tunnel, family, score, capability"
+  item 2  "Choose Currently Selected"  "all tunnel schemes + URI builders + auto/failover"
+  item 3  "Candidate Pool & Policy"    "add/remove, weights, priority, max, standby, drain"
+  item 4  "Camouflage & Stealth"       "SNI, pad, MORPH, padding, chaff, entropy, idle"
+  section "AUTOPILOT & SELF-HEALING"
+  item 5  "Autopilot Tuning"           "thresholds, cooldown, budget, hysteresis, spare, failover"
+  item 6  "Self-Healing Service"       "check, restart, verify, recover active role"
+  item 7  "Smart Connection Tests"     "full matrix + auto-probe + auto-optimize + auto-setup"
+  section "RELAY ENGINES & ADVANCED FEATURES"
+  item 8  "Peyvand-Gost Relay"         "7 transports, render/apply, relay, chaining, TCP+UDP"
+  item 9  "Advanced FRP + Backhaul"    "7 advanced + classic FRP, backhaul, GRE, bundles"
+  item 10 "Xray / SSH / Cluster / Mesh" "REALITY, VLESS, SSHFwd, LB, hub mesh, fleet"
+  item 11 "Carrier Swap & Discovery"   "swap, bundles, bootstrap, rescue, path test, revpath"
+  section "COMPLETE CONFIGURATION"
+  item 12 "Role Configuration Editor"   "view/set/unset every key + runtime env + restart"
+  item 13 "CLI Command Runner"         "every peyvand subcommand + flags, no shell needed"
+  item 14 "Backup / Update / Doctor"   "backup, restore, update, cleanup, ops, verify"
+  item 0  "Back"                       ""
+  footer
+  case $(choice "[0-14]") in
+    1) "$BIN" transports || true; pause;;
+    2) menu_choose_tunnel;;
+    3) menu_candidate_pool;;
+    4) local r cur; r=$(role_pick) || { pause; continue; }
+       cur=$(conf_get "$r" SBSX_PROFILE); cur=${cur:-wisp}
+       cur=$(lc "$(ask "SBS-X profile [wisp|stealth|rf|blackout]" "$cur")")
+       case "$cur" in wisp|stealth|rf|blackout) conf_set "$r" SBSX_PROFILE "$cur";; esac
+       cur=$(lc "$(ask "Camouflage fallback SNI" "$(conf_get "$r" SNI || echo www.microsoft.com)")"); [ -n "$cur" ] && conf_set "$r" SNI "$cur" || true
+       cur=$(ask "Camo pad max" "$(conf_get "$r" CAMO_PAD || echo 48)"); [[ "$cur" =~ ^[0-9]+$ ]] && conf_set "$r" CAMO_PAD "$cur" || true
+       cur=$(lc "$(ask "Padding [off|light|heavy]" "$(conf_get "$r" PADDING || echo off)")"); case "$cur" in off|light|heavy) conf_set "$r" PADDING "$cur";; esac
+       cur=$(lc "$(ask "MORPH [off|auto|quic|video|web]" "$(conf_get "$r" MORPH_MODE || echo off)")"); case "$cur" in off|auto|quic|video|web) conf_set "$r" MORPH_MODE "$cur";; esac
+       apply_role "$r";;
+    5) menu_autopilot_settings;;
+    6) local r svc act
+       r=$(role_pick) || { pause; continue; }; svc="peyvand-$r"
+       echo "  service: $svc  state: $(systemctl is-active "$svc" 2>/dev/null || echo unknown)  failed: $(systemctl is-failed "$svc" 2>/dev/null || true)"
+       act=$(lc "$(ask "Self-heal action [check|restart|restart-if-down|recover]" check)")
+       case "$act" in
+         check) systemctl status "$svc" --no-pager -n 25 || true;;
+         restart) systemctl reset-failed "$svc" 2>/dev/null || true; systemctl restart "$svc"; sleep 3; systemctl is-active "$svc" && ok "$svc healthy" || err "$svc not active";;
+         restart-if-down) systemctl is-active -q "$svc" || { systemctl reset-failed "$svc" 2>/dev/null || true; systemctl restart "$svc"; sleep 3; }; systemctl is-active "$svc" && ok "$svc healthy" || err "$svc not active";;
+         recover) systemctl reset-failed "$svc" 2>/dev/null || true; apply_role "$r" || true; "$BIN" health || true;;
+       esac ;;
+    7) menu_conntest ;;  # returns only after user exits; nested menu renders current state
+    8) menu_peyvand_gost_relay;;
+    9) menu_advanced_frp; menu_tunnel_suite;;
+    10) menu_tunnel_suite ;;  # Xray, SSH-Fwd, Cluster Mesh, LB + bundles
+    11) menu_tunnel_suite;;
+    12) menu_role_config;;
+    13) menu_cli_runner;;
+    14) menu_optimize;;
+    0|b|q) return;; *) warn unknown;;
+  esac; pause; done; }
+
 cli_help(){ cat <<EOF
   ${c_w}Command line (no menu):${c_0}
-    khaymali-manager setup-exit | join CODE [direct|bridge] | join-bridge CODE
-    khaymali-manager join-code | push USER@IP | allow KEY
-    khaymali-manager conntest [server|join LINK|apply] | status | doctor [IP PORT]
-    khaymali-manager kh-gost-relay <transport> [--listen ADDR] [--apply]
-    khaymali-manager frp-advanced <frp-quic|frp-wss-cdn|frp-kcp-turbo|frp-tcpmux-sni|frp-xtcp|frp-sudp|frp-stealth-tls>
-    khaymali-manager catalog | censor | sbsx | intel | ltm
-    khaymali-manager suite | logs | fix-clock | tune | backup | restore FILE
-    khaymali-manager update | update-manager | cleanup | version
+    peyvand-manager setup-exit | join CODE [direct|bridge] | join-bridge CODE
+    peyvand-manager join-code | push USER@IP | allow KEY
+    peyvand-manager conntest [server|join LINK|apply] | status | doctor [IP PORT]
+    peyvand-manager peyvand-gost-relay <transport> [--listen ADDR] [--apply]
+    peyvand-manager frp-advanced <frp-quic|frp-wss-cdn|frp-kcp-turbo|frp-tcpmux-sni|frp-xtcp|frp-sudp|frp-stealth-tls>
+    peyvand-manager catalog | censor | sbsx | intel | ltm
+    peyvand-manager suite | logs | fix-clock | tune | backup | restore FILE
+    peyvand-manager update | update-manager | cleanup | version
 EOF
 }
 
 menu(){
   while true; do
     render_main_menu
-    case $(choice "[0-11]") in
+    case $(choice "[0-12]") in
       1) menu_setup; continue;;
-      2|t) if command -v khaymali-tui >/dev/null; then khaymali-tui; continue; else warn "khaymali-tui not installed"; fi;;
+      2|t) if command -v peyvand-tui >/dev/null; then peyvand-tui; continue; else warn "peyvand-tui not installed"; fi;;
       3|ct) menu_conntest; continue;;
       4|c) show_catalog;;
       5|s) menu_sbsx; continue;;
@@ -2069,6 +2512,7 @@ menu(){
       9|ts|suite) menu_tunnel_suite; continue;;
       10) menu_manage; continue;;
       11) menu_optimize; continue;;
+      12) menu_advanced; continue;;
       0|q|quit|exit) exit 0;;
       e) setup_exit;; i) setup_entry;; j) show_join;; p) push_to "";; k) manage_keys;; h|"?") cli_help;;
       "") continue;; *) warn "unknown choice";;
@@ -2077,12 +2521,12 @@ menu(){
   done
 }
 
-[ "${KHAYMALI_MANAGER_SOURCED:-0}" = 1 ] && return 0 2>/dev/null
+[ "${PEYVAND_MANAGER_SOURCED:-0}" = 1 ] && return 0 2>/dev/null
 need_root
-[ -x "$BIN" ] || { err "khaymali binary not found at $BIN"; exit 1; }
+[ -x "$BIN" ] || { err "peyvand binary not found at $BIN"; exit 1; }
 case "$(lc "${1:-menu}")" in
   menu) menu;;
-  kh-gost-relay) shift; "$BIN" kh-gost-relay "$@";;
+  peyvand-gost-relay) shift; "$BIN" peyvand-gost-relay "$@";;
   frp-advanced) shift; "$BIN" frp-render "$@";;
   frp-render) shift; "$BIN" frp-render "$@";;
   join) setup_entry "${2:-}" "${3:-}";;
@@ -2103,6 +2547,6 @@ case "$(lc "${1:-menu}")" in
   sbsx) menu_sbsx;;
   ltm|tunnels) menu_ltm;;
   intel) menu_intel;;
-  cleanup) cleanup;; version) echo "khaymali-manager $VERSION_MGR";;
-  *) echo "usage: khaymali-manager [menu|setup-exit|join CODE|status|doctor|catalog|censor|sbsx|intel|suite|tune|backup|update]"; exit 2;;
+  cleanup) cleanup;; version) echo "peyvand-manager $VERSION_MGR";;
+  *) echo "usage: peyvand-manager [menu|setup-exit|join CODE|status|doctor|catalog|censor|sbsx|intel|suite|tune|backup|update]"; exit 2;;
 esac

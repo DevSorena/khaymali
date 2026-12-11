@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Khaymali v0.9.0 Hardened Kernel TCP-Mux + FakeTLS L3 Tunnel (`mux0`)
+ * Peyvand v0.9.0 Hardened Kernel TCP-Mux + FakeTLS L3 Tunnel (`mux0`)
  *
  * Security & Stability Hardenings over initial prototype:
  *   1. Keyed rolling keystream (`obfs_secret` 32-hex param) with backward-compatible
@@ -544,5 +544,5 @@ static void __exit ktun_exit(void)
 
 module_init(ktun_init);
 module_exit(ktun_exit);
-MODULE_DESCRIPTION("Khaymali v0.9.0 Hardened Kernel TCP-Mux + FakeTLS Tunnel");
+MODULE_DESCRIPTION("Peyvand v0.9.0 Hardened Kernel TCP-Mux + FakeTLS Tunnel");
 MODULE_LICENSE("GPL");

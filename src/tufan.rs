@@ -21,7 +21,7 @@
 //!     built on the same `bond::Reorder` principles); duplicate suppression;
 //!     replay rejection; `GAP_TIMEOUT` resynchronisation; bounded `MAX_PENDING`
 //!     + `BACKLOG_CAP`; per-shard ChaCha20-Poly1305 authenticated encryption
-//!     (on top of inner Khaymali Noise); per-direction strictly increasing
+//!     (on top of inner Peyvand Noise); per-direction strictly increasing
 //!     nonces; per-shard `aad` binding session + direction + seq; random
 //!     session id; malformed frames rejected; EOF (`FIN` + total shard count)
 //!     sent on all live legs; half-close propagation; all legs closed on
@@ -69,7 +69,7 @@ fn hmac_key(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 }
 
 pub fn derive_keys(secret: &[u8], session_id: u64, dir_label: u8) -> [u8; 32] {
-    hmac_key(secret, &[b"khaymali/tufan/key/v1", &session_id.to_be_bytes(), &[dir_label]])
+    hmac_key(secret, &[b"peyvand/tufan/key/v1", &session_id.to_be_bytes(), &[dir_label]])
 }
 
 /// 96-bit per-packet nonce, unique per (session, direction, seq); strictly increasing per direction.

@@ -38,16 +38,16 @@ jobs:
         id: shadow
         continue-on-error: true
         env:
-          KHAYMALI_STEPS: ${{ inputs.steps || '200 250 300' }}
+          PEYVAND_STEPS: ${{ inputs.steps || '200 250 300' }}
           REPEATS: ${{ inputs.repeats || '3' }}
-        run: OUT=/tmp/khaymali-shadow POOL=48 KHAYMALI_NLP_MODE=shadow bash tests/stress_harsh.sh target/release/khaymali
+        run: OUT=/tmp/peyvand-shadow POOL=48 PEYVAND_NLP_MODE=shadow bash tests/stress_harsh.sh target/release/peyvand
       - name: Active run
         id: active
         continue-on-error: true
         env:
-          KHAYMALI_STEPS: ${{ inputs.steps || '200 250 300' }}
+          PEYVAND_STEPS: ${{ inputs.steps || '200 250 300' }}
           REPEATS: ${{ inputs.repeats || '3' }}
-        run: OUT=/tmp/khaymali-active POOL=48 KHAYMALI_NLP_MODE=active bash tests/stress_harsh.sh target/release/khaymali
+        run: OUT=/tmp/peyvand-active POOL=48 PEYVAND_NLP_MODE=active bash tests/stress_harsh.sh target/release/peyvand
       - name: A/B gate & completeness check
         id: ab_gate
         env:
@@ -58,12 +58,12 @@ jobs:
           if [ "$SHADOW_OUTCOME" != "success" ] || [ "$ACTIVE_OUTCOME" != "success" ]; then
             STATUS="INCOMPLETE"
           fi
-          if [ ! -d /tmp/khaymali-shadow ] || [ ! -d /tmp/khaymali-active ]; then
+          if [ ! -d /tmp/peyvand-shadow ] || [ ! -d /tmp/peyvand-active ]; then
             STATUS="INCOMPLETE"
           fi
           AB_RC=0
-          if ls /tmp/khaymali-shadow/*.json >/dev/null 2>&1 && ls /tmp/khaymali-active/*.json >/dev/null 2>&1; then
-            python3 scripts/ab_compare.py /tmp/khaymali-shadow /tmp/khaymali-active --json /tmp/ab.json | tee /tmp/ab.txt || AB_RC=$?
+          if ls /tmp/peyvand-shadow/*.json >/dev/null 2>&1 && ls /tmp/peyvand-active/*.json >/dev/null 2>&1; then
+            python3 scripts/ab_compare.py /tmp/peyvand-shadow /tmp/peyvand-active --json /tmp/ab.json | tee /tmp/ab.txt || AB_RC=$?
           else
             STATUS="INCOMPLETE"
             echo "Missing shadow/active JSON artifacts; refusing to score partial comparison." | tee /tmp/ab.txt
@@ -85,20 +85,20 @@ jobs:
       - name: Replay audit + annotation sample
         if: always()
         run: |
-          if [ -s /tmp/khaymali-active/replay_dataset.jsonl ]; then
-            python3 scripts/eval_nlp_replay.py target/release/khaymali /tmp/khaymali-active/replay_dataset.jsonl | tee /tmp/replay.txt
-            python3 scripts/make_annotation_set.py /tmp/khaymali-active/replay_dataset.jsonl /tmp/annotate.tsv
+          if [ -s /tmp/peyvand-active/replay_dataset.jsonl ]; then
+            python3 scripts/eval_nlp_replay.py target/release/peyvand /tmp/peyvand-active/replay_dataset.jsonl | tee /tmp/replay.txt
+            python3 scripts/make_annotation_set.py /tmp/peyvand-active/replay_dataset.jsonl /tmp/annotate.tsv
           else
-            echo "INCOMPLETE: /tmp/khaymali-active/replay_dataset.jsonl missing or empty" | tee /tmp/replay.txt
+            echo "INCOMPLETE: /tmp/peyvand-active/replay_dataset.jsonl missing or empty" | tee /tmp/replay.txt
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: stress-results
           path: |
-            /tmp/khaymali-shadow/*.json
-            /tmp/khaymali-active/*.json
-            /tmp/khaymali-active/replay_dataset.jsonl
+            /tmp/peyvand-shadow/*.json
+            /tmp/peyvand-active/*.json
+            /tmp/peyvand-active/replay_dataset.jsonl
             /tmp/stress-summary.json
             /tmp/ab.json
             /tmp/ab.txt

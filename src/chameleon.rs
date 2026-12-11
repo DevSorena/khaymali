@@ -15,7 +15,7 @@
 //! exactly as before. Nobody on the path can tell the marker from a NewSessionTicket.
 //!
 //! Compatibility is by negotiation, not by flag day:
-//!   * a client with `KHAYMALI_CAMO_TRANSPLANT=on` stamps a 2-byte capability into the
+//!   * a client with `PEYVAND_CAMO_TRANSPLANT=on` stamps a 2-byte capability into the
 //!     (otherwise random) tail of its `session_id`, masked with the same HMAC mask as the
 //!     timestamp, so it is invisible without the secret;
 //!   * a server transplants only for stamped clients, only when enabled, only when a fallback
@@ -50,7 +50,7 @@ pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         matches!(
-            std::env::var("KHAYMALI_CAMO_TRANSPLANT").unwrap_or_default().trim().to_ascii_lowercase().as_str(),
+            std::env::var("PEYVAND_CAMO_TRANSPLANT").unwrap_or_default().trim().to_ascii_lowercase().as_str(),
             "1" | "on" | "true" | "yes"
         )
     })

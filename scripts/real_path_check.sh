@@ -3,20 +3,20 @@
 #
 # The load generator only accepts loopback SOCKS/targets (safety guard), so the origin lives on the
 # EXIT host's loopback and is reached THROUGH the tunnel (the Exit resolves 127.0.0.1 itself; the Exit
-# must run with --allow-private, as in deploy/systemd/khaymali-exit.service).
+# must run with --allow-private, as in deploy/systemd/peyvand-exit.service).
 #
 # 1) on the EXIT (abroad) server:    bash scripts/real_path_check.sh origin
 # 2) on the ENTRY (Iran) server, with the Entry already running and its SOCKS on 127.0.0.1:1080:
 #      bash scripts/real_path_check.sh run [EXIT_PUBLIC_IP]
 #    -> RTT/loss to the Exit (ping), a warm-up fetch, the stepped load test (10..300 clients),
-#       JSON saved to $OUT (default /tmp/khaymali-real-path). Exit 0 only if every step is >= 95% ok.
-# Env: SOCKS=127.0.0.1:1080  ORIGIN_PORT=18088  MAX_STEP=300  KHAYMALI_STEPS="50 100"  OUT=dir
+#       JSON saved to $OUT (default /tmp/peyvand-real-path). Exit 0 only if every step is >= 95% ok.
+# Env: SOCKS=127.0.0.1:1080  ORIGIN_PORT=18088  MAX_STEP=300  PEYVAND_STEPS="50 100"  OUT=dir
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SOCKS="${SOCKS:-127.0.0.1:1080}"
 ORIGIN_PORT="${ORIGIN_PORT:-18088}"
 MAX_STEP="${MAX_STEP:-300}"
-OUT="${OUT:-/tmp/khaymali-real-path}"
+OUT="${OUT:-/tmp/peyvand-real-path}"
 cmd="${1:-}"
 
 case "$cmd" in

@@ -1,19 +1,19 @@
 [Unit]
 Description=GO Simple Tunnel
-Documentation=https://khaymali-gost.run/
+Documentation=https://peyvand-gost.run/
 After=network-online.target nss-lookup.target
-ConditionPathExists=/etc/khaymali/khaymali-gost.yml
+ConditionPathExists=/etc/peyvand/peyvand-gost.yml
 
 [Service]
 Type=simple
-WorkingDirectory=/run/khaymali-gost
-ExecStart=/usr/bin/khaymali-gost -C /etc/khaymali/khaymali-gost.yml
+WorkingDirectory=/run/peyvand-gost
+ExecStart=/usr/bin/peyvand-gost -C /etc/peyvand/peyvand-gost.yml
 ExecReload=/bin/kill -SIGHUP $MAINPID
 
 DynamicUser=yes
-ConfigurationDirectory=khaymali-gost
-RuntimeDirectory=khaymali-gost
-LogsDirectory=khaymali-gost
+ConfigurationDirectory=peyvand-gost
+RuntimeDirectory=peyvand-gost
+LogsDirectory=peyvand-gost
 TimeoutStopSec=5s
 Restart=on-failure
 RestartSec=1s

@@ -1,20 +1,20 @@
-//! End-to-End Tests for Khaymali v0.27:
+//! End-to-End Tests for Peyvand v0.27:
 //!   * Network Filtering & Censorship Forensics Engine (`src/censor.rs`)
 //!   * Hysteresis, cooldown, recovery alerts & closed-loop core countermeasures
 //!   * Telegram Bot `/censor`, `/filter`, `/intel`, `/sbsx` commands + SOCKS5 proxy config
 //!   * Alerts 3800-char safe clipping & urgent alert delivery
 //!   * SBS-X precomputed GF(2^8) RS-FEC + dual-path handshake failover when primary is dead
 
-use khaymali::alerts::{clip_telegram, telegram_config};
-use khaymali::censor::{
+use peyvand::alerts::{clip_telegram, telegram_config};
+use peyvand::censor::{
     apply_countermeasures, classify_filtering, format_telegram_alert, CensorEvidence,
     CensorMonitor, CensorRegime,
 };
-use khaymali::sbsx::{self, CauchyRsCodec, SbsxCarrierListener};
-use khaymali::tgbot::{
+use peyvand::sbsx::{self, CauchyRsCodec, SbsxCarrierListener};
+use peyvand::tgbot::{
     api_config_with_proxy, format_censor, format_sbsx, parse_command, Cmd,
 };
-use khaymali::transport_engine::{CarrierKind, TransportRegistry};
+use peyvand::transport_engine::{CarrierKind, TransportRegistry};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UdpSocket;
@@ -125,7 +125,7 @@ fn e2e_tgbot_commands_proxy_and_alerts_clipping() {
 
 #[tokio::test]
 async fn e2e_sbsx_dual_path_handshake_failover_when_primary_is_dead() {
-    let key = b"khaymali-v27-dual-failover-key!!".to_vec();
+    let key = b"peyvand-v27-dual-failover-key!!".to_vec();
 
     // Allocate an unreachable/blackholed primary UDP port (nobody listening on it)
     let dead_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();

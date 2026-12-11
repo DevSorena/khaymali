@@ -314,7 +314,7 @@ pub fn compute_resume_proof(
     epoch: u32,
 ) -> [u8; RESUME_PROOF_LEN] {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(token).expect("hmac accepts 32B key");
-    mac.update(b"khaymali/resume-proof/v1");
+    mac.update(b"peyvand/resume-proof/v1");
     mac.update(peer_noise_pub);
     mac.update(session_id);
     mac.update(&epoch.to_be_bytes());

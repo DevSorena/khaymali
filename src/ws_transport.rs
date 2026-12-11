@@ -1,12 +1,12 @@
 //! RFC 6455 WebSocket & WSS-over-Camo Carrier Transport (`ws://HOST:PORT`, `wss://HOST:PORT`).
 //!
-//! Ported from Khaymali's `wss_carrier.go` + FRP/Backhaul `ws`/`wss` transports with zero extra
+//! Ported from Peyvand's `wss_carrier.go` + FRP/Backhaul `ws`/`wss` transports with zero extra
 //! crate dependencies (pure-Rust SHA-1 + Base64 for RFC 6455 `Sec-WebSocket-Accept`):
 //!   * `ws://HOST:PORT`: HTTP/1.1 Upgrade + masked client / unmasked server binary WebSocket frames.
-//!   * `wss://HOST:PORT`: Runs RFC 6455 WebSocket *inside* Khaymali's TLS 1.3 Camouflage
+//!   * `wss://HOST:PORT`: Runs RFC 6455 WebSocket *inside* Peyvand's TLS 1.3 Camouflage
 //!     (`camo::client` / `camo::server`) so DPI sees standard TLS 1.3 + HTTPS and unauthenticated
 //!     probes fall back cleanly to the configured Decoy site.
-//!   * Constant-time `X-Khaymali-Auth` HMAC-SHA256 header when `auth_key` is provided.
+//!   * Constant-time `X-Peyvand-Auth` HMAC-SHA256 header when `auth_key` is provided.
 //!   * Exposes `BoxRw` (`AsyncRead + AsyncWrite`) so `Noise_IK` and `MuxCarrier` run natively on top.
 
 use crate::camo::{self, CamoCfg, Replay};
@@ -53,7 +53,7 @@ fn extract_ws_auth<'a>(req: &'a str) -> Option<&'a str> {
             }
         }
     }
-    find_header(req, "X-Khaymali-Auth")
+    find_header(req, "X-Peyvand-Auth")
 }
 
 /// Pure-Rust SHA-1 (FIPS 180-4) strictly for RFC 6455 `Sec-WebSocket-Accept`.
@@ -146,7 +146,7 @@ pub fn b64_encode(data: &[u8]) -> String {
     out
 }
 
-/// URL-safe Base64 encoder without padding (matches Khaymali `pt1_` / bundle codes).
+/// URL-safe Base64 encoder without padding (matches Peyvand `pt1_` / bundle codes).
 pub fn b64url_encode(data: &[u8]) -> String {
     b64_encode(data)
         .replace('+', "-")
@@ -192,7 +192,7 @@ pub fn ws_accept_key(client_key: &str) -> String {
 
 fn compute_auth_tag(auth_key: &[u8], ws_key: &str) -> String {
     let mut mac = HmacSha256::new_from_slice(auth_key).expect("HMAC accepts any key size");
-    mac.update(b"khaymali-ws-v1:");
+    mac.update(b"peyvand-ws-v1:");
     mac.update(ws_key.trim().as_bytes());
     hex(&mac.finalize().into_bytes()[..16])
 }
@@ -536,7 +536,7 @@ mod tests {
     #[test]
     fn rfc6455_accept_vector_and_base64_roundtrip() {
         assert_eq!(ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-        let raw = b"khaymali-tunnel-v0.18";
+        let raw = b"peyvand-tunnel-v0.18";
         let enc = b64url_encode(raw);
         assert_eq!(b64_decode(&enc).unwrap(), raw);
     }

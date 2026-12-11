@@ -1,4 +1,4 @@
-Khaymali Tunnel v0.42.0 — Nova Carriers + Khaymali-Gost + Advanced FRP
+Peyvand Tunnel v0.43.0 — Complete Rebranding + Full Connection Test + Autopilot
 =====================================================================
 STATUS: COMPILED & VERIFIED locally (0 errors, 0 warnings)
   - cargo check --all-targets --features full: PASS
@@ -6,15 +6,15 @@ STATUS: COMPILED & VERIFIED locally (0 errors, 0 warnings)
   - cargo test --locked --lib: 638 passed, 0 failed, 1 ignored
   - cargo test --locked --lib --features full: 638 passed, 0 failed, 1 ignored
   - cargo test --locked --test neg_security: 22 passed, 0 failed
-  - bash -n scripts/khaymali-manager: PASS
-  - strictly 7-bit ASCII scripts/khaymali-manager: PASS (no `LC_ALL=C grep -P '[^\x00-\x7f]'` output)
-  - StateDirectory=khaymali-$role preserved in write_unit
-  - python3 -m py_compile scripts/khaymali-tui: PASS
+  - bash -n scripts/peyvand-manager: PASS
+  - strictly 7-bit ASCII scripts/peyvand-manager: PASS (no `LC_ALL=C grep -P '[^\x00-\x7f]'` output)
+  - StateDirectory=peyvand-$role preserved in write_unit
+  - python3 -m py_compile scripts/peyvand-tui: PASS
   - python3 scripts/check_balance.py: PASS
   - python3 scripts/check_xrefs.py: PASS
-  - scripts/khaymali-gost-install.sh bash -n: PASS
-  - integrations/khaymali-gost: `khaymali-gost` rebranded `go-gost/gost` v3.3.3 (MIT); `go test ./cmd/khaymali-gost` PASS
+  - scripts/peyvand-gost-install.sh bash -n: PASS
+  - integrations/peyvand-gost: `peyvand-gost` rebranded `go-gost/gost` v3.3.3 (MIT); `go test ./cmd/peyvand-gost` PASS
 
 New novel transports: sadaf:// nafas:// tufan:// peygham://
-Khaymali-Gost relay transports: kh-gost-relay-{tls,wss,quic,grpc,h2,kcp,obfs}
+Peyvand-Gost relay transports: peyvand-gost-relay-{tls,wss,quic,grpc,h2,kcp,obfs}
 Advanced FRP: frp-{quic,wss-cdn,kcp-turbo,tcpmux-sni,xtcp,sudp,stealth-tls}

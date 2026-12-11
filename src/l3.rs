@@ -65,7 +65,7 @@ pub struct TunConfig {
 impl Default for TunConfig {
     fn default() -> Self {
         Self {
-            if_name: "khaymali0".to_string(),
+            if_name: "peyvand0".to_string(),
             mode: L3Mode::Tun,
             local_cidr: "10.200.0.1/30".to_string(),
             peer_ip: IpAddr::V4(Ipv4Addr::new(10, 200, 0, 2)),
@@ -469,7 +469,7 @@ fn ipv4_checksum(hdr: &[u8; 20]) -> u16 {
 }
 
 /// Cryptographically isolated WireGuard/BoringTun adapter contract.
-/// Keeps WireGuard static/ephemeral keys strictly separated from Khaymali `Noise_IK` keys.
+/// Keeps WireGuard static/ephemeral keys strictly separated from Peyvand `Noise_IK` keys.
 #[derive(Clone, Debug)]
 pub struct WireGuardAdapterConfig {
     pub wg_interface: String,
@@ -597,7 +597,7 @@ impl RoutePolicy {
 
 /// Kernel-Level Transparent Port Forwarding preserving the real client source IP (`mode=kernel`).
 ///
-/// Uses a dedicated `iptables` chain (`KHAYMALI_PREROUTING` / `KHAYMALI_MANGLE`) and policy
+/// Uses a dedicated `iptables` chain (`PEYVAND_PREROUTING` / `PEYVAND_MANGLE`) and policy
 /// routing table (`151` via L3 TUN interface) so forwarded packets retain the original client
 /// IPv4 source address without SNAT masquerading, and cleans up cleanly on drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -634,22 +634,22 @@ impl KernelTransparentForwarder {
     pub fn render_apply_commands(&self) -> Vec<Vec<String>> {
         let mut cmds: Vec<Vec<String>> = vec![
             vec!["sysctl".into(), "-w".into(), "net.ipv4.ip_forward=1".into()],
-            vec!["iptables".into(), "-t".into(), "nat".into(), "-N".into(), "KHAYMALI_PREROUTING".into()],
-            vec!["iptables".into(), "-t".into(), "nat".into(), "-F".into(), "KHAYMALI_PREROUTING".into()],
-            vec!["iptables".into(), "-t".into(), "mangle".into(), "-N".into(), "KHAYMALI_MANGLE".into()],
-            vec!["iptables".into(), "-t".into(), "mangle".into(), "-F".into(), "KHAYMALI_MANGLE".into()],
+            vec!["iptables".into(), "-t".into(), "nat".into(), "-N".into(), "PEYVAND_PREROUTING".into()],
+            vec!["iptables".into(), "-t".into(), "nat".into(), "-F".into(), "PEYVAND_PREROUTING".into()],
+            vec!["iptables".into(), "-t".into(), "mangle".into(), "-N".into(), "PEYVAND_MANGLE".into()],
+            vec!["iptables".into(), "-t".into(), "mangle".into(), "-F".into(), "PEYVAND_MANGLE".into()],
             vec!["ip".into(), "route".into(), "replace".into(), "default".into(), "dev".into(), self.tun_if.clone(), "table".into(), "151".into()],
             vec!["ip".into(), "rule".into(), "add".into(), "fwmark".into(), "0x518".into(), "table".into(), "151".into()],
         ];
         for r in &self.rules {
             let dst = format!("{}:{}", r.target_ip, r.target_port);
             cmds.push(vec![
-                "iptables".into(), "-t".into(), "nat".into(), "-A".into(), "KHAYMALI_PREROUTING".into(),
+                "iptables".into(), "-t".into(), "nat".into(), "-A".into(), "PEYVAND_PREROUTING".into(),
                 "-p".into(), r.proto.into(), "--dport".into(), r.listen_port.to_string(),
                 "-j".into(), "DNAT".into(), "--to-destination".into(), dst,
             ]);
             cmds.push(vec![
-                "iptables".into(), "-t".into(), "mangle".into(), "-A".into(), "KHAYMALI_MANGLE".into(),
+                "iptables".into(), "-t".into(), "mangle".into(), "-A".into(), "PEYVAND_MANGLE".into(),
                 "-p".into(), r.proto.into(), "--dport".into(), r.listen_port.to_string(),
                 "-j".into(), "MARK".into(), "--set-mark".into(), "0x518".into(),
             ]);
@@ -659,12 +659,12 @@ impl KernelTransparentForwarder {
 
     pub fn render_cleanup_commands(&self) -> Vec<Vec<String>> {
         vec![
-            vec!["iptables".into(), "-t".into(), "nat".into(), "-D".into(), "PREROUTING".into(), "-j".into(), "KHAYMALI_PREROUTING".into()],
-            vec!["iptables".into(), "-t".into(), "nat".into(), "-F".into(), "KHAYMALI_PREROUTING".into()],
-            vec!["iptables".into(), "-t".into(), "nat".into(), "-X".into(), "KHAYMALI_PREROUTING".into()],
-            vec!["iptables".into(), "-t".into(), "mangle".into(), "-D".into(), "PREROUTING".into(), "-j".into(), "KHAYMALI_MANGLE".into()],
-            vec!["iptables".into(), "-t".into(), "mangle".into(), "-F".into(), "KHAYMALI_MANGLE".into()],
-            vec!["iptables".into(), "-t".into(), "mangle".into(), "-X".into(), "KHAYMALI_MANGLE".into()],
+            vec!["iptables".into(), "-t".into(), "nat".into(), "-D".into(), "PREROUTING".into(), "-j".into(), "PEYVAND_PREROUTING".into()],
+            vec!["iptables".into(), "-t".into(), "nat".into(), "-F".into(), "PEYVAND_PREROUTING".into()],
+            vec!["iptables".into(), "-t".into(), "nat".into(), "-X".into(), "PEYVAND_PREROUTING".into()],
+            vec!["iptables".into(), "-t".into(), "mangle".into(), "-D".into(), "PREROUTING".into(), "-j".into(), "PEYVAND_MANGLE".into()],
+            vec!["iptables".into(), "-t".into(), "mangle".into(), "-F".into(), "PEYVAND_MANGLE".into()],
+            vec!["iptables".into(), "-t".into(), "mangle".into(), "-X".into(), "PEYVAND_MANGLE".into()],
             vec!["ip".into(), "rule".into(), "del".into(), "fwmark".into(), "0x518".into(), "table".into(), "151".into()],
             vec!["ip".into(), "route".into(), "flush".into(), "table".into(), "151".into()],
         ]
@@ -681,29 +681,29 @@ impl KernelTransparentForwarder {
         }
         // Attach jump hooks idempotently
         let has_nat = Command::new("iptables")
-            .args(["-t", "nat", "-C", "PREROUTING", "-j", "KHAYMALI_PREROUTING"])
+            .args(["-t", "nat", "-C", "PREROUTING", "-j", "PEYVAND_PREROUTING"])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
         if !has_nat {
             let st = Command::new("iptables")
-                .args(["-t", "nat", "-I", "PREROUTING", "1", "-j", "KHAYMALI_PREROUTING"])
+                .args(["-t", "nat", "-I", "PREROUTING", "1", "-j", "PEYVAND_PREROUTING"])
                 .status()?;
             if !st.success() {
-                bail!("failed to install KHAYMALI_PREROUTING iptables jump rule");
+                bail!("failed to install PEYVAND_PREROUTING iptables jump rule");
             }
         }
         let has_mangle = Command::new("iptables")
-            .args(["-t", "mangle", "-C", "PREROUTING", "-j", "KHAYMALI_MANGLE"])
+            .args(["-t", "mangle", "-C", "PREROUTING", "-j", "PEYVAND_MANGLE"])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
         if !has_mangle {
             let st = Command::new("iptables")
-                .args(["-t", "mangle", "-I", "PREROUTING", "1", "-j", "KHAYMALI_MANGLE"])
+                .args(["-t", "mangle", "-I", "PREROUTING", "1", "-j", "PEYVAND_MANGLE"])
                 .status()?;
             if !st.success() {
-                bail!("failed to install KHAYMALI_MANGLE iptables jump rule");
+                bail!("failed to install PEYVAND_MANGLE iptables jump rule");
             }
         }
         Ok(())
@@ -779,7 +779,7 @@ mod tests {
 
     #[test]
     fn tun_validation_rejects_bad_names_and_cidrs() {
-        assert!(validate_if_name("khaymali0").is_ok());
+        assert!(validate_if_name("peyvand0").is_ok());
         assert!(validate_if_name("if;rm -rf /").is_err());
         assert!(validate_if_name("too_long_interface_name").is_err());
         assert!(validate_cidr_str("10.200.0.1/30").is_ok());

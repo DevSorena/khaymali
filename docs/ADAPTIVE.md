@@ -30,7 +30,7 @@
   (محدودیت: جریانِ در حال انتقال را نمی‌شود منتقل کرد؛ این الگو برای کوتاه‌جریان‌ها و استخر تازه کمک می‌کند.)
 - **outage دوره‌ای**: طول و دوره‌ی قطع‌ها؛ نزدیک پایان پیش‌بینی‌شده probe هر ~۱ ثانیه می‌شود تا برگشت سریع‌تر دیده شود.
 - فقط خوشه‌ی فشرده (MAD ≤ ۲۰–۳۵٪) الگو حساب می‌شود؛ مرگ‌های تصادفی الگو نیستند.
-- فایل: `/var/lib/khaymali/<role>-adapt.state` (یا `--adapt-state FILE|off`). قدیمی‌تر از ۷ روز نادیده گرفته می‌شود.
+- فایل: `/var/lib/peyvand/<role>-adapt.state` (یا `--adapt-state FILE|off`). قدیمی‌تر از ۷ روز نادیده گرفته می‌شود.
 
 ## ۳. گلوگاه‌ها
 
@@ -43,7 +43,7 @@
 
 ## مشاهده
 
-- متریک‌ها: `khaymali_adapt_condition` (0 normal، 1 degraded، 2 hostile، 3 blackout، 4 recovering)،
+- متریک‌ها: `peyvand_adapt_condition` (0 normal، 1 degraded، 2 hostile، 3 blackout، 4 recovering)،
   `adapt_pool_target`، `adapt_bottleneck_mask` (1/2/4/8)، `adapt_pattern_*`، `adapt_recoveries_total`،
   `adapt_blackout_seconds_total`، `adapt_hedged_dials_total`.
 - Control socket: `{"method":"adapt.status"}`.
@@ -55,8 +55,8 @@
 ```bash
 cargo generate-lockfile                         # فقط اگر Cargo.lock هنوز ایجاد نشده است
 cargo test --release --locked --lib adapt     # ۲۰ تست واحد قطعی (زمان تزریقی)
-bash tests/chaos.sh target/release/khaymali   # قطع/وصل Exit با باینری واقعی
-bash tests/stress.sh target/release/khaymali 300
+bash tests/chaos.sh target/release/peyvand   # قطع/وصل Exit با باینری واقعی
+bash tests/stress.sh target/release/peyvand 300
 ```
 
 ## نکات یکپارچه‌سازی با LinkPool / mux

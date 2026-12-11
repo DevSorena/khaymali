@@ -538,7 +538,7 @@ pub fn derive_rendezvous_slot(network_secret: &[u8], epoch_hour: u64) -> String 
     use sha2::Sha256;
     type HmacSha256 = Hmac<Sha256>;
     let mut mac = <HmacSha256 as Mac>::new_from_slice(network_secret).expect("HMAC key");
-    mac.update(b"khaymali-caravan-rendezvous-v1");
+    mac.update(b"peyvand-caravan-rendezvous-v1");
     mac.update(&epoch_hour.to_be_bytes());
     let digest = mac.finalize().into_bytes();
     crate::util::hex(&digest[..8])

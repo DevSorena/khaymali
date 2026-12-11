@@ -4,7 +4,7 @@ Last updated: 2026-11-28, after the v0.22.1 hardening pass. Keep this file short
 update it at the end of every work round.
 
 ## What it is
-Khaymali Tunnel: a Rust (single `khaymali` binary, edition 2021, toolchain pinned to 1.85.0) censorship-
+Peyvand Tunnel: a Rust (single `peyvand` binary, edition 2021, toolchain pinned to 1.85.0) censorship-
 circumvention tunnel. Entry (Iran) <-> optional Bridge <-> Exit (abroad), Noise_IK, TLS camouflage, mux +
 session-resume, adaptive recovery, pool/autopilot, Tunneling Suite (WS/WSS, SSH, Spoof+WG, GRE/FOU wraps,
 FRP/Backhaul/Xray managers, Cluster Mesh/LB), Micro-NLP (`harsh_nlp.rs`, shadow by default), backups, Telegram
@@ -13,13 +13,13 @@ bot. Web panel and `customers.rs` were removed in 0.22.0 and must stay out.
 ## Layout
 - `src/` 50+ modules (~33k lines). Entry points: `main.rs` (CLI/`Args`), `entry.rs`, `exit.rs`, `bridge.rs`.
   NLP: `kani_nlp.rs` (text/telemetry classifier), `harsh_nlp.rs` (6 regimes, wired in `recovery.rs`,
-  RPC in `control.rs`, env `KHAYMALI_NLP_MODE=shadow|active|off`).
-- `tests/` loopback e2e (`integration`, `eof_e2e`, `pool_e2e`, `autopilot_e2e`, `khaymali_suite_e2e`, `chaos`,
+  RPC in `control.rs`, env `PEYVAND_NLP_MODE=shadow|active|off`).
+- `tests/` loopback e2e (`integration`, `eof_e2e`, `pool_e2e`, `autopilot_e2e`, `peyvand_suite_e2e`, `chaos`,
   `netem`, `stress`, `stress_harsh`), `neg_security.rs`, `harsh_proxy.py` (userspace impairment proxy),
   `scripts_selftest.sh` + `tools/mini_socks5.py` (tests the test tooling, no binary needed).
 - `scripts/` `server_verify.sh` (everything root-only, one command), `real_path_check.sh` (two real servers),
   `stress_live_300.sh` (loopback-only load generator), `stress_harsh_300_ab.sh` (netns + netem A/B),
-  `ab_compare.py`, `check_baseline_regression.py`, `eval_nlp_replay.py`, `khaymali-manager`, `khaymali-tui`.
+  `ab_compare.py`, `check_baseline_regression.py`, `eval_nlp_replay.py`, `peyvand-manager`, `peyvand-tui`.
 - `docs/RELEASE_GUIDE.md` is the release procedure. `RELEASE_STATUS.txt` is the honest test status.
 
 ## Verified vs not verified (as of this round)
@@ -52,7 +52,7 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
 - Added `baran.rs` (upgraded), `kavir.rs`, `sarab.rs`, `pacer.rs`, `fleet_oracle.rs`; zero new crates.
 - Upgraded `fountain.rs`, `sbsx.rs`, `bond.rs`, `porthop.rs`, `evasion.rs`, `cluster_lb.rs`,
   `transport_engine.rs`, `intelligence.rs`, `censor.rs`, `autopilot.rs`, `main.rs` (`fec-bench`),
-  `ltm/menu.rs` (v0.35), and `scripts/khaymali-tui` (Tab 7 AUTOPILOT).
+  `ltm/menu.rs` (v0.35), and `scripts/peyvand-tui` (Tab 7 AUTOPILOT).
 - Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.35.0`. Run `cargo test --locked --lib`
   and `cargo test --locked --test neg_security` before tagging `v0.35.0`.
 
@@ -62,7 +62,7 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
   `FlowGuillotineDetector`, `TacticalAdvice::compute_full`, clean `FlightRecorder` formatting).
 - Upgraded `autopilot.rs` (`simorgh://`, `hourly_wins` `A|h|c|n`, `plan_shadow_race`,
   `apply_oracle_penalties`), `mux.rs` (`PriorityTxQueue`), `transport_engine.rs`, `censor.rs`,
-  `main.rs` (`fec-bench` + `tactical`), `ltm/menu.rs` & `scripts/khaymali-tui` (v0.36.0).
+  `main.rs` (`fec-bench` + `tactical`), `ltm/menu.rs` & `scripts/peyvand-tui` (v0.36.0).
 - Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.36.0`. Zero new crates.
 
 ## v0.37.0 Omega Wave pass (2026-12-04)
@@ -72,7 +72,7 @@ of the proxy), and any benefit of active NLP over shadow (A/B shows noise-level 
   and flood-guard sudden-censorship flip detection.
 - Added `src/radio_wave.rs` (PULSE-FHSS, DSSS-CHIRP, DTN-ARK, BEACON-DNS, WAVE-MESH) and `src/pair_test.rs`
   (2-server paired 15-protocol tester with mutual scoreboard delivery & 1-click Smart Auto-Setup).
-- Upgraded `scripts/khaymali-manager` (`conntest`, MORPH/Hot Spare toggles, 117-col dual-panel) and `scripts/khaymali-tui`.
+- Upgraded `scripts/peyvand-manager` (`conntest`, MORPH/Hot Spare toggles, 117-col dual-panel) and `scripts/peyvand-tui`.
 - Synced `Cargo.toml` + `Cargo.lock` + `src/lib.rs` to `0.37.0`. Zero new crates.
 
 ## v0.39.0 Sentinel Wave pass (2026-12-06)

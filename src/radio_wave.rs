@@ -46,7 +46,7 @@ impl FhssHopper {
         }
         let min_d = min_dwell_secs.clamp(2, 300);
         let max_d = max_dwell_secs.clamp(min_d, 600);
-        let key = hmac_sha256(secret, &[b"khaymali/fhss/kdf/v1"]);
+        let key = hmac_sha256(secret, &[b"peyvand/fhss/kdf/v1"]);
         Ok(Self {
             ports,
             key,
@@ -112,7 +112,7 @@ pub struct ChirpCodec {
 impl ChirpCodec {
     pub fn new(secret: &[u8]) -> Self {
         Self {
-            key: hmac_sha256(secret, &[b"khaymali/chirp/kdf/v1"]),
+            key: hmac_sha256(secret, &[b"peyvand/chirp/kdf/v1"]),
         }
     }
 
@@ -374,7 +374,7 @@ impl BeaconDnsCodec {
             bail!("invalid beacon DNS zone '{zone}'");
         }
         Ok(Self {
-            key: hmac_sha256(secret, &[b"khaymali/beacon/dns/v1"]),
+            key: hmac_sha256(secret, &[b"peyvand/beacon/dns/v1"]),
             zone: z,
         })
     }
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn beacon_dns_encodes_rfc1035_qname_and_rejects_tampering() {
         let codec = BeaconDnsCodec::new(b"dns-beacon-secret", "t.example.org").unwrap();
-        let msg = b"khaymali-emergency-beacon-v37";
+        let msg = b"peyvand-emergency-beacon-v37";
         let q = codec.encode_qname(42, msg).unwrap();
         assert!(q.len() <= 253);
         assert!(q.split('.').all(|l| !l.is_empty() && l.len() <= 63));

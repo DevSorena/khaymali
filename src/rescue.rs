@@ -1,6 +1,6 @@
 //! Connectivity Rescue & Tunnel Egress Bridge (`src/rescue.rs`).
 //!
-//! Ported from Khaymali's `rescue.go` & `tunnel_egress.go`.
+//! Ported from Peyvand's `rescue.go` & `tunnel_egress.go`.
 
 use anyhow::{bail, Result};
 use std::process::Command;
@@ -59,8 +59,8 @@ pub async fn detect_one_way_block(
         format!(
             "One-way outbound TCP block suspected (ICMP ok, TCP to {addr} dropped). \
              Activate Rescue Reverse-Dial:\n  \
-             Iran (Entry):   khaymali entry --listen-exit 0.0.0.0:{local_listen_port} ...\n  \
-             Foreign (Exit): khaymali exit  --reverse-entry <IRAN_IP>:{local_listen_port} --reverse-pool 8 ..."
+             Iran (Entry):   peyvand entry --listen-exit 0.0.0.0:{local_listen_port} ...\n  \
+             Foreign (Exit): peyvand exit  --reverse-entry <IRAN_IP>:{local_listen_port} --reverse-pool 8 ..."
         )
     } else if tcp_outbound_ok {
         format!("Direct outbound TCP to {addr} succeeded; rescue not needed.")

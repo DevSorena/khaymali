@@ -1,8 +1,8 @@
-//! Interactive tunnel manager menu (integrated into `khaymali tunnels`).
+//! Interactive tunnel manager menu (integrated into `peyvand tunnels`).
 
 use super::config::ensure_state_dir;
 use super::drivers::{primary_ip, TunnelDriver};
-use super::kmlight::{self, KmLightConfig};
+use super::peyvand_light::{self, PeyvandLightConfig};
 use super::persistence::{self, SavedTunnel};
 use super::registry::{by_id, PROTOCOLS};
 use super::cleanup::auto_cleanup;
@@ -25,17 +25,17 @@ fn need_root() -> Result<()> {
     Ok(())
 }
 
-const DEFAULT_AP_STATE: &str = "/var/lib/khaymali/autopilot.state";
+const DEFAULT_AP_STATE: &str = "/var/lib/peyvand/autopilot.state";
 
 fn banner() {
     println!("\n======================================================");
-    println!("  Khaymali Control Center v0.41.1 (Vanguard Wave + Sentinel + Omega)");
+    println!("  Peyvand Control Center v{} (Complete Feature Console + Full Connection Test)", env!("CARGO_PKG_VERSION"));
     println!("  Core + Autopilot + Harsh-Net Stealth + Blackout Ops");
     println!("======================================================");
     println!("  -- Kernel Tunnels & Light --");
     println!("   1) List kernel/light protocols");
     println!("   2) Create kernel tunnel (root)");
-    println!("   3) Khaymali Light setup (root)");
+    println!("   3) Peyvand Light setup (root)");
     println!("   4) Light status / restart");
     println!("   5) Restore persisted tunnels (root)");
     println!("   6) Install boot restore service (root)");
@@ -54,7 +54,7 @@ fn banner() {
     println!("  18) Tactical Advice (Vanguard + Omega Wave)");
     println!("  19) Sentinel Panel (Burn-Clock / Thrash-Guard / Brownout)");
     println!("  20) Vanguard & Mirage Panel (ZALZAL / SHABNAM / SARAB / SANGAR / BADSABA DNS)");
-    println!("  21) Full Connection Test & Wartime Audit (All 23 Tunnels)");
+    println!("  21) Full Connection Test & Wartime Audit (All registered Tunnels)");
     println!("   c) Clean temporary interfaces (root)");
     println!("   0) Exit");
     println!("------------------------------------------------------");
@@ -65,7 +65,7 @@ pub fn run_menu() -> Result<()> {
     run_control_center()
 }
 
-/// Interactive built-in control center (`khaymali menu` fallback and `khaymali tunnels`).
+/// Interactive built-in control center (`peyvand menu` fallback and `peyvand tunnels`).
 pub fn run_control_center() -> Result<()> {
     ensure_state_dir().ok();
     crate::brain::init(Some(DEFAULT_AP_STATE));
@@ -158,7 +158,7 @@ fn create_tunnel() -> Result<()> {
             return Ok(());
         }
     };
-    if proto.id == "kmlight" {
+    if proto.id == "peyvand_light" {
         return light_setup();
     }
     let remote = read_line("Remote IP: ");
@@ -201,11 +201,11 @@ fn light_setup() -> Result<()> {
     let role = if role == "client" { "client" } else { "server" };
     let secret = {
         let s = read_line("Shared key (blank = auto): ");
-        if s.is_empty() { kmlight::gen_secret() } else { s }
+        if s.is_empty() { peyvand_light::gen_secret() } else { s }
     };
     let tun_name = {
-        let s = read_line("Interface [kmlight0]: ");
-        if s.is_empty() { "kmlight0".into() } else { s }
+        let s = read_line("Interface [peyvand_light0]: ");
+        if s.is_empty() { "peyvand_light0".into() } else { s }
     };
     let tun_ip = {
         let s = read_line("Inner IP [10.200.0.1]: ");
@@ -216,7 +216,7 @@ fn light_setup() -> Result<()> {
         if s.is_empty() { "10.200.0.2".into() } else { s }
     };
     let mtu: u32 = read_line("MTU [1400]: ").parse().unwrap_or(1400);
-    let mut cfg = KmLightConfig {
+    let mut cfg = PeyvandLightConfig {
         role: role.into(),
         listen: String::new(),
         remote: String::new(),
@@ -243,18 +243,18 @@ fn light_setup() -> Result<()> {
         cfg.remote = read_line("Remote host:port: ");
         cfg.local = read_line("Local bind IP (optional): ");
     }
-    kmlight::save_config(&cfg)?;
-    kmlight::install_service()?;
-    println!("[+] Khaymali Light configured. Secret: {secret}");
+    peyvand_light::save_config(&cfg)?;
+    peyvand_light::install_service()?;
+    println!("[+] Peyvand Light configured. Secret: {secret}");
     Ok(())
 }
 
 fn light_manage() {
     println!("a) status  b) restart  c) stop");
     match read_line("Light> ").as_str() {
-        "a" => kmlight::service_status(),
-        "b" => kmlight::service_restart(),
-        "c" => kmlight::service_stop(),
+        "a" => peyvand_light::service_status(),
+        "b" => peyvand_light::service_restart(),
+        "c" => peyvand_light::service_stop(),
         _ => {}
     }
 }
@@ -268,8 +268,8 @@ fn optimize_sysctl() {
 
 fn run_qos_interactive() -> Result<()> {
     use super::qos::{self, QosProfile};
-    let dev = read_line("Tunnel interface [kmlight0]: ");
-    let dev = if dev.is_empty() { "kmlight0".into() } else { dev };
+    let dev = read_line("Tunnel interface [peyvand_light0]: ");
+    let dev = if dev.is_empty() { "peyvand_light0".into() } else { dev };
     println!("Profiles:");
     println!("  1) host only (BBR + fq sysctl)");
     println!("  2) low-latency (fq_codel on iface)");
@@ -550,9 +550,9 @@ fn show_sentinel_panel() {
     print!("{}", crate::brain::with_burn(|b| b.report(now)));
     println!("  {}", crate::brain::with_thrash(|t| t.status(now)));
     println!("  {}", crate::brain::with_brownout(|s| s.status(now)));
-    println!("  Opt-in env: KHAYMALI_AUTOPILOT_BROWNOUT=act  (move a strangled tunnel)");
-    println!("              KHAYMALI_AUTOPILOT_ROTATE=on     (rotate before the learned burn age)");
-    println!("  Reset breakers: khaymali sentinel reset-breakers");
+    println!("  Opt-in env: PEYVAND_AUTOPILOT_BROWNOUT=act  (move a strangled tunnel)");
+    println!("              PEYVAND_AUTOPILOT_ROTATE=on     (rotate before the learned burn age)");
+    println!("  Reset breakers: peyvand sentinel reset-breakers");
 }
 
 fn show_vanguard_panel() {
@@ -566,17 +566,17 @@ fn show_vanguard_panel() {
     println!("    * SARAB   (sarab://UP:PORT+DOWN:PORT)      --sarab-listen    (rotating PolyFrame + split path)");
     println!("    * SANGAR  (sangar://IP:PORT)               --sangar-listen   (TCP-443 Web-Markov + Baton)");
     println!("    * BADSABA (badsaba://IP:53/t.example.com)  --badsaba-listen --badsaba-zone (DNS Wartime Survival)");
-    println!("  Env toggles: KHAYMALI_AUTO_VANGUARD=on | KHAYMALI_BADSABA_ZONE=<zone> | KHAYMALI_BADSABA_TARGET=<ip:53>");
-    println!("  CLI: khaymali vanguard | khaymali omega | khaymali pair-test | khaymali entropy-check");
+    println!("  Env toggles: PEYVAND_AUTO_VANGUARD=on | PEYVAND_BADSABA_ZONE=<zone> | PEYVAND_BADSABA_TARGET=<ip:53>");
+    println!("  CLI: peyvand vanguard | peyvand omega | peyvand pair-test | peyvand entropy-check");
 }
 
 fn run_pair_matrix_interactive() {
-    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("khaymali"));
-    println!("\n--- Full Connection Test & Wartime Audit (All 23 Protocols) ---");
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("peyvand"));
+    println!("\n--- Full Connection Test & Wartime Audit (All registered Protocols) ---");
     println!("  1) Start Responder on this server (Kharej / Server A)");
-    println!("  2) Full 23-Protocol Matrix Test (paste khpair:// link)");
-    println!("  3) Wartime / Blackout DNS Survival Sweep (paste khpair:// link)");
-    println!("  4) Quick Matrix Test (paste khpair:// link)");
+    println!("  2) Full Registered-Protocol Matrix Test (paste peyvand-pair:// link)");
+    println!("  3) Wartime / Blackout DNS Survival Sweep (paste peyvand-pair:// link)");
+    println!("  4) Quick Matrix Test (paste peyvand-pair:// link)");
     println!("  5) View Last Saved Matrix Report");
     println!("  0) Back");
     match read_line("ConnTest> ").as_str() {
@@ -596,7 +596,7 @@ fn run_pair_matrix_interactive() {
                 "quick" | "fast" => "quick",
                 _ => "full",
             };
-            let uri = read_line("Paste khpair:// link: ");
+            let uri = read_line("Paste peyvand-pair:// link: ");
             if !uri.is_empty() {
                 let _ = std::process::Command::new(&exe)
                     .args(["pair-test", "client", &uri, "--mode", mode])
@@ -604,9 +604,9 @@ fn run_pair_matrix_interactive() {
             }
         }
         "5" => {
-            match std::fs::read_to_string("/tmp/khaymali-pair-last.txt") {
+            match std::fs::read_to_string("/tmp/peyvand-pair-last.txt") {
                 Ok(txt) => println!("{txt}"),
-                Err(_) => println!("No saved matrix report at /tmp/khaymali-pair-last.txt"),
+                Err(_) => println!("No saved matrix report at /tmp/peyvand-pair-last.txt"),
             }
         }
         _ => {}

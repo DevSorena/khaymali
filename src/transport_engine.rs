@@ -51,20 +51,20 @@ pub enum CarrierKind {
     Tufan,
     /// `peygham://` ultra-stealth CDN / DoH / fragmented-H2 fallback.
     Peygham,
-    /// `kh-gost-relay-tls://` Khaymali-Gost relay over TLS.
-    KhGostRelayTls,
-    /// `kh-gost-relay-wss://` Khaymali-Gost relay over WebSocket/TLS + multiplexed MWS.
-    KhGostRelayWss,
-    /// `kh-gost-relay-quic://` Khaymali-Gost relay over QUIC.
-    KhGostRelayQuic,
-    /// `kh-gost-relay-grpc://` Khaymali-Gost relay over gRPC.
-    KhGostRelayGrpc,
-    /// `kh-gost-relay-h2://` Khaymali-Gost relay over HTTP/2.
-    KhGostRelayH2,
-    /// `kh-gost-relay-kcp://` Khaymali-Gost relay over KCP for high packet loss.
-    KhGostRelayKcp,
-    /// `kh-gost-relay-obfs://` Khaymali-Gost Obfs4-style / TLS obfuscation.
-    KhGostRelayObfs,
+    /// `peyvand-gost-relay-tls://` Peyvand-Gost relay over TLS.
+    PeyvandGostRelayTls,
+    /// `peyvand-gost-relay-wss://` Peyvand-Gost relay over WebSocket/TLS + multiplexed MWS.
+    PeyvandGostRelayWss,
+    /// `peyvand-gost-relay-quic://` Peyvand-Gost relay over QUIC.
+    PeyvandGostRelayQuic,
+    /// `peyvand-gost-relay-grpc://` Peyvand-Gost relay over gRPC.
+    PeyvandGostRelayGrpc,
+    /// `peyvand-gost-relay-h2://` Peyvand-Gost relay over HTTP/2.
+    PeyvandGostRelayH2,
+    /// `peyvand-gost-relay-kcp://` Peyvand-Gost relay over KCP for high packet loss.
+    PeyvandGostRelayKcp,
+    /// `peyvand-gost-relay-obfs://` Peyvand-Gost Obfs4-style / TLS obfuscation.
+    PeyvandGostRelayObfs,
     /// `frp-quic` FRP over QUIC.
     FrpQuic,
     /// `frp-wss-cdn` FRP over WebSocket Secure + CDN fronting + TLS camouflage.
@@ -115,13 +115,13 @@ impl CarrierKind {
             CarrierKind::Nafas => "nafas",
             CarrierKind::Tufan => "tufan",
             CarrierKind::Peygham => "peygham",
-            CarrierKind::KhGostRelayTls => "kh-gost-relay-tls",
-            CarrierKind::KhGostRelayWss => "kh-gost-relay-wss",
-            CarrierKind::KhGostRelayQuic => "kh-gost-relay-quic",
-            CarrierKind::KhGostRelayGrpc => "kh-gost-relay-grpc",
-            CarrierKind::KhGostRelayH2 => "kh-gost-relay-h2",
-            CarrierKind::KhGostRelayKcp => "kh-gost-relay-kcp",
-            CarrierKind::KhGostRelayObfs => "kh-gost-relay-obfs",
+            CarrierKind::PeyvandGostRelayTls => "peyvand-gost-relay-tls",
+            CarrierKind::PeyvandGostRelayWss => "peyvand-gost-relay-wss",
+            CarrierKind::PeyvandGostRelayQuic => "peyvand-gost-relay-quic",
+            CarrierKind::PeyvandGostRelayGrpc => "peyvand-gost-relay-grpc",
+            CarrierKind::PeyvandGostRelayH2 => "peyvand-gost-relay-h2",
+            CarrierKind::PeyvandGostRelayKcp => "peyvand-gost-relay-kcp",
+            CarrierKind::PeyvandGostRelayObfs => "peyvand-gost-relay-obfs",
             CarrierKind::FrpQuic => "frp-quic",
             CarrierKind::FrpWssCdn => "frp-wss-cdn",
             CarrierKind::FrpKcpTurbo => "frp-kcp-turbo",
@@ -164,13 +164,13 @@ impl CarrierKind {
             "nafas" => Some(CarrierKind::Nafas),
             "tufan" | "entangled-multi" => Some(CarrierKind::Tufan),
             "peygham" | "cdn-h2" | "doh-fallback" => Some(CarrierKind::Peygham),
-            "kh-gost-relay-tls" => Some(CarrierKind::KhGostRelayTls),
-            "kh-gost-relay-wss" => Some(CarrierKind::KhGostRelayWss),
-            "kh-gost-relay-quic" => Some(CarrierKind::KhGostRelayQuic),
-            "kh-gost-relay-grpc" => Some(CarrierKind::KhGostRelayGrpc),
-            "kh-gost-relay-h2" => Some(CarrierKind::KhGostRelayH2),
-            "kh-gost-relay-kcp" => Some(CarrierKind::KhGostRelayKcp),
-            "kh-gost-relay-obfs" => Some(CarrierKind::KhGostRelayObfs),
+            "peyvand-gost-relay-tls" => Some(CarrierKind::PeyvandGostRelayTls),
+            "peyvand-gost-relay-wss" => Some(CarrierKind::PeyvandGostRelayWss),
+            "peyvand-gost-relay-quic" => Some(CarrierKind::PeyvandGostRelayQuic),
+            "peyvand-gost-relay-grpc" => Some(CarrierKind::PeyvandGostRelayGrpc),
+            "peyvand-gost-relay-h2" => Some(CarrierKind::PeyvandGostRelayH2),
+            "peyvand-gost-relay-kcp" => Some(CarrierKind::PeyvandGostRelayKcp),
+            "peyvand-gost-relay-obfs" => Some(CarrierKind::PeyvandGostRelayObfs),
             "frp-quic" => Some(CarrierKind::FrpQuic),
             "frp-wss-cdn" => Some(CarrierKind::FrpWssCdn),
             "frp-kcp-turbo" => Some(CarrierKind::FrpKcpTurbo),
@@ -211,13 +211,13 @@ impl CarrierKind {
                 | CarrierKind::Nafas
                 | CarrierKind::Tufan
                 | CarrierKind::Peygham
-                | CarrierKind::KhGostRelayTls
-                | CarrierKind::KhGostRelayWss
-                | CarrierKind::KhGostRelayQuic
-                | CarrierKind::KhGostRelayGrpc
-                | CarrierKind::KhGostRelayH2
-                | CarrierKind::KhGostRelayKcp
-                | CarrierKind::KhGostRelayObfs
+                | CarrierKind::PeyvandGostRelayTls
+                | CarrierKind::PeyvandGostRelayWss
+                | CarrierKind::PeyvandGostRelayQuic
+                | CarrierKind::PeyvandGostRelayGrpc
+                | CarrierKind::PeyvandGostRelayH2
+                | CarrierKind::PeyvandGostRelayKcp
+                | CarrierKind::PeyvandGostRelayObfs
                 | CarrierKind::FrpQuic
                 | CarrierKind::FrpWssCdn
                 | CarrierKind::FrpKcpTurbo
@@ -418,13 +418,13 @@ impl TransportRegistry {
             (CarrierKind::Nafas,      true,  true,  true,   1200, 96.5, 0.45, 0.25, 0.96),
             (CarrierKind::Tufan,      true,  true,  false,  1200, 95.0, 0.30, 0.30, 0.985),
             (CarrierKind::Peygham,    true,  false, false,  1200, 95.0, 0.25, 0.40, 0.995),
-            (CarrierKind::KhGostRelayTls,   true, true, false, 14336, 93.0, 0.20, 0.35, 0.97),
-            (CarrierKind::KhGostRelayWss,   true, true, false, 14336, 94.0, 0.25, 0.40, 0.98),
-            (CarrierKind::KhGostRelayQuic,  true, true, false,  1200, 93.5, 0.40, 0.30, 0.96),
-            (CarrierKind::KhGostRelayGrpc,  true, true, false, 14336, 92.0, 0.25, 0.35, 0.95),
-            (CarrierKind::KhGostRelayH2,    true, true, false, 14336, 92.0, 0.25, 0.35, 0.95),
-            (CarrierKind::KhGostRelayKcp,   true, true, true,   1200, 91.0, 0.95, 0.35, 0.90),
-            (CarrierKind::KhGostRelayObfs,  true, true, false, 14336, 92.0, 0.30, 0.40, 0.97),
+            (CarrierKind::PeyvandGostRelayTls,   true, true, false, 14336, 93.0, 0.20, 0.35, 0.97),
+            (CarrierKind::PeyvandGostRelayWss,   true, true, false, 14336, 94.0, 0.25, 0.40, 0.98),
+            (CarrierKind::PeyvandGostRelayQuic,  true, true, false,  1200, 93.5, 0.40, 0.30, 0.96),
+            (CarrierKind::PeyvandGostRelayGrpc,  true, true, false, 14336, 92.0, 0.25, 0.35, 0.95),
+            (CarrierKind::PeyvandGostRelayH2,    true, true, false, 14336, 92.0, 0.25, 0.35, 0.95),
+            (CarrierKind::PeyvandGostRelayKcp,   true, true, true,   1200, 91.0, 0.95, 0.35, 0.90),
+            (CarrierKind::PeyvandGostRelayObfs,  true, true, false, 14336, 92.0, 0.30, 0.40, 0.97),
             (CarrierKind::FrpQuic,      true, true, false,   1200, 92.5, 0.45, 0.30, 0.95),
             (CarrierKind::FrpWssCdn,    true, true, false, 14336, 93.0, 0.30, 0.35, 0.97),
             (CarrierKind::FrpKcpTurbo,  true, true, true,   1200, 90.5, 0.95, 0.35, 0.90),

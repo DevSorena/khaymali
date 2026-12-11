@@ -5,7 +5,7 @@
 //! TCP. Sending the ClientHello as several small segments with tiny gaps makes that match fail while
 //! every real TLS/camo server (which reads with `read_exact`) reassembles it transparently.
 //!
-//! Set `KHAYMALI_FRAGMENT=off` to disable (default: on).
+//! Set `PEYVAND_FRAGMENT=off` to disable (default: on).
 
 use crate::util::rand_range;
 use std::io;
@@ -21,7 +21,7 @@ pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         !matches!(
-            std::env::var("KHAYMALI_FRAGMENT")
+            std::env::var("PEYVAND_FRAGMENT")
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase()

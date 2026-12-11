@@ -283,7 +283,7 @@ impl TeleportSyncFrame {
         body[41] = self.flags;
         body[42..44].copy_from_slice(&self.nonce);
 
-        let tag = hmac_sha256(session_key, &[b"khaymali/simorgh/teleport/v1", &body]);
+        let tag = hmac_sha256(session_key, &[b"peyvand/simorgh/teleport/v1", &body]);
         let mut wire = [0u8; TELEPORT_WIRE_LEN];
         wire[..TELEPORT_BODY_LEN].copy_from_slice(&body);
         wire[TELEPORT_BODY_LEN..].copy_from_slice(&tag[..TELEPORT_TAG_LEN]);
@@ -297,7 +297,7 @@ impl TeleportSyncFrame {
         }
         let body = &wire[..TELEPORT_BODY_LEN];
         let tag = &wire[TELEPORT_BODY_LEN..];
-        let expected = hmac_sha256(session_key, &[b"khaymali/simorgh/teleport/v1", body]);
+        let expected = hmac_sha256(session_key, &[b"peyvand/simorgh/teleport/v1", body]);
         if !ct_eq(tag, &expected[..TELEPORT_TAG_LEN]) {
             return None;
         }
@@ -322,8 +322,8 @@ impl TeleportSyncFrame {
     }
 
     fn v2_keystream(session_key: &[u8], nonce: &[u8; TELEPORT_V2_NONCE_LEN]) -> [u8; TELEPORT_BODY_LEN] {
-        let b0 = hmac_sha256(session_key, &[b"khaymali/simorgh/tp-v2-ks/0", nonce]);
-        let b1 = hmac_sha256(session_key, &[b"khaymali/simorgh/tp-v2-ks/1", nonce]);
+        let b0 = hmac_sha256(session_key, &[b"peyvand/simorgh/tp-v2-ks/0", nonce]);
+        let b1 = hmac_sha256(session_key, &[b"peyvand/simorgh/tp-v2-ks/1", nonce]);
         let mut out = [0u8; TELEPORT_BODY_LEN];
         out[..32].copy_from_slice(&b0);
         out[32..].copy_from_slice(&b1[..TELEPORT_BODY_LEN - 32]);
@@ -348,7 +348,7 @@ impl TeleportSyncFrame {
         for i in 0..TELEPORT_BODY_LEN {
             body[i] ^= ks[i];
         }
-        let tag = hmac_sha256(session_key, &[b"khaymali/simorgh/teleport/v2", &nonce, &body]);
+        let tag = hmac_sha256(session_key, &[b"peyvand/simorgh/teleport/v2", &nonce, &body]);
         let mut wire = [0u8; TELEPORT_V2_WIRE_LEN];
         wire[..TELEPORT_V2_NONCE_LEN].copy_from_slice(&nonce);
         wire[TELEPORT_V2_NONCE_LEN..TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN].copy_from_slice(&body);
@@ -365,7 +365,7 @@ impl TeleportSyncFrame {
         nonce.copy_from_slice(&wire[..TELEPORT_V2_NONCE_LEN]);
         let ct = &wire[TELEPORT_V2_NONCE_LEN..TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN];
         let tag = &wire[TELEPORT_V2_NONCE_LEN + TELEPORT_BODY_LEN..];
-        let expected = hmac_sha256(session_key, &[b"khaymali/simorgh/teleport/v2", &nonce, ct]);
+        let expected = hmac_sha256(session_key, &[b"peyvand/simorgh/teleport/v2", &nonce, ct]);
         if !ct_eq(tag, &expected[..TELEPORT_TAG_LEN]) {
             return None;
         }

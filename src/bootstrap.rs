@@ -22,8 +22,8 @@
 //!
 //! DNS-over-HTTPS is not implemented: it needs a TLS client, which this crate does not carry.
 //!
-//! Env: `KHAYMALI_BOOTSTRAP_KEY` (hex, >= 16 bytes), `KHAYMALI_BOOTSTRAP_CHANNELS` (comma list),
-//! `KHAYMALI_BOOTSTRAP_OUT` (file the entry writes discovered exits to).
+//! Env: `PEYVAND_BOOTSTRAP_KEY` (hex, >= 16 bytes), `PEYVAND_BOOTSTRAP_CHANNELS` (comma list),
+//! `PEYVAND_BOOTSTRAP_OUT` (file the entry writes discovered exits to).
 
 use crate::ed25519;
 use crate::util::{connect_race, hex, now_unix, rand_bytes, unhex, write_atomic};
@@ -144,7 +144,7 @@ pub fn verify(key: &[u8], line: &str, now: u64, min_ts: u64) -> Result<Bundle> {
     }
     let parts: Vec<&str> = line.split('|').collect();
     if parts.len() != 4 || parts[0] != MAGIC {
-        bail!("not a khaymali bootstrap bundle");
+        bail!("not a peyvand bootstrap bundle");
     }
     let ts: u64 = parts[1].parse().context("bad timestamp")?;
     let body = format!("{}|{}|{}", parts[0], parts[1], parts[2]);
@@ -386,7 +386,7 @@ pub async fn discover(key: &[u8], channels: &[String], min_ts: u64) -> Result<Bu
 }
 
 pub fn pubkey_from_env() -> Option<[u8; 32]> {
-    let k = unhex(std::env::var("KHAYMALI_BOOTSTRAP_PUBKEY").ok()?.trim()).ok()?;
+    let k = unhex(std::env::var("PEYVAND_BOOTSTRAP_PUBKEY").ok()?.trim()).ok()?;
     k.try_into().ok()
 }
 
@@ -394,12 +394,12 @@ pub fn key_from_env() -> Option<Vec<u8>> {
     if let Some(pk) = pubkey_from_env() {
         return Some(pk.to_vec());
     }
-    let k = unhex(std::env::var("KHAYMALI_BOOTSTRAP_KEY").ok()?.trim()).ok()?;
+    let k = unhex(std::env::var("PEYVAND_BOOTSTRAP_KEY").ok()?.trim()).ok()?;
     (k.len() >= 16).then_some(k)
 }
 
 pub fn channels_from_env() -> Vec<String> {
-    std::env::var("KHAYMALI_BOOTSTRAP_CHANNELS")
+    std::env::var("PEYVAND_BOOTSTRAP_CHANNELS")
         .unwrap_or_default()
         .split(',')
         .map(|s| s.trim().to_string())
@@ -408,15 +408,15 @@ pub fn channels_from_env() -> Vec<String> {
 }
 
 /// Entry-side watcher: while the tunnel stays down for 90 s, discover exits (retrying every
-/// 5-10 minutes) and write the newest verified list to `KHAYMALI_BOOTSTRAP_OUT`
-/// (default `/var/lib/khaymali/bootstrap-exits.txt`, one exit per line) and to the log, so the
+/// 5-10 minutes) and write the newest verified list to `PEYVAND_BOOTSTRAP_OUT`
+/// (default `/var/lib/peyvand/bootstrap-exits.txt`, one exit per line) and to the log, so the
 /// operator or manager script can apply it. No-op unless key and channels are configured.
 pub fn spawn_auto() {
     let (Some(key), channels) = (key_from_env(), channels_from_env()) else { return };
     if channels.is_empty() {
         return;
     }
-    let out = std::env::var("KHAYMALI_BOOTSTRAP_OUT").unwrap_or_else(|_| "/var/lib/khaymali/bootstrap-exits.txt".to_string());
+    let out = std::env::var("PEYVAND_BOOTSTRAP_OUT").unwrap_or_else(|_| "/var/lib/peyvand/bootstrap-exits.txt".to_string());
     tokio::spawn(async move {
         let mut accepted_ts = 0u64;
         let mut down_for = 0u64;
@@ -534,7 +534,7 @@ mod tests {
         let now = now_unix();
         let old = sign(KEY, now - 1000, &["1.1.1.1:1".to_string()]).unwrap();
         let new = sign(KEY, now - 10, &["2.2.2.2:2".to_string()]).unwrap();
-        let path = std::env::temp_dir().join(format!("khaymali-boot-{}-{now}.txt", std::process::id()));
+        let path = std::env::temp_dir().join(format!("peyvand-boot-{}-{now}.txt", std::process::id()));
         std::fs::write(&path, format!("garbage\n{old}\n{new}\nkb1|1|x|y\n")).unwrap();
         let ch = vec![format!("file:{}", path.display())];
         let b = discover(KEY, &ch, 0).await.unwrap();

@@ -1,4 +1,4 @@
-نسخهٔ سورس این راهنما: **0.42.0 (Nova Carriers + Khaymali-Gost + Advanced FRP)** · مجوز: **MIT** · کانال تلگرام: [t.me/nullroutedev](https://t.me/nullroutedev)
+نسخهٔ سورس این راهنما: **0.43.0 (Complete Rebranding + Full Connection Test + Autopilot)** · مجوز: **MIT** · کانال تلگرام: [t.me/nullroutedev](https://t.me/nullroutedev)
 
 این فایل برای کسی نوشته شده که هیچ چیز از تانل، لینوکس و فیلترینگ بلد نیست. هر دستور را خط به خط توضیح می‌دهد. اگر فقط همین را بخوانید و دستورها را کپی کنید، تانل بالا می‌آید.
 
@@ -18,7 +18,7 @@
 
 ## ۰. در یک جمله چیست؟
 
-خایمالی یک تونل رمزنگاری‌شدهٔ خالص (بدون وب‌پنل اضافه) با هستهٔ Rust است. یک برنامه روی سرور خارج (اینترنت آزاد) و یک برنامه روی سرور ایران (یا هر جا که فیلتر است) اجرا می‌شود. ترافیک شما از ایران به خارج می‌رود، آنجا رمزگشایی می‌شود و به مقصد واقعی (سایت، تلگرام، …) می‌رسد.
+پیوند یک تونل رمزنگاری‌شدهٔ خالص (بدون وب‌پنل اضافه) با هستهٔ Rust است. یک برنامه روی سرور خارج (اینترنت آزاد) و یک برنامه روی سرور ایران (یا هر جا که فیلتر است) اجرا می‌شود. ترافیک شما از ایران به خارج می‌رود، آنجا رمزگشایی می‌شود و به مقصد واقعی (سایت، تلگرام، …) می‌رسد.
 
 شما دو سرور لینوکس لازم دارید. گوشی یا لپ‌تاپ فقط به سرور ایران وصل می‌شود.
 
@@ -61,12 +61,12 @@
 | **Replay Guard** | ماژول مستقل ضد-Replay در هسته برای مسدود کردن حملات بازپخش بسته‌ها روی سیم. |
 | **Camo** | تونل را شبیه ترافیک TLS یک سایت معمولی نشان می‌دهد تا کمتر فیلتر شود. |
 | **Censor Forensics** | موتور تشخیص الگوی فیلترینگ (مثل `DPI-RST`، `NearBlackout` و `InternationalBlackout`) که به‌صورت خودکار پروفایل دفاعی را عوض می‌کند و به تلگرام هشدار می‌دهد. |
-| **LTM (Linux Tunnel Manager)** | ماژول داخلی تونل‌های کرنل لینوکس (GRE، IPIP، GRETAP، VXLAN، GENEVE، SIT، L2TPv3، WireGuard) و Khaymali Light. |
+| **LTM (Linux Tunnel Manager)** | ماژول داخلی تونل‌های کرنل لینوکس (GRE، IPIP، GRETAP، VXLAN، GENEVE، SIT، L2TPv3، WireGuard) و Peyvand Light. |
 | **SOCKS5** | یک نوع پروکسی. مرورگر یا تلگرام به `127.0.0.1:1080` وصل می‌شود. |
 | **Autopilot v5** | در صورت قطعی یا خفگی مسیر، تا ۸ تلاش متوالی (`MAX_TRIES=8`) بین تمام متدهای استخر جابه‌جا می‌شود، هر ۵ دقیقه مسیرهای رزرو را پایش می‌کند و در بلک‌اوت سراغ DNS (`badsaba`) می‌رود. |
 | **هوش / Intelligence** | کیفیت مسیر را لحظه‌ای می‌سنجد و با حافظهٔ ماندگار (`bandit.state`، `autopilot.state`، `Vanguard Brain`) بهترین حامل را رتبه‌بندی می‌کند. |
 | **systemd** | سرویسی که بعد از ریبوت سرور، برنامه را دوباره بالا می‌آورد. |
-| **هگز** | عدد فقط با `0-9` و `a-f`. کلید خایمالی ۶۴ کاراکتر است. |
+| **هگز** | عدد فقط با `0-9` و `a-f`. کلید پیوند ۶۴ کاراکتر است. |
 
 ---
 
@@ -84,10 +84,10 @@
 
 ## ۳. نصب برنامه (روی هر دو سرور)
 
-با `root` این یک خط را بزنید. اسکریپت، باینری و منوهای `khaymali-manager` و `khaymali-tui` را در `/usr/local/bin/` می‌گذارد:
+با `root` این یک خط را بزنید. اسکریپت، باینری و منوهای `peyvand-manager` و `peyvand-tui` را در `/usr/local/bin/` می‌گذارد:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/peyvand/main/install.sh)
 ```
 
 اگر اینترنت گیت‌هاب فیلتر است و فایل زیپ سورس را خودتان روی سرور آپلود کرده‌اید:
@@ -96,44 +96,44 @@ bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/inst
 sudo apt update
 sudo apt install -y curl ca-certificates build-essential pkg-config unzip python3
 # اگر Rust 1.85+ ندارید: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-unzip -q khaymali-main.zip
-cd khaymali-main
+unzip -q peyvand-main.zip
+cd peyvand-main
 cargo build --release --locked --features full
-sudo install -m 0755 target/release/khaymali /usr/local/bin/khaymali
-sudo install -m 0755 scripts/khaymali-manager /usr/local/bin/khaymali-manager
-sudo install -m 0755 scripts/khaymali-tui /usr/local/bin/khaymali-tui
+sudo install -m 0755 target/release/peyvand /usr/local/bin/peyvand
+sudo install -m 0755 scripts/peyvand-manager /usr/local/bin/peyvand-manager
+sudo install -m 0755 scripts/peyvand-tui /usr/local/bin/peyvand-tui
 ```
 
 چک کنید نصب شده:
 
 ```bash
-khaymali version
+peyvand version
 ```
 
-باید شماره نسخه (مثلاً `khaymali 0.41.1`) را ببینید، نه `command not found`.
+باید شماره نسخه (مثلاً `peyvand 0.41.1`) را ببینید، نه `command not found`.
 
 اختیاری (تنظیم هسته برای سرعت بیشتر، BBR و بافر):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh) --tune
+bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/peyvand/main/install.sh) --tune
 ```
 
 برگرداندن همان تنظیم:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh) --revert-tune
+bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/peyvand/main/install.sh) --revert-tune
 ```
 
 ---
 
 ## ۴. ساخت کلید — خط به خط
 
-> **راه سریع‌تر در v0.42.0:** اگر نمی‌خواهید دستی کلید و سرویس بسازید، مستقیم `khaymali-manager` را اجرا کنید و از گزینه **1) Setup Wizard** (ستاپ تمام‌خودکار با تست زندهٔ ۱۳ متد) یا گزینه **3) 2-Server Conn Test → 1-Click Auto-Setup** استفاده کنید.
+> **راه سریع‌تر در v0.43.0:** اگر نمی‌خواهید دستی کلید و سرویس بسازید، مستقیم `peyvand-manager` را اجرا کنید و از گزینه **1) Setup Wizard** (ستاپ تمام‌خودکار با تست زندهٔ تمام روش‌ها) یا گزینه **3) 2-Server Conn Test → 1-Click Auto-Setup** استفاده کنید.
 
 برای ساخت دستی روی هر سرور جدا یک جفت کلید بسازید (کلید Exit و کلید Entry یکی نیستند):
 
 ```bash
-khaymali keygen
+peyvand keygen
 ```
 
 خروجی شبیه این است (اعداد شما فرق دارد):
@@ -156,14 +156,14 @@ sha256:     ....
 یک راز جدا برای استتار (Camo) و رمزنگاری SBS-X. یک بار بسازید و همان رشته را هم روی Exit و هم روی Entry بگذارید:
 
 ```bash
-khaymali secret
+peyvand secret
 ```
 
 پوشهٔ امن:
 
 ```bash
-sudo mkdir -p /etc/khaymali /var/lib/khaymali
-sudo chmod 700 /etc/khaymali /var/lib/khaymali
+sudo mkdir -p /etc/peyvand /var/lib/peyvand
+sudo chmod 700 /etc/peyvand /var/lib/peyvand
 ```
 
 ---
@@ -175,7 +175,7 @@ sudo chmod 700 /etc/khaymali /var/lib/khaymali
 ### ۵.۱ معنی هر فلگ
 
 ```bash
-sudo khaymali exit \
+sudo peyvand exit \
   --listen 0.0.0.0:4440 \
   --key "EXIT_PRIVATE" \
   --allow "ENTRY_PUBLIC"
@@ -184,7 +184,7 @@ sudo khaymali exit \
 | خط | معنی |
 | :--- | :--- |
 | `sudo` | با دسترسی ریشه، چون پورت و سرویس سیستم می‌خواهد. |
-| `khaymali exit` | «من خروجی هستم.» |
+| `peyvand exit` | «من خروجی هستم.» |
 | `--listen 0.0.0.0:4440` | روی همه کارت‌شبکه‌ها، پورت ۴۴۴۰ گوش بده. `0.0.0.0` یعنی از اینترنت هم قبول کن. |
 | `--key "..."` | کلید خصوصی خود Exit. ۶۴ هگز. |
 | `--allow "..."` | کلید عمومی Entry. بدون این، برنامه اصلاً بالا نمی‌آید (`need at least one --allow`). |
@@ -192,7 +192,7 @@ sudo khaymali exit \
 می‌توانید به‌جای `--key` متغیر محیطی بگذارید:
 
 ```bash
-export KHAYMALI_KEY="EXIT_PRIVATE"
+export PEYVAND_KEY="EXIT_PRIVATE"
 ```
 
 فایروال (اگر `ufw` دارید):
@@ -211,7 +211,7 @@ ss -lntp | grep 4440
 ### ۵.۲ Camo + SBS-X روی Exit (پیشنهاد ویژه برای ایران)
 
 ```bash
-sudo khaymali exit \
+sudo peyvand exit \
   --listen 0.0.0.0:443 \
   --sbsx-listen 0.0.0.0:4443 \
   --key "EXIT_PRIVATE" \
@@ -224,7 +224,7 @@ sudo khaymali exit \
 | :--- | :--- |
 | پورت `443` | پورت استاندارد HTTPS. فیلتر کمتر به آن گیر می‌دهد، ولی باید روی سرور آزاد باشد. |
 | `--sbsx-listen 0.0.0.0:4443` | شنود پروتکل رادیویی/ضدسانسور SBS-X روی UDP پورت ۴۴۴۳. |
-| `--camo-secret` | همان خروجی `khaymali secret`. |
+| `--camo-secret` | همان خروجی `peyvand secret`. |
 | `--camo-fallback` | میزبان:پورت یک سایت واقعی. کلاینت‌های ناشناس به آنجا می‌روند. |
 
 ---
@@ -234,7 +234,7 @@ sudo khaymali exit \
 SOCKS فقط روی خود سرور ایران باز می‌شود (`127.0.0.1`). یعنی از اینترنت کسی مستقیم به پروکسی شما وصل نمی‌شود.
 
 ```bash
-sudo khaymali entry \
+sudo peyvand entry \
   --key "ENTRY_PRIVATE" \
   --exit-pub "EXIT_PUBLIC" \
   --exit "203.0.113.10:4440" \
@@ -244,7 +244,7 @@ sudo khaymali entry \
 اگر Camo و SBS-X روی Exit روشن است:
 
 ```bash
-sudo khaymali entry \
+sudo peyvand entry \
   --key "ENTRY_PRIVATE" \
   --exit-pub "EXIT_PUBLIC" \
   --exit "sbsx://203.0.113.10:4443" \
@@ -273,7 +273,7 @@ curl -sS --max-time 20 -x socks5h://127.0.0.1:1080 https://ifconfig.me
 ### روی Exit:
 
 ```bash
-sudo khaymali exit \
+sudo peyvand exit \
   --listen 0.0.0.0:443 \
   --sbsx-listen 0.0.0.0:4443 \
   --sarab-listen 0.0.0.0:4445 \
@@ -301,7 +301,7 @@ sudo khaymali exit \
 ### روی Entry (با هشدارهای دو‌زبانهٔ تلگرام):
 
 ```bash
-sudo khaymali entry \
+sudo peyvand entry \
   --key "ENTRY_PRIVATE" \
   --exit-pub "EXIT_PUBLIC" \
   --socks "127.0.0.1:1080" \
@@ -324,13 +324,13 @@ sudo khaymali entry \
 در `v0.41.1` دیگر نیازی به حدس زدن پروتکل سالم نیست:
 
 1. **تست تمام ۲۳ پروتکل بین دو سرور:**
-   * روی سرور خارج در `khaymali-manager` وارد گزینه **3) 2-Server Conn Test → 1) Start Responder** شوید تا یک لینک تک‌خطی بگیرید.
-   * روی سرور ایران وارد **3) 2-Server Conn Test** شوید و یکی از حالت‌های **Full Matrix (All 23)**، **Wartime / DNS Sweep** یا **Quick Matrix Check** را بزنید.
+   * روی سرور خارج در `peyvand-manager` وارد گزینه **3) 2-Server Conn Test → 1) Start Responder** شوید تا یک لینک تک‌خطی بگیرید.
+   * روی سرور ایران وارد **3) 2-Server Conn Test** شوید و یکی از حالت‌های **Full Matrix (All registered)**، **Wartime / DNS Sweep** یا **Quick Matrix Check** را بزنید.
    * تمام ۲۳ پروتکل روزمره، ضد-DPI و جنگی/DNS (شامل DNS TXT واقعی RFC 1035) به همراه سرعت و **PMTU Blackhole** تست و در Scoreboard رتبه‌بندی می‌شوند.
 2. **بهینه‌سازی خودکار زنده (`Auto-Optimize Entry`):**
-   * با اجرای `khaymali-manager auto-optimize` (یا گزینه **7** در منوی Conn Test)، سرور ایران تمام **۱۳ متد واقعی Exit** را با هندشیک زندهٔ `Noise_IK` تست می‌کند، سریع‌ترین مسیر اصلی + یک بکاپ از **خانوادهٔ متفاوت** (Orthogonal Failover) را انتخاب می‌کند، تمام مسیرهای سالم را در استخر پایش اتوپایلت نگه می‌دارد، حافظهٔ هوش را Seed می‌کند و گزارش را به تلگرام می‌فرستد.
+   * با اجرای `peyvand-manager auto-optimize` (یا گزینه **7** در منوی Conn Test)، سرور ایران تمام **۱۳ متد واقعی Exit** را با هندشیک زندهٔ `Noise_IK` تست می‌کند، سریع‌ترین مسیر اصلی + یک بکاپ از **خانوادهٔ متفاوت** (Orthogonal Failover) را انتخاب می‌کند، تمام مسیرهای سالم را در استخر پایش اتوپایلت نگه می‌دارد، حافظهٔ هوش را Seed می‌کند و گزارش را به تلگرام می‌فرستد.
 
-### پروفایل‌های SBS-X (`KHAYMALI_SBSX_PROFILE`)
+### پروفایل‌های SBS-X (`PEYVAND_SBSX_PROFILE`)
 
 | پروفایل | کاربرد |
 | :--- | :--- |
@@ -345,7 +345,7 @@ sudo khaymali entry \
 | :--- | :--- |
 | **پالایش زنده فیلترینگ (Censor Forensics)** | همیشه؛ تشخیص وضعیت‌های `CLEAN`، `DPI-RST`، `NearBlackout`، `InternationalBlackout` و تغییر خودکار پروفایل دفاعی |
 | **بقای خودکار DNS در بلک‌اوت** | در `NearBlackout` و `InternationalBlackout`، مسیر `badsaba://` به‌طور خودکار در اولویت اول قرار می‌گیرد |
-| **هوش مسیر با حافظهٔ ماندگار** | همیشه (`bandit.state` + `autopilot.state` + Vanguard Brain)، مگر `KHAYMALI_PATH_INTEL=off` |
+| **هوش مسیر با حافظهٔ ماندگار** | همیشه (`bandit.state` + `autopilot.state` + Vanguard Brain)، مگر `PEYVAND_PATH_INTEL=off` |
 | **تطبیق سرعت/قطعی (adapt)** | همیشه، مگر `--no-adapt` |
 | **Autopilot v5** | اگر حداقل ۲ تا `--exit` باشد؛ `MAX_TRIES=8` و پایش ۵ دقیقه‌ای تمام متدهای رزرو، مگر `--no-autopilot` |
 | **هشدار تلگرام** | گزارش کامل فارسی/انگلیسی هنگام سوییچ مسیر، خفگی (Brownout)، بازیابی (Recovery) و اتمام Auto-Optimize |
@@ -354,67 +354,67 @@ sudo khaymali entry \
 
 ## ۸. منوی حرفه‌ای، داشبورد زنده (TUI) و Linux Tunnel Manager (LTM)
 
-### الف) منوی مدیریت قاب‌دار (`khaymali-manager`)
+### الف) منوی مدیریت قاب‌دار (`peyvand-manager`)
 
 ```bash
-khaymali-manager
+peyvand-manager
 ```
 
 * چیدمان دوپنله با کادر دوخطی: نمایش هم‌زمان منو و وضعیت زندهٔ فیلترینگ، آمار RS-FEC و ماتریس حامل‌ها.
 * دستورهای مستقیم بدون ورود به منو:
-  * `khaymali-manager auto-optimize` — تست زندهٔ ۱۳ متد واقعی Exit، انتخاب Primary + Orthogonal Failover و آموزش هوش
-  * `khaymali-manager catalog` — نمایش کاتالوگ کامل پروتکل‌های Direct، Reverse، Wave و LTM
-  * `khaymali-manager censor` — گزارش زنده وضعیت فیلترینگ و SBS-X (بدون نیاز به `socat`)
-  * `khaymali-manager ltm` — مدیریت مستقیم تونل‌های کرنل لینوکس و Khaymali Light
-  * `khaymali-manager sbsx` — تنظیم سریع پروفایل‌ها و مسیرهای SBS-X
+  * `peyvand-manager auto-optimize` — تست زندهٔ تمام روش‌ها واقعی Exit، انتخاب Primary + Orthogonal Failover و آموزش هوش
+  * `peyvand-manager catalog` — نمایش کاتالوگ کامل پروتکل‌های Direct، Reverse، Wave و LTM
+  * `peyvand-manager censor` — گزارش زنده وضعیت فیلترینگ و SBS-X (بدون نیاز به `socat`)
+  * `peyvand-manager ltm` — مدیریت مستقیم تونل‌های کرنل لینوکس و Peyvand Light
+  * `peyvand-manager sbsx` — تنظیم سریع پروفایل‌ها و مسیرهای SBS-X
 
-### ب) داشبورد گرافیکی ترمینال (`khaymali-tui`)
+### ب) داشبورد گرافیکی ترمینال (`peyvand-tui`)
 
 ```bash
-khaymali-tui
+peyvand-tui
 # یا باز کردن مستقیم تب پالایش فیلترینگ یا کاتالوگ:
-khaymali-tui --tab forensics
-khaymali-tui --tab catalog
+peyvand-tui --tab forensics
+peyvand-tui --tab catalog
 ```
 
 دارای ۶ تب زنده (`NODES`، `CONN TEST`، `TUNNELS`، `FORWARDS`، `FORENSICS`، `CATALOG`) با نمودار لحظه‌ای ترافیک و رتبه‌بندی حامل‌ها.
 
-### ج) Linux Tunnel Manager (LTM — تونل‌های کلاسیک کرنل + Khaymali Light)
+### ج) Linux Tunnel Manager (LTM — تونل‌های کلاسیک کرنل + Peyvand Light)
 
-ماژول LTM مستقیماً در هسته خایمالی و گزینه **8** منوی `khaymali-manager` ادغام شده است:
+ماژول LTM مستقیماً در هسته پیوند و گزینه **8** منوی `peyvand-manager` ادغام شده است:
 
-* **Khaymali Light (`kmlight`):** تونل L3 رمزنگاری‌شدهٔ سریع روی UDP (پورت پیش‌فرض 2096)
+* **Peyvand Light (`peyvand_light`):** تونل L3 رمزنگاری‌شدهٔ سریع روی UDP (پورت پیش‌فرض 2096)
 * **لایه ۳ کرنل:** GRE، IPIP، SIT (6in4)، WireGuard
 * **لایه ۲ کرنل:** GRETAP، VXLAN، GENEVE، L2TPv3
-* **ابزارهای جانبی LTM:** صف ترافیک بدون بافربلوت (`khaymali tunnels-qos --dev kmlight0 --profile cake`) و تست سرعت دو سر تونل (`khaymali tunnels-bench`).
+* **ابزارهای جانبی LTM:** صف ترافیک بدون بافربلوت (`peyvand tunnels-qos --dev peyvand_light0 --profile cake`) و تست سرعت دو سر تونل (`peyvand tunnels-bench`).
 
 ---
 
 ## ۹. اجرا در پس‌زمینه بعد از ریبوت (systemd)
 
-ساده‌ترین راه، اجرای `khaymali-manager` و انتخاب گزینه **1) Setup Wizard** است که فایل‌های سرویس، کلیدها، تست زندهٔ ۱۳ متد و تایمر ضدِاختلاف ساعت را خودش می‌سازد.
+ساده‌ترین راه، اجرای `peyvand-manager` و انتخاب گزینه **1) Setup Wizard** است که فایل‌های سرویس، کلیدها، تست زندهٔ تمام روش‌ها و تایمر ضدِاختلاف ساعت را خودش می‌سازد.
 
 اگر دستی می‌سازید:
 
-### Exit — `/etc/khaymali/exit.env`
+### Exit — `/etc/peyvand/exit.env`
 
 ```bash
-sudo tee /etc/khaymali/exit.env >/dev/null <<'EOF'
-KHAYMALI_KEY=EXIT_PRIVATE_64_HEX
-KHAYMALI_CAMO_SECRET=CAMO_SECRET_HEX
+sudo tee /etc/peyvand/exit.env >/dev/null <<'EOF'
+PEYVAND_KEY=EXIT_PRIVATE_64_HEX
+PEYVAND_CAMO_SECRET=CAMO_SECRET_HEX
 EOF
-sudo chmod 600 /etc/khaymali/exit.env
+sudo chmod 600 /etc/peyvand/exit.env
 
-sudo tee /etc/systemd/system/khaymali-exit.service >/dev/null <<'EOF'
+sudo tee /etc/systemd/system/peyvand-exit.service >/dev/null <<'EOF'
 [Unit]
-Description=Khaymali Exit
+Description=Peyvand Exit
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/khaymali/exit.env
-ExecStart=/usr/local/bin/khaymali exit --listen 0.0.0.0:443 --sbsx-listen 0.0.0.0:4443 --sarab-listen 0.0.0.0:4445 --allow ENTRY_PUBLIC_64_HEX --camo-fallback example.com:443
+EnvironmentFile=/etc/peyvand/exit.env
+ExecStart=/usr/local/bin/peyvand exit --listen 0.0.0.0:443 --sbsx-listen 0.0.0.0:4443 --sarab-listen 0.0.0.0:4445 --allow ENTRY_PUBLIC_64_HEX --camo-fallback example.com:443
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65535
@@ -424,29 +424,29 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now khaymali-exit
-sudo systemctl status khaymali-exit --no-pager
+sudo systemctl enable --now peyvand-exit
+sudo systemctl status peyvand-exit --no-pager
 ```
 
-### Entry — `/etc/khaymali/entry.env`
+### Entry — `/etc/peyvand/entry.env`
 
 ```bash
-sudo tee /etc/khaymali/entry.env >/dev/null <<'EOF'
-KHAYMALI_KEY=ENTRY_PRIVATE_64_HEX
-KHAYMALI_CAMO_SECRET=CAMO_SECRET_HEX
+sudo tee /etc/peyvand/entry.env >/dev/null <<'EOF'
+PEYVAND_KEY=ENTRY_PRIVATE_64_HEX
+PEYVAND_CAMO_SECRET=CAMO_SECRET_HEX
 EOF
-sudo chmod 600 /etc/khaymali/entry.env
+sudo chmod 600 /etc/peyvand/entry.env
 
-sudo tee /etc/systemd/system/khaymali-entry.service >/dev/null <<'EOF'
+sudo tee /etc/systemd/system/peyvand-entry.service >/dev/null <<'EOF'
 [Unit]
-Description=Khaymali Entry
+Description=Peyvand Entry
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/khaymali/entry.env
-ExecStart=/usr/local/bin/khaymali entry \
+EnvironmentFile=/etc/peyvand/entry.env
+ExecStart=/usr/local/bin/peyvand entry \
   --exit-pub EXIT_PUBLIC_64_HEX \
   --socks 127.0.0.1:1080 \
   --pool 16 \
@@ -456,7 +456,7 @@ ExecStart=/usr/local/bin/khaymali entry \
   --camo-sni example.com \
   --alert-telegram 123456:TOKENPART:CHATID \
   --alert-proxy socks5h://127.0.0.1:1080 \
-  --control /run/khaymali/entry.sock
+  --control /run/peyvand/entry.sock
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65535
@@ -466,7 +466,7 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now khaymali-entry
+sudo systemctl enable --now peyvand-entry
 ```
 
 ---
@@ -506,7 +506,7 @@ ssh -N -L 1080:127.0.0.1:1080 root@IP_SERVER_IRAN
 دیدن حامل‌های شناخته‌شده:
 
 ```bash
-khaymali transports
+peyvand transports
 ```
 
 ---
@@ -517,7 +517,7 @@ khaymali transports
 | :--- | :--- |
 | `command not found` | نصب نشده یا در PATH نیست. بخش ۳. |
 | `need at least one --allow` | روی Exit کلید عمومی Entry را نداده‌اید. |
-| `missing --key` | نه فلگ `--key` هست نه `KHAYMALI_KEY`. |
+| `missing --key` | نه فلگ `--key` هست نه `PEYVAND_KEY`. |
 | وصل نمی‌شود، ساعت | `timedatectl` روی هر دو سرور (یا گزینه Fix Clock در منیجر). |
 | پورت بسته | از ایران: `nc -vz IP_EXIT 443`. اگر timeout است، از `sbsx://`، `sarab://` یا تست ۲۳ پروتکل (`pair-test`) استفاده کنید. |
 | `curl` آی‌پی ایران را نشان می‌دهد | پروکسی را نگرفته. `socks5h` و پورت `1080` را چک کنید. |
@@ -526,8 +526,8 @@ khaymali transports
 گزارش زنده بدون نیاز به `socat`:
 
 ```bash
-khaymali-manager censor
-journalctl -u khaymali-entry -n 100 --no-pager
+peyvand-manager censor
+journalctl -u peyvand-entry -n 100 --no-pager
 ```
 
 ---
@@ -537,7 +537,7 @@ journalctl -u khaymali-entry -n 100 --no-pager
 * کلید خصوصی را در گیت، تلگرام عمومی یا اسکرین‌شات نگذارید.
 * SOCKS را روی `0.0.0.0` باز نکنید مگر دقیقاً بدانید فایروال جلوی آن است. پیش‌فرض `127.0.0.1` امن است.
 * `--allow-private` را بی‌دلیل نزنید.
-* حالت `KHAYMALI_NLP_MODE=active` را همان روز اول نگذارید. پیش‌فرض `shadow` فقط پیشنهاد می‌دهد.
+* حالت `PEYVAND_NLP_MODE=active` را همان روز اول نگذارید. پیش‌فرض `shadow` فقط پیشنهاد می‌دهد.
 * Bridge را وسط راه اضافه نکنید مگر مسیر مستقیم واقعاً مرده باشد.
 
 ---
@@ -545,7 +545,7 @@ journalctl -u khaymali-entry -n 100 --no-pager
 ## ۱۴. Bridge (فقط اگر مستقیم نشد)
 
 ```bash
-sudo khaymali bridge \
+sudo peyvand bridge \
   --key "BRIDGE_PRIVATE" \
   --entry "IP_IRAN:4444" \
   --entry-pub "ENTRY_PUBLIC" \
@@ -571,13 +571,13 @@ cargo build --release --locked --features full
 
 ## English (short)
 
-**Khaymali v0.41.1 (Mirage Wave — Auto-Optimize & Full Matrix)** is an open-source (MIT) pure-Rust censorship-circumvention & kernel tunneling suite: Entry (censored side) ↔ optional Bridge ↔ Exit (free internet), powered by `Noise_IK`, **BADSABA** (RFC 1035 binary DNS TXT wartime survival), **SARAB** (per-packet QUIC/STUN/DTLS 1.3 rotating UDP cloak), **ZALZAL** (GF(256) multi-lane RLNC + entropy-exempt cloak), **SHABNAM** (0-RTT stateless asymmetric QUIC/RTP/DNS cloak), **SANGAR** (anti-guillotine TCP-443 Chrome 131+ Web-Markov baton relay), **SBS-X** (GF(2^8) Cauchy RS-FEC), **23-Protocol Two-Server Matrix (`pair-test`)**, **13-Method Live Auto-Optimize (`auto-probe`)**, **Vanguard + Autopilot v5** (persistent AI seeding, 5-min spare monitoring, `MAX_TRIES=8`, blackout DNS priority), `replay_guard`, and core-integrated **Linux Tunnel Manager (LTM)**.
+**Peyvand v0.41.1 (Mirage Wave — Auto-Optimize & Full Matrix)** is an open-source (MIT) pure-Rust censorship-circumvention & kernel tunneling suite: Entry (censored side) ↔ optional Bridge ↔ Exit (free internet), powered by `Noise_IK`, **BADSABA** (RFC 1035 binary DNS TXT wartime survival), **SARAB** (per-packet QUIC/STUN/DTLS 1.3 rotating UDP cloak), **ZALZAL** (GF(256) multi-lane RLNC + entropy-exempt cloak), **SHABNAM** (0-RTT stateless asymmetric QUIC/RTP/DNS cloak), **SANGAR** (anti-guillotine TCP-443 Chrome 131+ Web-Markov baton relay), **SBS-X** (GF(2^8) Cauchy RS-FEC), **Registered-Protocol Two-Server Matrix (`pair-test`)**, **13-Method Live Auto-Optimize (`auto-probe`)**, **Vanguard + Autopilot v5** (persistent AI seeding, 5-min spare monitoring, `MAX_TRIES=8`, blackout DNS priority), `replay_guard`, and core-integrated **Linux Tunnel Manager (LTM)**.
 
-* **Install:** `bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh)`
-* **Generate keys on each host:** `khaymali keygen` → keep `private`, copy `public` to the peer.
-* **Exit:** `khaymali exit --listen 0.0.0.0:443 --sbsx-listen 0.0.0.0:4443 --sarab-listen 0.0.0.0:4445 --key EXIT_PRIVATE --allow ENTRY_PUBLIC --camo-secret SECRET --camo-fallback example.com:443`
-* **Entry:** `khaymali entry --key ENTRY_PRIVATE --exit-pub EXIT_PUBLIC --exit sbsx://EXIT_IP:4443 --exit sarab://EXIT_IP:4445 --exit EXIT_IP:443 --camo-secret SECRET --camo-sni example.com --socks 127.0.0.1:1080`
-* **Interactive UI, Full Matrix & Auto-Optimize:** run `khaymali-manager` (or `khaymali-manager auto-optimize`) and `khaymali-tui`.
+* **Install:** `bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/peyvand/main/install.sh)`
+* **Generate keys on each host:** `peyvand keygen` → keep `private`, copy `public` to the peer.
+* **Exit:** `peyvand exit --listen 0.0.0.0:443 --sbsx-listen 0.0.0.0:4443 --sarab-listen 0.0.0.0:4445 --key EXIT_PRIVATE --allow ENTRY_PUBLIC --camo-secret SECRET --camo-fallback example.com:443`
+* **Entry:** `peyvand entry --key ENTRY_PRIVATE --exit-pub EXIT_PUBLIC --exit sbsx://EXIT_IP:4443 --exit sarab://EXIT_IP:4445 --exit EXIT_IP:443 --camo-secret SECRET --camo-sni example.com --socks 127.0.0.1:1080`
+* **Interactive UI, Full Matrix & Auto-Optimize:** run `peyvand-manager` (or `peyvand-manager auto-optimize`) and `peyvand-tui`.
 * **Verify:** `curl -sS -x socks5h://127.0.0.1:1080 https://ifconfig.me` should print the Exit IP.
 * **Telegram Channel:** https://t.me/nullroutedev
 * **Docs:** [docs/SPEC.md](docs/SPEC.md) · [docs/SARAB_BADSABA_FA.md](docs/SARAB_BADSABA_FA.md) · [docs/SBSX_PROTOCOL_FA.md](docs/SBSX_PROTOCOL_FA.md) · [SECURITY.md](SECURITY.md)
@@ -589,14 +589,14 @@ cargo build --release --locked --features full
 * **بقای جنگی DNS با `BADSABA` (`badsaba://TARGET:53/ZONE` · `--badsaba-listen` `--badsaba-zone`):** پیاده‌سازی کامل و واقعی DNS TXT باینری (RFC 1035)؛ در وضعیت‌های `NearBlackout` و `InternationalBlackout` به‌طور خودکار در اولویت اول اتوپایلت قرار می‌گیرد.
 * **توسعهٔ گستردهٔ `SARAB` (`sarab://`) و ماژول مستقل `replay_guard`:** بازنویسی و بهینه‌سازی کامل سراب (چرخش پوشش QUIC/STUN/DTLS 1.3 در هر بسته، مسیر مجزای رفت‌وبرگشت و chaff) همراه با لایهٔ مستقل محافظت ضد-Replay. مستندات: [docs/SARAB_BADSABA_FA.md](docs/SARAB_BADSABA_FA.md).
 * **تست دوطرفهٔ تمام‌ماتریس ۲۳ پروتکل (`pair-test`):** تست زندهٔ تمام پروتکل‌های Daily، Anti-DPI و Wartime/DNS همراه با تشخیص PMTU Blackhole در سه حالت `full`، `quick` و `wartime`.
-* **ستاپ و بهینه‌سازی خودکار هوشمند (`auto-probe` / `khaymali-manager auto-optimize`):** تست زندهٔ تمام ۱۳ متد واقعی Exit با هندشیک `Noise_IK`، انتخاب بهترین Primary + بکاپ از خانوادهٔ متفاوت (Orthogonal Failover)، آموزش خودکار هوش و ارسال گزارش تلگرام.
+* **ستاپ و بهینه‌سازی خودکار هوشمند (`auto-probe` / `peyvand-manager auto-optimize`):** تست زندهٔ تمام ۱۳ متد واقعی Exit با هندشیک `Noise_IK`، انتخاب بهترین Primary + بکاپ از خانوادهٔ متفاوت (Orthogonal Failover)، آموزش خودکار هوش و ارسال گزارش تلگرام.
 * **هوش ماندگار و Autopilot v5:** ذخیرهٔ دائمی `bandit.state`، `autopilot.state` و Vanguard Brain، پایش ۵ دقیقه‌ای روی تمام متدهای استخر، `MAX_TRIES=8` و هشدارهای کامل فارسی/انگلیسی در تلگرام.
 * **وضعیت پایداری و تست:** کامپایل و تأیید شده روی **Ubuntu 24.04** با `--features full` بدون هیچ خطا یا هشدار (`0 errors, 0 warnings`)، پاس شدن **۶۰۱ تست واحد** (`cargo test --locked --lib`) و **۲۲ تست امنیت منفی** (`neg_security`).
 
 *(برای خلاصهٔ قابلیت‌های v0.40.0 شامل ZALZAL، SHABNAM، SANGAR و هستهٔ Vanguard، فایل [CHANGELOG.md](CHANGELOG.md) و [IDEAS_v0.40_FA.md](IDEAS_v0.40_FA.md) را ببینید.)*
 ---
 
-## v0.42.0: Nova Carriers + Khaymali-Gost + Advanced FRP
+## v0.43.0: Complete Rebranding + Full Connection Test + Autopilot
 
 ### Four novel next-gen tunneling methods
 
@@ -607,36 +607,36 @@ cargo build --release --locked --features full
 | `tufan://` | **Entangled multi-carrier active bonding**; shards sent concurrently on 2+ legs; in-order reassembly; duplicate suppression; one-leg kill tolerance | per-shard AEAD; per-direction seq; session + direction + seq `aad`; replay rejection; `tufan://A+B`; ordered reassembly + gap handling |
 | `peygham://` | **Ultra-stealth CDN / DoH / Fragmented-H2 fallback**; realistic `POST /dns-query` + `application/dns-message` + `:status 200`; CDN `serverName`; fragmented padded DATA | per-frame AEAD; per-direction seq + replay; random session; printable first flight; `mode=doh|h2|fragment`; `sni`/`host`/`authority` |
 
-CLI wiring: `--sadaf-listen`, `--nafas-listen`, `--tufan-listen`, `--peygham-listen`; transport schemes `sadaf://`, `nafas://`, `tufan://`, `peygham://`; `khaymali-manager`, `khaymali-tui`, `auto-probe`, Autopilot monitoring + orthogonal failover + Telegram.
+CLI wiring: `--sadaf-listen`, `--nafas-listen`, `--tufan-listen`, `--peygham-listen`; transport schemes `sadaf://`, `nafas://`, `tufan://`, `peygham://`; `peyvand-manager`, `peyvand-tui`, `auto-probe`, Autopilot monitoring + orthogonal failover + Telegram.
 
-### Khaymali-Gost (`kh-gost-relay-*`; rebranded `khaymali-gost` / `go-gost/gost` v3; MIT + attribution)
+### Peyvand-Gost (`peyvand-gost-relay-*`; rebranded `peyvand-gost` / `go-gost/gost` v3; MIT + attribution)
 
-* `kh-gost-relay-tls`, `kh-gost-relay-wss`, `kh-gost-relay-quic`, `kh-gost-relay-grpc`, `kh-gost-relay-h2`, `kh-gost-relay-kcp`, `kh-gost-relay-obfs`
+* `peyvand-gost-relay-tls`, `peyvand-gost-relay-wss`, `peyvand-gost-relay-quic`, `peyvand-gost-relay-grpc`, `peyvand-gost-relay-h2`, `peyvand-gost-relay-kcp`, `peyvand-gost-relay-obfs`
 * WebSocket/TLS + multiplexed MWS; QUIC; gRPC; HTTP/2; KCP anti-loss + mux + keepalive; Obfs4-style/TLS obfuscation; **multi-hop chaining (Iran -> Bridge -> Kharej)**; high-speed TCP + UDP port forwarding.
-* Services `khaymali-relay-*.service`; configs `/etc/khaymali/khaymali-relay-*.yaml`; logs `khaymali-relay-*`; binary `khaymali-gost`.
-* `khaymali kh-gost-relay ...`, `khaymali-manager kh-gost-relay ...`, `scripts/khaymali-gost-install.sh`, `install.sh`, `src/engines.rs::apply_khaymali_gost_relay`, health checks, auto-probe, autopilot, Telegram.
-* Original MIT license + copyright preserved in `integrations/khaymali-gost/LICENSE` + `THIRD_PARTY_LICENSES`.
+* Services `peyvand-relay-*.service`; configs `/etc/peyvand/peyvand-relay-*.yaml`; logs `peyvand-relay-*`; binary `peyvand-gost`.
+* `peyvand peyvand-gost-relay ...`, `peyvand-manager peyvand-gost-relay ...`, `scripts/peyvand-gost-install.sh`, `install.sh`, `src/engines.rs::apply_peyvand_gost_relay`, health checks, auto-probe, autopilot, Telegram.
+* Original MIT license + copyright preserved in `integrations/peyvand-gost/LICENSE` + `THIRD_PARTY_LICENSES`.
 
 ### Advanced FRP methods
 
 * `frp-quic`, `frp-wss-cdn`, `frp-kcp-turbo`, `frp-tcpmux-sni`, `frp-xtcp`, `frp-sudp`, `frp-stealth-tls`.
 * `frp-wss-cdn`: customizable SNI / WebSocket Host + CDN fronting; `frp-tcpmux-sni`: HTTP CONNECT + TLS SNI multiplexing over 443; `frp-xtcp`, `frp-sudp`; `frp-stealth-tls`: `transport.tls.disableCustomTLSFirstByte = true`, Proxy Protocol v2, compression + encryption, TLS 1.3 + `transport.tls.force`.
-* `khaymali frp-render`, `khaymali-manager frp-advanced`, `render_frp_advanced_*`, health checks, auto-setup, auto-probe, autopilot, Telegram.
+* `peyvand frp-render`, `peyvand-manager frp-advanced`, `render_frp_advanced_*`, health checks, auto-setup, auto-probe, autopilot, Telegram.
 
 ### Quick start
 
 ```bash
-# install + health check Khaymali-Gost (requires Go for source build)
-bash scripts/khaymali-gost-install.sh install
-bash scripts/khaymali-gost-install.sh check
+# install + health check Peyvand-Gost (requires Go for source build)
+bash scripts/peyvand-gost-install.sh install
+bash scripts/peyvand-gost-install.sh check
 
-# inspect generated Khaymali-Gost relay config + systemd unit
-khaymali kh-gost-relay kh-gost-relay-tls --listen 0.0.0.0:443
+# inspect generated Peyvand-Gost relay config + systemd unit
+peyvand peyvand-gost-relay peyvand-gost-relay-tls --listen 0.0.0.0:443
 
 # inspect rendered FRP advanced configs
-khaymali frp-render frp-stealth-tls --server-addr 203.0.113.10 --port 443
+peyvand frp-render frp-stealth-tls --server-addr 203.0.113.10 --port 443
 
-# novel transports are selectable anywhere khaymali transports are; e.g.
-khaymali-manager kh-gost-relay kh-gost-relay-wss --listen 0.0.0.0:443
+# novel transports are selectable anywhere peyvand transports are; e.g.
+peyvand-manager peyvand-gost-relay peyvand-gost-relay-wss --listen 0.0.0.0:443
 # append e.g. sadaf://EXIT_IP:2084 nafas://EXIT_IP:2085 tufan://EXIT_IP:2086+EXIT_IP:2087 peygham://EXIT_IP:2087
 ```

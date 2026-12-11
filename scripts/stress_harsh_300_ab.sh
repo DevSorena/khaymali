@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Khaymali v0.20.0 — 200 & 300 Concurrent-User Harsh-Network Stress & Micro-NLP A/B Suite
+# Peyvand v0.20.0 — 200 & 300 Concurrent-User Harsh-Network Stress & Micro-NLP A/B Suite
 # Simulates 3 network profiles (good, bad, harsh) via Linux network namespace + tc netem
 # and produces a side-by-side numeric A/B report (Shadow vs Active Micro-NLP).
 #
 # Usage:
 #   sudo bash scripts/stress_harsh_300_ab.sh [BIN_PATH] [OUT_DIR]
-#   STEPS="200 300" sudo bash scripts/stress_harsh_300_ab.sh target/release/khaymali /tmp/khaymali-ab
+#   STEPS="200 300" sudo bash scripts/stress_harsh_300_ab.sh target/release/peyvand /tmp/peyvand-ab
 set -euo pipefail
 
-BIN="${1:-target/release/khaymali}"
-OUT_DIR="${2:-/tmp/khaymali-harsh-ab}"
+BIN="${1:-target/release/peyvand}"
+OUT_DIR="${2:-/tmp/peyvand-harsh-ab}"
 STEPS="${STEPS:-200 300}"
 PROFILES="${PROFILES:-good bad harsh}"
 
@@ -28,9 +28,9 @@ else
 fi
 
 # Linux interface names are limited to 15 chars (IFNAMSIZ-1); a 7-digit PID would overflow
-# "kh-ve-en-<pid>", so use a short bounded suffix.
+# "pv-ve-en-<pid>", so use a short bounded suffix.
 SFX="$(( $$ % 100000 ))"
-NS_EXIT="kh-ns-exit-$SFX"
+NS_EXIT="pv-ns-exit-$SFX"
 VETH_EN="khen$SFX"
 VETH_EX="khex$SFX"
 EN_IP="10.233.77.1"
@@ -130,7 +130,7 @@ run_mode() {
   fi
   sleep 0.5
 
-  KHAYMALI_NLP_MODE="$mode" "$BIN" entry --key "$EN_SK" --exit-pub "$EX_PK" \
+  PEYVAND_NLP_MODE="$mode" "$BIN" entry --key "$EN_SK" --exit-pub "$EX_PK" \
     --exit "wss://${EXIT_DIAL_IP}:29444" --camo-secret "$SEC" --camo-sni localhost \
     --socks "127.0.0.1:29080" --pool 8 --control "$OUT_DIR/entry.sock" >/dev/null 2>&1 &
   EN_PID=$!
@@ -149,7 +149,7 @@ run_mode() {
     harsh) "$BIN" harsh-nlp eval --mode "$mode" --rtt 260 --base-rtt 30 --jitter 85 --loss 14.0 --retx 16.0 --log "TLS timeout burst loss" > "$OUT_DIR/nlp_${mode}_${profile}.json" ;;
   esac
 
-  KHAYMALI_STEPS="$STEPS" bash "$(dirname "$0")/stress_live_300.sh" \
+  PEYVAND_STEPS="$STEPS" bash "$(dirname "$0")/stress_live_300.sh" \
     "127.0.0.1:29080" "http://127.0.0.1:18080/payload.bin" 300 --json > "$report_file" || true
 }
 
@@ -163,7 +163,7 @@ done
 python3 - "$OUT_DIR" $PROFILES <<'PYREP'
 import sys, json, os
 out_dir, profiles = sys.argv[1], sys.argv[2:]
-print("\n=== KHAYMALI v0.20.0 HARSH-NETWORK 200/300 STRESS A/B REPORT ===")
+print("\n=== PEYVAND v0.20.0 HARSH-NETWORK 200/300 STRESS A/B REPORT ===")
 print(f"{'PROFILE':<8} {'CONC':>4} | {'SH_OK%':>6} {'SH_P95':>8} {'SH_P99':>8} {'SH_KBPS':>9} | {'AC_OK%':>6} {'AC_P95':>8} {'AC_P99':>8} {'AC_KBPS':>9}")
 print("-" * 92)
 summary = {}

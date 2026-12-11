@@ -7,7 +7,7 @@ import hmac, hashlib, math, struct, sys
 
 def test_phantom_split():
     def derive(sec, sid, ep):
-        m = hmac.new(sec, b"khaymali-phantom-split-v1" + struct.pack(">QI", sid, ep), hashlib.sha256).digest()
+        m = hmac.new(sec, b"peyvand-phantom-split-v1" + struct.pack(">QI", sid, ep), hashlib.sha256).digest()
         return m[:16]
     t1 = derive(b"secret", 42, 1)
     t2 = derive(b"secret", 42, 2)

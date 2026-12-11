@@ -261,7 +261,7 @@ pub fn cover_prefix(secret: &[u8], salt: u64, n: usize) -> Vec<u8> {
             Ok(m) => m,
             Err(_) => return out,
         };
-        mac.update(b"khaymali-cover-prefix-v1");
+        mac.update(b"peyvand-cover-prefix-v1");
         mac.update(&salt.to_be_bytes());
         mac.update(&block.to_be_bytes());
         let digest = mac.finalize().into_bytes();

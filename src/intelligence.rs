@@ -1103,12 +1103,12 @@ pub fn global_carrier_reward(carrier: &str) -> Option<(f64, u64)> {
     g.carrier_reward_at(carrier, crate::util::now_unix())
 }
 
-/// Where the learned bandit is persisted. `KHAYMALI_LEARN_STATE=off` disables persistence.
+/// Where the learned bandit is persisted. `PEYVAND_LEARN_STATE=off` disables persistence.
 pub fn learn_state_path() -> Option<String> {
-    match std::env::var("KHAYMALI_LEARN_STATE") {
+    match std::env::var("PEYVAND_LEARN_STATE") {
         Ok(v) if v.eq_ignore_ascii_case("off") || v.is_empty() => None,
         Ok(v) => Some(v),
-        Err(_) => Some("/var/lib/khaymali/bandit.state".to_string()),
+        Err(_) => Some("/var/lib/peyvand/bandit.state".to_string()),
     }
 }
 
@@ -1185,7 +1185,7 @@ pub struct NetworkIntelligence {
 
 impl NetworkIntelligence {
     pub fn new() -> Self {
-        let calibrator = match std::env::var_os("KHAYMALI_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) {
+        let calibrator = match std::env::var_os("PEYVAND_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) {
             Some(path) => match RiskCalibrator::load_artifact(&path) {
                 Ok(c) => c,
                 Err(err) => { eprintln!("[intelligence] risk calibrator load failed; probabilities disabled: {err}"); RiskCalibrator::default() }
@@ -1298,14 +1298,14 @@ impl NetworkIntelligence {
     pub fn fit_calibrator(&mut self, examples: &[CalibrationExample]) -> bool {
         let previous = self.calibrator;
         if !self.calibrator.fit(examples) { return false; }
-        if let Some(path) = std::env::var_os("KHAYMALI_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) {
+        if let Some(path) = std::env::var_os("PEYVAND_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) {
             if self.calibrator.save_artifact_atomic(&path).is_err() { self.calibrator = previous; return false; }
         }
         true
     }
 
     pub fn reload_calibrator(&mut self) -> bool {
-        let Some(path) = std::env::var_os("KHAYMALI_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) else { return false; };
+        let Some(path) = std::env::var_os("PEYVAND_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) else { return false; };
         let Ok(calibrator) = RiskCalibrator::load_artifact(&path) else { return false; };
         self.calibrator = calibrator;
         true

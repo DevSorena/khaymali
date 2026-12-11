@@ -1,6 +1,6 @@
-> **Khaymali integration.** This is `khaymali-gost`, a rebranded build of the open-source `go-gost/gost` v3 project,
-> bundled with Khaymali. Original MIT license + copyright are preserved in `LICENSE`.
-> Khaymali deploys it as `khaymali-gost` / `khaymali-relay-*` services; no third-party naming appears in Khaymali user-facing flows.
+> **Peyvand integration.** This is `peyvand-gost`, a rebranded build of the open-source `go-gost/gost` v3 project,
+> bundled with Peyvand. Original MIT license + copyright are preserved in `LICENSE`.
+> Peyvand deploys it as `peyvand-gost` / `peyvand-relay-*` services; no third-party naming appears in Peyvand user-facing flows.
 
 # GO Simple Tunnel
 

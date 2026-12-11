@@ -1,4 +1,4 @@
-# Khaymali v0.9.0 — Multi-Flow FakeTLS-Mux (`ktunnel`) Release Notes
+# Peyvand v0.9.0 — Multi-Flow FakeTLS-Mux (`ktunnel`) Release Notes
 
 ## Implemented Features in v0.9.0
 

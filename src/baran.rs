@@ -405,9 +405,9 @@ pub struct BaranKeys {
 impl BaranKeys {
     pub fn new(master: &[u8]) -> Self {
         Self {
-            enc: hmac(master, &[b"khaymali/baran/enc/v1"]),
-            mac: hmac(master, &[b"khaymali/baran/mac/v1"]),
-            meta: hmac(master, &[b"khaymali/baran/meta/v1"]),
+            enc: hmac(master, &[b"peyvand/baran/enc/v1"]),
+            mac: hmac(master, &[b"peyvand/baran/mac/v1"]),
+            meta: hmac(master, &[b"peyvand/baran/meta/v1"]),
         }
     }
 }

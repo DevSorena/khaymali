@@ -2,17 +2,17 @@
 # Self-contained stress test: brings up origin + Exit + Entry on loopback, then runs the stepped
 # stress (10/25/50/100/200/300 concurrent SOCKS5 clients) against it.
 #
-#   bash tests/stress.sh [path/to/khaymali] [MAX_STEP]            # clean loopback
-#   sudo NETEM=1 bash tests/stress.sh [path/to/khaymali] [MAX_STEP]   # + degraded-network profiles
-#   KHAYMALI_STEPS="200 300" bash tests/stress.sh                 # only the heavy steps
+#   bash tests/stress.sh [path/to/peyvand] [MAX_STEP]            # clean loopback
+#   sudo NETEM=1 bash tests/stress.sh [path/to/peyvand] [MAX_STEP]   # + degraded-network profiles
+#   PEYVAND_STEPS="200 300" bash tests/stress.sh                 # only the heavy steps
 #
 # Pass rule (same as stress_live_300.sh): every step needs >= 95% successful requests.
-# JSON per profile is saved in $OUT (default /tmp/khaymali-stress) for check_baseline_regression.py.
+# JSON per profile is saved in $OUT (default /tmp/peyvand-stress) for check_baseline_regression.py.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-B="$(readlink -f "${1:-$HERE/../target/release/khaymali}")"
+B="$(readlink -f "${1:-$HERE/../target/release/peyvand}")"
 MAX_STEP="${2:-300}"
-OUT="${OUT:-/tmp/khaymali-stress}"
+OUT="${OUT:-/tmp/peyvand-stress}"
 POOL="${POOL:-16}"
 mkdir -p "$OUT"
 ulimit -n 65535 2>/dev/null || true
@@ -38,9 +38,9 @@ EN=$("$B" keygen); ENPK=$(echo "$EN" | awk '/public/{print $2}'); ENSK=$(echo "$
 sleep 1
 
 tunnel_up() {
-  KHAYMALI_KEY=$EXSK "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private >/dev/null 2>"$T/exit.log" &
+  PEYVAND_KEY=$EXSK "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private >/dev/null 2>"$T/exit.log" &
   EXIT_PID=$!
-  KHAYMALI_KEY=$ENSK "$B" entry --socks 127.0.0.1:1080 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool "$POOL" >/dev/null 2>"$T/entry.log" &
+  PEYVAND_KEY=$ENSK "$B" entry --socks 127.0.0.1:1080 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool "$POOL" >/dev/null 2>"$T/entry.log" &
   ENTRY_PID=$!
   sleep 2
 }

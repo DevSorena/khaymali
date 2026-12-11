@@ -50,7 +50,7 @@ pub struct KtunnelFrame {
 
 fn derive_mask_block(key: &[u8], flow_id: u16, seq: u64, counter: u32) -> [u8; 32] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key");
-    m.update(b"khaymali/ktunnel/mask/v1");
+    m.update(b"peyvand/ktunnel/mask/v1");
     m.update(&flow_id.to_be_bytes());
     m.update(&seq.to_be_bytes());
     m.update(&counter.to_be_bytes());
@@ -152,7 +152,7 @@ pub async fn read_ktunnel_record(
 
 fn compute_hello_mac(key: &[u8], session_id: u64, flow_idx: u16) -> [u8; 16] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key");
-    m.update(b"khaymali/ktunnel/hello/v1");
+    m.update(b"peyvand/ktunnel/hello/v1");
     m.update(&session_id.to_be_bytes());
     m.update(&flow_idx.to_be_bytes());
     let out = m.finalize().into_bytes();

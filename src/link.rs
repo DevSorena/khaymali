@@ -28,8 +28,8 @@ use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
 pub const PATTERN: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
-const PROLOGUE_LINK: &[u8] = b"khaymali/link/1";
-pub const PROLOGUE_BRIDGE: &[u8] = b"khaymali/bridge/1";
+const PROLOGUE_LINK: &[u8] = b"peyvand/link/1";
+pub const PROLOGUE_BRIDGE: &[u8] = b"peyvand/bridge/1";
 /// Aligned plaintext chunk: `2 + CHUNK + 16 = 14354` bytes fits in 1 Camo record (15360) and 1 Bound frame (16384).
 pub const CHUNK: usize = 14 * 1024;
 const TAG: usize = 16;
@@ -44,8 +44,8 @@ pub const MAX_HANDSHAKE_FRAME: usize = 2048;
 pub const MAX_LINK_FRAME: usize = 32 * 1024;
 pub const BRIDGE_MAX_SKEW_SECS: u64 = 120;
 const BRIDGE_REPLAY_CAP: usize = 4096;
-pub const BRIDGE_READY_V1: &[u8] = b"khaymali-bridge-ok";
-const BRIDGE_READY_V2: &[u8] = b"khaymali-bridge-v2";
+pub const BRIDGE_READY_V1: &[u8] = b"peyvand-bridge-ok";
+const BRIDGE_READY_V2: &[u8] = b"peyvand-bridge-v2";
 
 pub fn keygen() -> Result<(Vec<u8>, Vec<u8>)> {
     let kp = Builder::new(PATTERN.parse()?).generate_keypair()?;
@@ -545,7 +545,7 @@ pub async fn auth_respond<S: AsyncRead + AsyncWrite + Unpin>(
     if skew > BRIDGE_MAX_SKEW_SECS {
         stats::BRIDGE_REPLAY_DROPPED.fetch_add(1, Relaxed);
         stats::CLOCK_SKEW_DROPPED.fetch_add(1, Relaxed);
-        bail!("bridge m1 timestamp skew {skew}s outside +-{}s window: clocks differ, run `khaymali-manager fix-clock` on Entry and Bridge", BRIDGE_MAX_SKEW_SECS);
+        bail!("bridge m1 timestamp skew {skew}s outside +-{}s window: clocks differ, run `peyvand-manager fix-clock` on Entry and Bridge", BRIDGE_MAX_SKEW_SECS);
     }
     // 5. Post-auth replay cache insert (silent close on duplicate: no m2 written)
     if !replay.check_and_insert(&m1) {

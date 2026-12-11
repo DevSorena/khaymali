@@ -67,7 +67,7 @@ impl ControlState {
         })
     }
 
-    pub fn with_khaymali_extensions(
+    pub fn with_peyvand_extensions(
         role: &'static str,
         transport: &'static str,
         exits: Option<Arc<Exits>>,
@@ -264,9 +264,9 @@ mod unix_impl {
 
 
     /// SPEC §24 / threat model: control plane is read-only inspection + `drain` only.
-    /// Policy-mutating RPCs require `KHAYMALI_CONTROL_MUTATE=1` (opt-in for operators).
+    /// Policy-mutating RPCs require `PEYVAND_CONTROL_MUTATE=1` (opt-in for operators).
     fn mutate_allowed() -> bool {
-        match std::env::var("KHAYMALI_CONTROL_MUTATE") {
+        match std::env::var("PEYVAND_CONTROL_MUTATE") {
             Ok(v) => matches!(v.as_str(), "1" | "true" | "yes" | "on"),
             Err(_) => false,
         }
@@ -274,7 +274,7 @@ mod unix_impl {
 
     fn deny_mutate(method: &str) -> String {
         format!(
-            "{{\"ok\":false,\"error\":\"mutate_denied\",\"method\":\"{method}\",\"hint\":\"set KHAYMALI_CONTROL_MUTATE=1 to enable policy-changing RPCs (SPEC read-only by default)\"}}\n"
+            "{{\"ok\":false,\"error\":\"mutate_denied\",\"method\":\"{method}\",\"hint\":\"set PEYVAND_CONTROL_MUTATE=1 to enable policy-changing RPCs (SPEC read-only by default)\"}}\n"
         )
     }
 

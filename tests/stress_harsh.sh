@@ -2,19 +2,19 @@
 # Harsh-network stress: 200, 250, 300 concurrent SOCKS5 clients over 10 hostile profiles.
 # Captures real entry.log lines + LinkMetrics snapshots; records remain unlabeled until independently annotated
 # Usage:
-#   bash tests/stress_harsh.sh target/release/khaymali
-#   KHAYMALI_NLP_MODE=shadow OUT=/tmp/khaymali-shadow bash tests/stress_harsh.sh
-#   KHAYMALI_NLP_MODE=active OUT=/tmp/khaymali-active bash tests/stress_harsh.sh
+#   bash tests/stress_harsh.sh target/release/peyvand
+#   PEYVAND_NLP_MODE=shadow OUT=/tmp/peyvand-shadow bash tests/stress_harsh.sh
+#   PEYVAND_NLP_MODE=active OUT=/tmp/peyvand-active bash tests/stress_harsh.sh
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-B="$(readlink -f "${1:-$HERE/../target/release/khaymali}")"
-OUT="${OUT:-/tmp/khaymali-harsh}"
+B="$(readlink -f "${1:-$HERE/../target/release/peyvand}")"
+OUT="${OUT:-/tmp/peyvand-harsh}"
 POOL="${POOL:-48}"
-STEPS="${KHAYMALI_STEPS:-200 250 300}"
+STEPS="${PEYVAND_STEPS:-200 250 300}"
 # v0.15.1: repetitions per profile/step so ab_compare.py can separate effects from run-to-run noise
 REPEATS="${REPEATS:-3}"
 TIMEOUT_S="${REQ_TIMEOUT:-20}"
-export KHAYMALI_NLP_MODE="${KHAYMALI_NLP_MODE:-shadow}"
+export PEYVAND_NLP_MODE="${PEYVAND_NLP_MODE:-shadow}"
 mkdir -p "$OUT"
 : > "$OUT/replay_dataset.jsonl"
 ulimit -n 65535 2>/dev/null || true
@@ -54,7 +54,7 @@ socks_p, path, conc, timeout_s = int(socks_p), sys.argv[2], int(sys.argv[3]), fl
 
 def rss_mb():
     try:
-        pids = subprocess.check_output(["pgrep", "-x", "khaymali"], text=True).split()
+        pids = subprocess.check_output(["pgrep", "-x", "peyvand"], text=True).split()
         kb = sum(int(l.split()[1]) for p in pids for l in open(f"/proc/{p}/status") if l.startswith("VmRSS:"))
         return round(kb / 1024.0, 2)
     except Exception:
@@ -124,20 +124,20 @@ declare -A MINOK=(
 [ "${STRICT:-0}" = 1 ] && for k in "${!MINOK[@]}"; do MINOK[$k]=95; done
 ORDER="${PROFILES:-clean lat300_jit100 loss10_retx loss25_retx throttle_256k rst_early30 freeze16k_30 pmtu_drop_4k blackhole_burst hostile_mix}"
 
-echo "=== KHAYMALI HARSH STRESS (NLP_MODE=$KHAYMALI_NLP_MODE, STEPS=$STEPS, POOL=$POOL) ==="
+echo "=== PEYVAND HARSH STRESS (NLP_MODE=$PEYVAND_NLP_MODE, STEPS=$STEPS, POOL=$POOL) ==="
 FAIL=0
 for name in $ORDER; do
   opts="${OPTS[$name]-}"; min="${MINOK[$name]:-85}"; lbl="${LABEL[$name]:-unrelated}"
   : > "$T/entry.log"
   python3 "$HERE/harsh_proxy.py" 127.0.0.1:4441 127.0.0.1:4440 $opts 2>"$T/proxy-$name.log" & PX=$!
-  KHAYMALI_KEY=$EXSK "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private >/dev/null 2>"$T/exit.log" & EXP=$!
+  PEYVAND_KEY=$EXSK "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private >/dev/null 2>"$T/exit.log" & EXP=$!
   # wait until the hostile proxy and the exit really listen, so the entry's first dials do not
   # open its circuit breaker (matters on slow or single-core machines)
   for _ in $(seq 1 100); do
     (exec 3<>/dev/tcp/127.0.0.1/4440) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/4441) 2>/dev/null && break
     sleep 0.2
   done
-  KHAYMALI_KEY=$ENSK "$B" entry --socks 127.0.0.1:1080 --exit-pub "$EXPK" --exit 127.0.0.1:4441 --pool "$POOL" ${ENTRY_EXTRA:-} --metrics 127.0.0.1:9109 >/dev/null 2>"$T/entry.log" & ENP=$!
+  PEYVAND_KEY=$ENSK "$B" entry --socks 127.0.0.1:1080 --exit-pub "$EXPK" --exit 127.0.0.1:4441 --pool "$POOL" ${ENTRY_EXTRA:-} --metrics 127.0.0.1:9109 >/dev/null 2>"$T/entry.log" & ENP=$!
   sleep "${START_WAIT:-2}"
   echo "=== profile: $name [$opts] (min ok ${min}%) ==="
   up=no
@@ -158,7 +158,7 @@ import json, sys, urllib.request
 p = sys.argv[1]; d = json.load(open(p))
 try:
     txt = urllib.request.urlopen("http://127.0.0.1:9109/metrics", timeout=2).read().decode()
-    kv = {l.split()[0][9:]: float(l.split()[1]) for l in txt.splitlines() if l.startswith("khaymali_nlp_") and len(l.split()) == 2}
+    kv = {l.split()[0][9:]: float(l.split()[1]) for l in txt.splitlines() if l.startswith("peyvand_nlp_") and len(l.split()) == 2}
     d["steps"][0]["nlp"] = {k: kv.get(k, 0) for k in ("nlp_actions_total", "nlp_reverts_total", "nlp_rate_limited_total", "nlp_recommendations_total")}
 except Exception:
     pass
@@ -180,8 +180,8 @@ try:
     txt = urllib.request.urlopen("http://127.0.0.1:9109/metrics", timeout=2).read().decode()
     for line in txt.splitlines():
         parts = line.split()
-        if len(parts) == 2 and parts[0].startswith("khaymali_"):
-            try: raw[parts[0][len("khaymali_"):]] = float(parts[1])
+        if len(parts) == 2 and parts[0].startswith("peyvand_"):
+            try: raw[parts[0][len("peyvand_"):]] = float(parts[1])
             except ValueError: pass
     def val(k, d=0): return raw.get(k, d)
     has_stall = val("nlp_link_has_stall") >= 1

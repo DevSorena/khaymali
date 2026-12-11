@@ -1,16 +1,16 @@
 # Multi-Flow FakeTLS-Mux (`ktunnel`) — Userspace & Kernel Module
 
-Khaymali v0.9.0 supports **both** a zero-dependency userspace implementation (`ktunnel://HOST:PORT`)
+Peyvand v0.9.0 supports **both** a zero-dependency userspace implementation (`ktunnel://HOST:PORT`)
 and the Linux kernel module (`k_tcpmux.ko` + `ktun_cc.ko` + `ktun_handshake`).
 
 ## 1. Userspace `ktunnel://` Carrier (Works Anywhere, No Root/Headers Needed)
 - **Exit:**
   ```bash
-  khaymali exit --listen 0.0.0.0:443 --ktunnel-listen 0.0.0.0:8443 --key <HEX> --allow <ENTRY_PUB> --camo-secret <HEX>
+  peyvand exit --listen 0.0.0.0:443 --ktunnel-listen 0.0.0.0:8443 --key <HEX> --allow <ENTRY_PUB> --camo-secret <HEX>
   ```
 - **Entry / Bridge:**
   ```bash
-  khaymali entry --key <HEX> --exit-pub <EXIT_PUB> --exit ktunnel://<EXIT_IP>:8443 --camo-secret <HEX> --camo-sni example.com
+  peyvand entry --key <HEX> --exit-pub <EXIT_PUB> --exit ktunnel://<EXIT_IP>:8443 --camo-secret <HEX> --camo-sni example.com
   ```
 
 ## 2. Linux Kernel Module (`k_tcpmux.ko` + `ktun_cc.ko` + `ktun_handshake`)

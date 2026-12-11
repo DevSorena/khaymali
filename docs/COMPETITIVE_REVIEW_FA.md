@@ -1,8 +1,8 @@
-# مقایسهٔ Khaymali با تانل‌های شناخته‌شده (۲۰۲۶-۱۱-۳۰)
+# مقایسهٔ Peyvand با تانل‌های شناخته‌شده (۲۰۲۶-۱۱-۳۰)
 
 منبع: README و ویکی‌های عمومی Hysteria2، sing-box/Xray، rathole و پروژه‌های پیرامونی (Nova-Server، clash-rs، Splicore). کد آن‌ها کپی نشده؛ فقط ایده‌ها بررسی شد.
 
-| قابلیت | منبع | وضعیت در Khaymali |
+| قابلیت | منبع | وضعیت در Peyvand |
 |---|---|---|
 | Port hopping روی UDP (فاصلهٔ ثابت یا تصادفی) | Hysteria2 | منطق خالص اضافه شد: `src/porthop.rs` (تست دارد). **به udp_transport وصل نیست.** |
 | Obfuscation بستهٔ UDP (Salamander) | Hysteria2 | ندارد. پیشنهاد: لایهٔ XOR/BLAKE2 روی datagram. |

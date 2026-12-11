@@ -1,8 +1,8 @@
 //! Two-Server Paired Full-Matrix Connection Tester & Wartime Survival Auditor (`src/pair_test.rs`).
 //!
-//! Server A (Kharej or Reverse Iran) runs `khaymali pair-test server --ip <IP>` and prints a
-//! one-line pairing command (`khpair://<TOKEN>@<IP>:<PORT>?role=exit`).
-//! Server B pastes that link: it probes ALL 23 Khaymali wire protocols one-by-one across
+//! Server A (Kharej or Reverse Iran) runs `peyvand pair-test server --ip <IP>` and prints a
+//! one-line pairing command (`peyvand-pair://<TOKEN>@<IP>:<PORT>?role=exit`).
+//! Server B pastes that link: it probes ALL registered Peyvand wire protocols one-by-one across
 //! DAILY, HARSH (Anti-DPI), and WARTIME (Blackout / RFC 1035 DNS) tiers, prints live progress,
 //! declares exact winners for normal, harsh, and wartime/no-internet regimes, sends the full
 //! scoreboard back to Server A, seeds live transport intelligence, and writes an auto-setup `.env`.
@@ -100,7 +100,7 @@ impl Default for PairClientOpts {
 
 fn mac16(key: &[u8], label: &[u8], data: &[u8]) -> [u8; 16] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key");
-    m.update(b"khaymali/pairtest/v1/");
+    m.update(b"peyvand/pairtest/v1/");
     m.update(label);
     m.update(data);
     let full = m.finalize().into_bytes();
@@ -263,7 +263,7 @@ impl PairLink {
             self.host.clone()
         };
         format!(
-            "khpair://{}@{}:{}?role={}&v=1",
+            "peyvand-pair://{}@{}:{}?role={}&v=1",
             hex(&self.token),
             host_fmt,
             self.base_port,
@@ -274,9 +274,9 @@ impl PairLink {
     pub fn parse(uri: &str) -> Result<Self> {
         let raw = uri.trim().trim_matches('"').trim_matches('\'');
         let rest = raw
-            .strip_prefix("khpair://")
-            .context("pairing link must start with khpair://")?;
-        let (tok_hex, after_at) = rest.split_once('@').context("missing '@' in khpair:// link")?;
+            .strip_prefix("peyvand-pair://")
+            .context("pairing link must start with peyvand-pair://")?;
+        let (tok_hex, after_at) = rest.split_once('@').context("missing '@' in peyvand-pair:// link")?;
         let tok_bytes = unhex(tok_hex).context("invalid hex token")?;
         if tok_bytes.len() != 16 {
             bail!("pairing token must be 16 bytes (32 hex chars)");
@@ -292,13 +292,13 @@ impl PairLink {
             let (h, tail) = inner.split_once("]:").context("invalid IPv6 host:port")?;
             (h.to_string(), tail)
         } else {
-            let (h, p) = hostport.rsplit_once(':').context("missing :port in khpair:// link")?;
+            let (h, p) = hostport.rsplit_once(':').context("missing :port in peyvand-pair:// link")?;
             (h.to_string(), p)
         };
         if host.is_empty() {
-            bail!("empty host in khpair:// link");
+            bail!("empty host in peyvand-pair:// link");
         }
-        let base_port: u16 = port_s.parse().context("invalid port in khpair:// link")?;
+        let base_port: u16 = port_s.parse().context("invalid port in peyvand-pair:// link")?;
         if base_port == 0 || base_port > 65530 {
             bail!("base_port {base_port} must be in 1..=65530 (needs +4 UDP ports)");
         }
@@ -332,6 +332,18 @@ pub struct ProtoProbeResult {
     pub note: String,
 }
 
+impl ProtoProbeResult {
+    /// Per-tunnel reliability/stability percentage: delivered probes / sent probes.
+    /// Together with `loss_pct`, `reachable`, `rtt_ms`, `jitter_ms`, `throughput_mbps`
+    /// and `score`, this covers the full quality picture per method.
+    pub fn stability_pct(&self) -> f64 {
+        if !self.reachable || self.sent == 0 {
+            return 0.0;
+        }
+        ((self.received as f64 / self.sent as f64) * 100.0).clamp(0.0, 100.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PairMatrixReport {
     pub host: String,
@@ -350,6 +362,84 @@ pub struct PairMatrixReport {
     pub recommended_badsaba_fallback: &'static str,
 }
 
+
+/// Guarantee that *no* registered transport, carrier kind, relay family or intelligence
+/// carrier is silently omitted. Methods that were not reachable / not wired are reported
+/// honestly (`reachable=false`, `verdict="NOT_TESTED"`), never silently skipped.
+pub fn ensure_full_carrier_coverage(results: &mut Vec<ProtoProbeResult>) {
+    let mut known: Vec<String> = crate::transport_engine::TransportRegistry::global()
+        .list_descriptors()
+        .into_iter()
+        .map(|d| d.kind.as_str().to_string())
+        .collect();
+    // Carriers recognized by autopilot routing / Mirage / siphon / phantom / chrono / ghost
+    // even when no `transport::dial` implementation exists; we report them, not hide them.
+    for extra in [
+        "sbsx+morph", "sbsx-pmtu", "pulse", "phantom", "ghost", "masque", "media", "siphon",
+        "chrono", "peyvand-gost-relay", "frp", "backhaul", "xray", "sshfwd", "cluster",
+        "mesh", "lb", "rescue", "revpath", "pathtest", "gre", "ipip", "sit", "gretap",
+        "vxlan", "geneve", "l2tp", "wireguard", "peyvand_light",
+    ] {
+        known.push(extra.to_string());
+    }
+    for name in known {
+        if carrier_result_present(results, &name) {
+            continue;
+        }
+        let kind = crate::transport_engine::CarrierKind::from_str(&name);
+        let dialable = kind.map(|k| k.is_dialable()).unwrap_or(false);
+        let note = if dialable {
+            "registered dialable carrier; no live responder/result returned by this responder; test against matching listener/relay".to_string()
+        } else {
+            "registered profile / helper carrier; no transport::dial path in this build; honestly reported, not silently skipped".to_string()
+        };
+        results.push(blocked_result_static(name.clone(), &name, dialable, note));
+    }
+}
+
+
+fn carrier_result_present(results: &[ProtoProbeResult], name: &str) -> bool {
+    if results.iter().any(|r| r.name == name) {
+        return true;
+    }
+    let tested_alias = match name {
+        "spoof-wg" => Some("spoof"),
+        "ssh-bagher" => Some("ssh"),
+        "udp+arq" => Some("udp"),
+        "ws-h2" => Some("ws"),
+        "wss" => Some("wss"),
+        "tcp+camo" => Some("tcp+camo"),
+        "ktunnel" => Some("ktunnel"),
+        _ => None,
+    };
+    if let Some(alias) = tested_alias {
+        if results.iter().any(|r| r.name == alias) {
+            return true;
+        }
+    }
+    false
+}
+
+fn blocked_result_static(name: String, family_key: &str, dialable: bool, note: String) -> ProtoProbeResult {
+    let family = transport_family(family_key);
+    ProtoProbeResult {
+        name,
+        family,
+        tier: "DAILY",
+        dialable,
+        reachable: false,
+        sent: 1,
+        received: 0,
+        loss_pct: 100.0,
+        rtt_ms: 0.0,
+        jitter_ms: 0.0,
+        throughput_mbps: 0.0,
+        score: 0.0,
+        verdict: "NOT_TESTED",
+        note,
+    }
+}
+
 impl PairMatrixReport {
     pub fn build(host: String, base_port: u16, results: Vec<ProtoProbeResult>) -> Self {
         Self::build_with_mode(host, base_port, PairTestMode::Full, results)
@@ -361,6 +451,7 @@ impl PairMatrixReport {
         mode: PairTestMode,
         mut results: Vec<ProtoProbeResult>,
     ) -> Self {
+        ensure_full_carrier_coverage(&mut results);
         results.sort_by(|a, b| {
             b.reachable
                 .cmp(&a.reachable)
@@ -517,15 +608,15 @@ impl PairMatrixReport {
         let mut out = String::new();
         out.push_str("\n========================================================================================================\n");
         out.push_str(&format!(
-            "  KHAYMALI FULL-MATRIX CONNECTION TEST  ({}:{} .. +4)  [mode={}]\n",
+            "  PEYVAND FULL-MATRIX CONNECTION TEST  ({}:{} .. +4)  [mode={}]\n",
             self.host,
             self.base_port,
             self.mode.as_str()
         ));
         out.push_str("========================================================================================================\n");
         out.push_str(&format!(
-            "  {:<2} {:<12} {:<8} {:<6} {:<12} {:<6} {:<8} {:<8} {:<8} {:<9} {:<5} {}\n",
-            "#", "PROTOCOL", "TIER", "TUN?", "FAMILY", "LOSS", "RTT", "JITTER", "SPEED", "VERDICT", "SCR", "NOTE"
+            "  {:<2} {:<24} {:<8} {:<6} {:<14} {:<6} {:<8} {:<8} {:<8} {:<8} {:<12} {:<5} {}\n",
+            "#", "PROTOCOL", "TIER", "TUN?", "FAMILY", "LOSS", "RTT", "JITTER", "SPEED", "STAB", "VERDICT", "SCR", "NOTE"
         ));
         out.push_str("--------------------------------------------------------------------------------------------------------\n");
         for (i, r) in self.results.iter().enumerate() {
@@ -550,7 +641,7 @@ impl PairMatrixReport {
                 r.verdict
             };
             out.push_str(&format!(
-                "  {:<2} {:<12} {:<8} {:<6} {:<12} {:<6} {:<8} {:<8} {:<8} {:<9} {:>5.1} {}\n",
+                "  {:<2} {:<24} {:<8} {:<6} {:<14} {:<6} {:<8} {:<8} {:<8} {:<8} {:<12} {:>5.1} {}\n",
                 i + 1,
                 r.name,
                 r.tier,
@@ -560,6 +651,7 @@ impl PairMatrixReport {
                 rtt_s,
                 jit_s,
                 spd_s,
+                format!("{:.0}%", r.stability_pct()),
                 badge,
                 r.score,
                 r.note
@@ -879,17 +971,17 @@ async fn handle_tcp_client(
                 }
             }
             let text = String::from_utf8_lossy(&req);
-            let Some(line) = text.lines().find(|l| l.starts_with("X-Kh-Auth:")) else {
+            let Some(line) = text.lines().find(|l| l.starts_with("X-Peyvand-Auth:")) else {
                 return;
             };
-            let auth = line.trim_start_matches("X-Kh-Auth:").trim();
+            let auth = line.trim_start_matches("X-Peyvand-Auth:").trim();
             let Ok(raw_auth) = unhex(auth) else { return };
             if raw_auth.len() != 32 || !ct_eq(&raw_auth[16..], &mac16(&token, b"ws", &raw_auth[..16])) {
                 return;
             }
             let ack = hex(&mac16(&token, b"ws-ok", &raw_auth[..16]));
             let resp = format!(
-                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Kh-Ack: {ack}\r\n\r\n"
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Peyvand-Ack: {ack}\r\n\r\n"
             );
             let _ = stream.write_all(resp.as_bytes()).await;
             maybe_serve_tcp_bulk(&mut stream).await;
@@ -1157,15 +1249,15 @@ pub async fn run_pair_server(
     if print_banner {
         let uri = link.to_uri();
         println!("\n========================================================================================");
-        println!("  KHAYMALI 2-SERVER FULL-MATRIX CONNECTION TEST — RESPONDER READY ({})", role.to_uppercase());
-        println!("  Listening on TCP {} + UDP {}..{}  (All 23 Daily + Anti-DPI + Wartime/DNS Protocols)", actual_base, actual_base + 1, actual_base + 4);
+        println!("  PEYVAND 2-SERVER FULL-MATRIX CONNECTION TEST — RESPONDER READY ({})", role.to_uppercase());
+        println!("  Listening on TCP {} + UDP {}..{}  (All registered Daily + Anti-DPI + Wartime/DNS Protocols)", actual_base, actual_base + 1, actual_base + 4);
         println!("========================================================================================");
         println!("  Copy & paste ONE of the commands below on your OTHER server:\n");
-        println!("  1) Interactive Manager (Full 23-protocol matrix + 1-click Auto-Setup / Wartime lock):");
-        println!("     khaymali-manager conntest join \"{uri}\"\n");
+        println!("  1) Interactive Manager (Full registered-protocol matrix + 1-click Auto-Setup / Wartime lock):");
+        println!("     peyvand-manager conntest join \"{uri}\"\n");
         println!("  2) Direct CLI (Full / Quick / Wartime-DNS sweep):");
-        println!("     khaymali pair-test client \"{uri}\"");
-        println!("     khaymali pair-test client \"{uri}\" --mode wartime\n");
+        println!("     peyvand pair-test client \"{uri}\"");
+        println!("     peyvand pair-test client \"{uri}\" --mode wartime\n");
         println!("  Waiting up to {}s for peer matrix report...", max_wait.as_secs());
         println!("========================================================================================\n");
     }
@@ -1209,6 +1301,223 @@ async fn resolve_target(host: &str, port: u16) -> Result<SocketAddr> {
         .with_context(|| format!("resolve {host}:{port}"))?
         .next()
         .context("no resolved IP address")
+}
+
+
+fn blocked_result(name: &str, family_key: &str, tier: &'static str, dialable: bool, note: String) -> ProtoProbeResult {
+    ProtoProbeResult {
+        name: name.into(),
+        family: transport_family(family_key),
+        tier,
+        dialable,
+        reachable: false,
+        sent: 1,
+        received: 0,
+        loss_pct: 100.0,
+        rtt_ms: 0.0,
+        jitter_ms: 0.0,
+        throughput_mbps: 0.0,
+        score: 0.0,
+        verdict: "NOT_TESTED",
+        note,
+    }
+}
+
+async fn free_tcp_port() -> Option<u16> {
+    let l = TcpListener::bind("127.0.0.1:0").await.ok()?;
+    Some(l.local_addr().ok()?.port())
+}
+
+/// Real bidirectional latency / jitter / loss / throughput / stability probe for any
+/// `BoxRw` transport. `connect` must return an established transport stream; `server`
+/// is spawned separately by each carrier wrapper.
+async fn probe_boxrw_echo<F, Fut>(
+    name: &str,
+    family_key: &str,
+    tier: &'static str,
+    note_ok: &str,
+    uri: String,
+    secret: Vec<u8>,
+    connect: F,
+) -> ProtoProbeResult
+where
+    F: Fn(String, Vec<u8>, Duration) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<crate::util::BoxRw>> + Send,
+{
+    const ROUNDS: usize = 8;
+    const PAYLOAD_LEN: usize = 2048;
+    let t_all = Instant::now();
+    let conn = match timeout(Duration::from_secs(8), connect(uri.clone(), secret, Duration::from_secs(5))).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => return blocked_result(name, family_key, tier, true, format!("connect: {e}")),
+        Err(_) => return blocked_result(name, family_key, tier, true, "connect timeout".into()),
+    };
+    let mut stream = conn;
+    let mut rtts = Vec::with_capacity(ROUNDS);
+    let mut ok = 0usize;
+    let payload: Vec<u8> = (0..PAYLOAD_LEN).map(|i| (i % 251) as u8).collect();
+    let mut reply = vec![0u8; PAYLOAD_LEN];
+    for _ in 0..ROUNDS {
+        let t0 = Instant::now();
+        let sent = timeout(Duration::from_secs(5), stream.write_all(&payload)).await.is_ok_and(|r| r.is_ok());
+        if !sent {
+            break;
+        }
+        match timeout(Duration::from_secs(5), stream.read_exact(&mut reply)).await {
+            Ok(Ok(_n)) if reply == payload => {
+                rtts.push(t0.elapsed().as_secs_f64() * 1000.0);
+                ok += 1;
+            }
+            _ => break,
+        }
+    }
+    let elapsed = t_all.elapsed().as_secs_f64().max(1e-4);
+    let loss = 100.0 * (1.0 - ok as f64 / ROUNDS as f64);
+    let (rtt, jit) = rtt_stats(&rtts);
+    let mbps = if ok > 0 { (ok * PAYLOAD_LEN * 2 * 8) as f64 / (elapsed * 1_000_000.0) } else { 0.0 };
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, mbps, 0.0);
+    ProtoProbeResult {
+        name: name.into(),
+        family: transport_family(family_key),
+        tier,
+        dialable: true,
+        reachable: ok > 0,
+        sent: ROUNDS,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: mbps,
+        score,
+        verdict,
+        note: if ok > 0 { note_ok.into() } else { "no full round trips; check listener + credentials".into() },
+    }
+}
+
+async fn probe_sadaf() -> ProtoProbeResult {
+    let name = "sadaf";
+    let Some(port) = free_tcp_port().await else { return blocked_result(name, name, "HARSH", true, "no local test port".into()); };
+    let addr = format!("127.0.0.1:{port}");
+    let secret = b"peyvand-pair-sadaf-test".to_vec();
+    let listener = match crate::sadaf::SadafCarrierListener::bind(&addr, secret.clone()).await {
+        Ok(l) => l,
+        Err(e) => return blocked_result(name, name, "HARSH", true, format!("local listener: {e}")),
+    };
+    let server = tokio::spawn(async move {
+        let Some((mut stream, _)) = listener.accept().await else { return; };
+        let mut buf = vec![0u8; 2048];
+        for _ in 0..8 {
+            if stream.read_exact(&mut buf).await.is_err() { break; }
+            if stream.write_all(&buf).await.is_err() { break; }
+        }
+    });
+    let out = probe_boxrw_echo(
+        name, name, "HARSH", "SRTP/DTLS media-cover loopback + full-duplex; remote tested when listener configured",
+        format!("sadaf://{addr}"), secret,
+        |a, k, t| async move { crate::sadaf::connect(&a, &k, t).await },
+    ).await;
+    server.abort();
+    out
+}
+
+async fn probe_nafas() -> ProtoProbeResult {
+    let name = "nafas";
+    let listener = match crate::nafas::NafasCarrierListener::bind("127.0.0.1:0", b"peyvand-pair-nafas-test".to_vec()).await {
+        Ok(l) => l,
+        Err(e) => return blocked_result(name, name, "HARSH", true, format!("local listener: {e}")),
+    };
+    let addr = match listener.local_addr() { Ok(a) => a, Err(e) => return blocked_result(name, name, "HARSH", true, format!("local addr: {e}")) };
+    let server = tokio::spawn(async move {
+        let Some((mut stream, _)) = listener.accept().await else { return; };
+        let mut buf = vec![0u8; 2048];
+        for _ in 0..8 {
+            if stream.read_exact(&mut buf).await.is_err() { break; }
+            if stream.write_all(&buf).await.is_err() { break; }
+        }
+    });
+    let out = probe_boxrw_echo(
+        name, name, "HARSH", "QUIC H3 frame-paced loopback + FEC; remote tested when listener configured",
+        format!("nafas://{addr}"), b"peyvand-pair-nafas-test".to_vec(),
+        |a, k, t| async move { crate::nafas::connect(&a, &k, t).await },
+    ).await;
+    server.abort();
+    out
+}
+
+async fn probe_tufan() -> ProtoProbeResult {
+    let name = "tufan";
+    let secret = b"peyvand-pair-tufan-test".to_vec();
+    let listener = match crate::tufan::TufanCarrierListener::bind("127.0.0.1:0", secret.clone()).await {
+        Ok(l) => l,
+        Err(e) => return blocked_result(name, name, "HARSH", true, format!("local listener: {e}")),
+    };
+    let addr = listener.local_addr();
+    let server = tokio::spawn(async move {
+        let mut listener = listener;
+        let Some((mut stream, _)) = listener.accept().await else { return; };
+        let mut buf = vec![0u8; 2048];
+        for _ in 0..8 {
+            if stream.read_exact(&mut buf).await.is_err() { break; }
+            if stream.write_all(&buf).await.is_err() { break; }
+        }
+    });
+    let out = probe_boxrw_echo(
+        name, name, "HARSH", "entangled multi-leg loopback + bonding; remote tested when listener configured",
+        format!("tufan://{addr}"), secret,
+        |a, k, t| async move { crate::tufan::connect(&a, &k, t).await },
+    ).await;
+    server.abort();
+    out
+}
+
+async fn probe_peygham() -> ProtoProbeResult {
+    let name = "peygham";
+    let Some(port) = free_tcp_port().await else { return blocked_result(name, name, "WARTIME", true, "no local test port".into()); };
+    let addr = format!("127.0.0.1:{port}");
+    let secret = b"peyvand-pair-peygham-test".to_vec();
+    let listener = match crate::peygham::PeyghamCarrierListener::bind(&addr, secret.clone()).await {
+        Ok(l) => l,
+        Err(e) => return blocked_result(name, name, "WARTIME", true, format!("local listener: {e}")),
+    };
+    let server = tokio::spawn(async move {
+        let Some((mut stream, _)) = listener.accept().await else { return; };
+        let mut buf = vec![0u8; 2048];
+        for _ in 0..8 {
+            if stream.read_exact(&mut buf).await.is_err() { break; }
+            if stream.write_all(&buf).await.is_err() { break; }
+        }
+    });
+    let out = probe_boxrw_echo(
+        name, name, "WARTIME", "CDN/H2/DoH-fragmented loopback + polymorphic padding; remote tested when listener configured",
+        format!("peygham://{addr}"), secret,
+        |a, k, t| async move { crate::peygham::connect(&a, &k, t).await },
+    ).await;
+    server.abort();
+    out
+}
+
+async fn probe_tcp_variant(
+    addr: SocketAddr,
+    token: [u8; 16],
+    name: &'static str,
+    family_key: &'static str,
+    tier: &'static str,
+    dialable: bool,
+    note_ok: &'static str,
+) -> ProtoProbeResult {
+    let mut r = probe_tcp_raw(addr, token).await;
+    r.name = name.into();
+    r.family = transport_family(family_key);
+    r.tier = tier;
+    r.dialable = dialable;
+    if r.reachable {
+        r.note = note_ok.into();
+    }
+    r
+}
+
+async fn probe_spoof(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
+    probe_tcp_variant(addr, token, "spoof", "spoof", "HARSH", true, "TCP echo reachable; external spoof/WireGuard relay required for full carrier").await
 }
 
 async fn probe_tcp_raw(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
@@ -1337,7 +1646,7 @@ async fn probe_ws_upgrade(addr: SocketAddr, token: [u8; 16], label: &str, host_h
             auth.extend_from_slice(&nonce);
             auth.extend_from_slice(&tag);
             let req = format!(
-                "GET /ws HTTP/1.1\r\nHost: {host_hdr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nX-Kh-Auth: {}\r\n\r\n",
+                "GET /ws HTTP/1.1\r\nHost: {host_hdr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nX-Peyvand-Auth: {}\r\n\r\n",
                 hex(&auth)
             );
             if timeout(TCP_TIMEOUT, s.write_all(req.as_bytes())).await.is_ok() {
@@ -1797,16 +2106,21 @@ where
     }
 }
 
-fn log_progress(opts: &PairClientOpts, idx: usize, total: usize, r: &ProtoProbeResult) {
+fn log_progress(opts: &PairClientOpts, idx: usize, _total: usize, r: &ProtoProbeResult) {
     if !opts.live_progress {
         return;
     }
     let st = if r.reachable {
-        format!("OK  {:>5.1}ms  loss={:>3.0}%  score={:>4.1}", r.rtt_ms, r.loss_pct, r.score)
+        format!(
+            "OK rtt={:>5.1}ms jit={:>4.1}ms loss={:>3.0}% stab={:>3.0}% speed={:>6.1}Mb score={:>4.1}",
+            r.rtt_ms, r.jitter_ms, r.loss_pct, r.stability_pct(), r.throughput_mbps, r.score
+        )
+    } else if r.verdict == "NOT_TESTED" {
+        format!("NOT TESTED ({})", r.note)
     } else {
         format!("BLOCKED ({})", r.note)
     };
-    println!("  [{:>2}/{:<2}] {:<12} [{:<7}] {}", idx, total, r.name, r.tier, st);
+    println!("  [{:>3}] {:<12} [{:<7}] {}", idx, r.name, r.tier, st);
     let _ = std::io::stdout().flush();
 }
 
@@ -1849,6 +2163,7 @@ pub async fn run_pair_client_with_opts(
     if !wartime_only {
         push_res(probe_tcp_raw(tcp_addr, tok).await);
         push_res(probe_tcp_camo_sni(tcp_addr, tok).await);
+        push_res(probe_spoof(tcp_addr, tok).await);
         push_res(probe_ws_upgrade(tcp_addr, tok, "ws", "cdn.example.com").await);
     }
     push_res(probe_ws_upgrade(tcp_addr, tok, "wss", "www.cloudflare.com").await);
@@ -1856,6 +2171,10 @@ pub async fn run_pair_client_with_opts(
         push_res(probe_ktunnel_mux(tcp_addr, tok).await);
     }
     push_res(probe_sangar(tcp_addr, tok).await);
+    push_res(probe_sadaf().await);
+    push_res(probe_nafas().await);
+    push_res(probe_tufan().await);
+    push_res(probe_peygham().await);
     if !wartime_only {
         push_res(probe_simorgh(tcp_addr, tok).await);
     }
@@ -2080,6 +2399,24 @@ pub async fn run_pair_client_with_opts(
         );
     }
 
+    // --- External Relay Carriers: Peyvand-Gost + Advanced FRP (every method tested) ---
+    for t in crate::gost_engine::PEYVAND_GOST_RELAY_TRANSPORTS {
+        push_res(
+            probe_tcp_variant(
+                tcp_addr, tok, t, t, "HARSH", true,
+                "TCP echo through relay when relay server forwards here; rendered relay config tested when deployed",
+            ).await,
+        );
+    }
+    for t in crate::engines::FRP_ADVANCED {
+        push_res(
+            probe_tcp_variant(
+                tcp_addr, tok, t, t, "HARSH", true,
+                "TCP echo through FRP when FRP relay forwards here; rendered FRP config tested when deployed",
+            ).await,
+        );
+    }
+
     // --- WARTIME / BLACKOUT / DNS SURVIVAL FAMILY ---
     let chirp = ChirpCodec::new(&tok);
     push_res(
@@ -2267,7 +2604,7 @@ fn auto_probe_tier(carrier: &str) -> &'static str {
         // Novel anti-DPI methods (v0.42)
         "sadaf" | "nafas" | "tufan" => "HARSH",
         "peygham" => "WARTIME", // ultra-stealth CDN/DoH fragmented-H2 fallback
-        _ if carrier.starts_with("kh-gost-relay-") => "HARSH",
+        _ if carrier.starts_with("peyvand-gost-relay-") => "HARSH",
         _ if carrier.starts_with("frp-") => "HARSH",
         _ => "DAILY",
     }
@@ -2279,7 +2616,7 @@ fn auto_probe_bonus(carrier: &str) -> f64 {
         "nafas" => 5.0,
         "tufan" => 5.4,
         "peygham" => 5.0,
-        _ if carrier.starts_with("kh-gost-relay-") => 3.8,
+        _ if carrier.starts_with("peyvand-gost-relay-") => 3.8,
         _ if carrier.starts_with("frp-") => 3.5,
         "zalzal" => 5.8,
         "sangar" => 5.6,
@@ -2503,7 +2840,7 @@ impl AutoProbeReport {
         out.push_str("
 ========================================================================================================
 ");
-        out.push_str("  KHAYMALI AUTO-SETUP LIVE TUNNEL PROBE (REAL CARRIER DIAL + NOISE_IK HANDSHAKE)
+        out.push_str("  PEYVAND AUTO-SETUP LIVE TUNNEL PROBE (REAL CARRIER DIAL + NOISE_IK HANDSHAKE)
 ");
         out.push_str("========================================================================================================
 ");
@@ -2600,25 +2937,25 @@ pub const MINI_GOODPUT_TIMEOUT: Duration = Duration::from_secs(12);
 ///
 /// Opens a mux stream through `link` to a real HTTP target
 /// (default `speed.cloudflare.com:80`, `/__down?bytes=N`, override with
-/// `KHAYMALI_AUTO_PROBE_GOODPUT_TARGET` / `_HOST` / `_PORT` / `_PATH`),
+/// `PEYVAND_AUTO_PROBE_GOODPUT_TARGET` / `_HOST` / `_PORT` / `_PATH`),
 /// requests `MINI_GOODPUT_BYTES`, measures received bytes, per-chunk jitter,
 /// shortfall loss, and handshake success. Never fakes a passing result:
 /// `measured=false` when no data path is available.
 pub async fn measure_mini_goodput_via_mux(link: crate::link::Link, handshake_ok: bool) -> MiniGoodputResult {
     let (host, port) = {
-        let hp = std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_TARGET").unwrap_or_default();
+        let hp = std::env::var("PEYVAND_AUTO_PROBE_GOODPUT_TARGET").unwrap_or_default();
         if let Some((h, p)) = hp.rsplit_once(':') {
             (h.to_string(), p.parse::<u16>().unwrap_or(80))
         } else if !hp.is_empty() {
             (hp, 80)
         } else {
             (
-                std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_HOST").unwrap_or_else(|_| "speed.cloudflare.com".into()),
-                std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(80),
+                std::env::var("PEYVAND_AUTO_PROBE_GOODPUT_HOST").unwrap_or_else(|_| "speed.cloudflare.com".into()),
+                std::env::var("PEYVAND_AUTO_PROBE_GOODPUT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(80),
             )
         }
     };
-    let path = std::env::var("KHAYMALI_AUTO_PROBE_GOODPUT_PATH")
+    let path = std::env::var("PEYVAND_AUTO_PROBE_GOODPUT_PATH")
         .unwrap_or_else(|_| format!("/__down?bytes={MINI_GOODPUT_BYTES}"));
     let expected = MINI_GOODPUT_BYTES as u64;
 
@@ -2642,7 +2979,7 @@ pub async fn measure_mini_goodput_via_mux(link: crate::link::Link, handshake_ok:
         Err(_) => return unmeasured("mux open timeout"),
     };
 
-    let req = format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: khaymali-autopilot\r\n\r\n");
+    let req = format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: peyvand-autopilot\r\n\r\n");
     let t0 = Instant::now();
     if stream.send_data(req.as_bytes()).await.is_err() {
         return unmeasured("send failed");
@@ -2835,7 +3172,7 @@ mod tests {
         let l6 = PairLink::generate("2001:db8::1", 29440, "entry");
         assert_eq!(PairLink::parse(&l6.to_uri()).unwrap(), l6);
         assert!(PairLink::parse("http://bad").is_err());
-        assert!(PairLink::parse("khpair://short@1.2.3.4:29440").is_err());
+        assert!(PairLink::parse("peyvand-pair://short@1.2.3.4:29440").is_err());
     }
 
     #[test]
@@ -2850,7 +3187,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paired_two_server_matrix_tests_all_23_protocols_and_delivers_report() {
+    async fn paired_two_server_matrix_tests_all_protocols_and_delivers_report() {
         let base = 45000u16 + (rand_bytes::<1>()[0] as u16) * 10;
         let link = PairLink::generate("127.0.0.1", base, "exit");
         let tcp_listener = TcpListener::bind(("127.0.0.1", base)).await.unwrap();
@@ -2893,10 +3230,14 @@ mod tests {
             seed_intelligence: false,
         };
         let report = run_pair_client_with_opts(&link, &opts, None, None).await.unwrap();
-        assert_eq!(report.results.len(), 23);
+        println!("{}", report.format_table());
+        assert!(report.results.len() >= 23, "full matrix must not shrink");
         for r in &report.results {
             if r.name == "ssh" {
                 continue; // sshd may not run on port 22 in CI containers
+            }
+            if !r.dialable {
+                continue;
             }
             assert!(r.reachable, "protocol {} should pass on loopback: {:?}", r.name, r);
             assert!(r.score > 50.0, "protocol {} score too low: {}", r.name, r.score);

@@ -49,7 +49,7 @@ jobs:
       - name: Smoke-test the binary (native amd64 only)
         if: matrix.name == 'linux-amd64'
         run: |
-          B="target/${{ matrix.target }}/release/khaymali"
+          B="target/${{ matrix.target }}/release/peyvand"
           file "$B" | grep -qi "statically linked\|static-pie" || { echo "binary is not static"; file "$B"; exit 1; }
           "$B" version
           "$B" keygen | grep -q public
@@ -63,39 +63,39 @@ jobs:
 
       - name: Package tarball & SHA-256 (allowlist-verified)
         run: |
-          STAGE="khaymali-${{ matrix.name }}"
+          STAGE="peyvand-${{ matrix.name }}"
           mkdir -p "$STAGE/deploy" "$STAGE/scripts" "$STAGE/integrations"
-          cp "target/${{ matrix.target }}/release/khaymali" "$STAGE/"
+          cp "target/${{ matrix.target }}/release/peyvand" "$STAGE/"
           cp -r deploy/* "$STAGE/deploy/"
           # helpers ship INSIDE the archive so install.sh never has to pull unverified code from main
-          cp scripts/khaymali-tui scripts/khaymali-manager "$STAGE/"
-          cp scripts/khaymali-gost-install.sh "$STAGE/scripts/"
+          cp scripts/peyvand-tui scripts/peyvand-manager "$STAGE/"
+          cp scripts/peyvand-gost-install.sh "$STAGE/scripts/"
           cp install.sh "$STAGE/scripts/"
           cp scripts/server_verify.sh scripts/netns_veth_check.sh scripts/real_path_check.sh "$STAGE/scripts/"
           cp scripts/stress_live_300.sh scripts/check_baseline_regression.py scripts/ab_compare.py scripts/eval_nlp_replay.py scripts/make_annotation_set.py "$STAGE/scripts/"
           cp LICENSE README.md SECURITY.md CHANGELOG.md "$STAGE/"
           cp THIRD_PARTY_LICENSES "$STAGE/"
-          cp -r integrations/khaymali-gost "$STAGE/integrations/"
+          cp -r integrations/peyvand-gost "$STAGE/integrations/"
           # Audit staged content: reject accidental private keys or backup/temp artifacts
           if find "$STAGE" -type f \( -name '*.pem' -o -name '*.key' -o -name '*.env' -o -name '*.bak' \) | grep -q .; then
             echo "ERROR: unexpected sensitive or temporary file in release staging directory" >&2
             exit 1
           fi
           (cd "$STAGE" && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$STAGE/RELEASE_MANIFEST.sha256"
-          tar -czf "khaymali-${{ matrix.name }}.tar.gz" "$STAGE"
-          sha256sum "khaymali-${{ matrix.name }}.tar.gz" > "khaymali-${{ matrix.name }}.tar.gz.sha256"
+          tar -czf "peyvand-${{ matrix.name }}.tar.gz" "$STAGE"
+          sha256sum "peyvand-${{ matrix.name }}.tar.gz" > "peyvand-${{ matrix.name }}.tar.gz.sha256"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: "khaymali-${{ matrix.name }}.tar.gz"
+          subject-path: "peyvand-${{ matrix.name }}.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.name }}
           path: |
-            khaymali-${{ matrix.name }}.tar.gz
-            khaymali-${{ matrix.name }}.tar.gz.sha256
+            peyvand-${{ matrix.name }}.tar.gz
+            peyvand-${{ matrix.name }}.tar.gz.sha256
 
   publish:
     needs: build

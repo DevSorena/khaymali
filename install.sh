@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
-# Khaymali Tunnel - hardened one-line installer (SPEC -7)
-#   bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/khaymali/main/install.sh)
+# Peyvand Tunnel - hardened one-line installer (SPEC -7)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/peyvand/main/install.sh)
 # Flags:
 #   --tune                 apply optional BBR/socket sysctl tuning (with backup)
-#   --revert-tune          restore previous sysctl state and remove 99-khaymali.conf
+#   --revert-tune          restore previous sysctl state and remove 99-peyvand.conf
 #   --verify-attestation   require GitHub build provenance check (`gh attestation verify`)
 #   --allow-unverified     continue when no checksum is published (default: fall back to a source build)
 # Env overrides:
-#   KHAYMALI_HELPERS_REF=ref   (ref used to fetch khaymali-manager/-tui when the archive lacks them)
-#   KHAYMALI_REPO=owner/repo   KHAYMALI_VERSION=v0.4.0 (default: latest)
+#   PEYVAND_HELPERS_REF=ref   (ref used to fetch peyvand-manager/-tui when the archive lacks them)
+#   PEYVAND_REPO=owner/repo   PEYVAND_VERSION=v0.4.0 (default: latest)
 #   --join CODE            install, then configure this server as Entry from the Exit join code
 #   --join-bridge CODE     install, then configure this server as Bridge
-#   KHAYMALI_BIN=/path/to/khaymali   KHAYMALI_BUILD=1   KHAYMALI_NO_MENU=1
+#   PEYVAND_BIN=/path/to/peyvand   PEYVAND_BUILD=1   PEYVAND_NO_MENU=1
 set -euo pipefail
 umask 077   # state/config created here may hold keys: private by default
 
-REPO="${KHAYMALI_REPO:-DevSorena/khaymali}"
-VERSION="${KHAYMALI_VERSION:-latest}"
+REPO="${PEYVAND_REPO:-DevSorena/peyvand}"
+VERSION="${PEYVAND_VERSION:-latest}"
 PREFIX="${PREFIX:-/usr/local/bin}"
-STATE_DIR="/var/lib/khaymali"
-SYSCTL_FILE="/etc/sysctl.d/99-khaymali.conf"
-SYSCTL_BACKUP="/etc/khaymali/sysctl.backup"
+STATE_DIR="/var/lib/peyvand"
+SYSCTL_FILE="/etc/sysctl.d/99-peyvand.conf"
+SYSCTL_BACKUP="/etc/peyvand/sysctl.backup"
 DO_TUNE=0
 REVERT_TUNE=0
 VERIFY_ATTEST=0
 ALLOW_UNVERIFIED=0
-LOG="/var/log/khaymali-install.log"
+LOG="/var/log/peyvand-install.log"
 TRUST_STATUS="unknown"
 RESOLVED_COMMIT=""
 ARTIFACT_SHA256=""
@@ -42,9 +42,9 @@ while (( $# )); do
     --revert-tune) REVERT_TUNE=1; shift ;;
     --verify-attestation) VERIFY_ATTEST=1; shift ;;
     --allow-unverified) ALLOW_UNVERIFIED=1; shift ;;
-    --from-source) KHAYMALI_BUILD=1; shift ;;
-    --local) need_arg "$1" $#; KHAYMALI_BIN="$2"; shift 2 ;;
-    --local=*) KHAYMALI_BIN="${1#*=}"; shift ;;
+    --from-source) PEYVAND_BUILD=1; shift ;;
+    --local) need_arg "$1" $#; PEYVAND_BIN="$2"; shift 2 ;;
+    --local=*) PEYVAND_BIN="${1#*=}"; shift ;;
     --mirror) need_arg "$1" $#; MIRROR="$2"; shift 2 ;;
     --mirror=*) MIRROR="${1#*=}"; shift ;;
     --join) need_arg "$1" $#; JOIN="$2"; shift 2 ;;
@@ -77,14 +77,14 @@ if [ "$REVERT_TUNE" -eq 1 ]; then
     done < "$SYSCTL_BACKUP"
     ok "Restored $n original kernel values from $SYSCTL_BACKUP"
   fi
-  rm -f "$SYSCTL_FILE" "$SYSCTL_BACKUP" /etc/sysctl.d/99-khaymali-bbr.conf
+  rm -f "$SYSCTL_FILE" "$SYSCTL_BACKUP" /etc/sysctl.d/99-peyvand-bbr.conf
   sysctl --system >/dev/null 2>&1 || true
-  ok "Removed Khaymali sysctl files and reloaded system defaults."
+  ok "Removed Peyvand sysctl files and reloaded system defaults."
   exit 0
 fi
 
 command -v systemctl >/dev/null || die "systemd is required."
-[ "$REPO" != "OWNER/khaymali" ] || die "Set KHAYMALI_REPO=owner/repo before running."
+[ "$REPO" != "OWNER/peyvand" ] || die "Set PEYVAND_REPO=owner/repo before running."
 
 case "$(uname -m)" in
   x86_64|amd64)  ARCH=amd64 ;;
@@ -155,11 +155,11 @@ BACKUP="$(mktemp -d)"
 trap 'rm -rf "$TMP" "$BACKUP"' EXIT
 
 # Reserve state dir for Phase 3 Manifest anti-rollback (SPEC -2.3)
-mkdir -p "$STATE_DIR" /etc/khaymali
-chmod 0700 "$STATE_DIR" /etc/khaymali
+mkdir -p "$STATE_DIR" /etc/peyvand
+chmod 0700 "$STATE_DIR" /etc/peyvand
 
 backup_existing() {
-  for f in khaymali khaymali-tui khaymali-manager khaymali-doctor khaymali-web; do
+  for f in peyvand peyvand-tui peyvand-manager peyvand-doctor peyvand-web; do
     if [ -f "$PREFIX/$f" ]; then cp -a "$PREFIX/$f" "$BACKUP/$f"; fi
   done
   return 0
@@ -167,7 +167,7 @@ backup_existing() {
 
 rollback_existing() {
   say "Rolling back previous installation..."
-  for f in khaymali khaymali-tui khaymali-manager khaymali-doctor khaymali-web; do
+  for f in peyvand peyvand-tui peyvand-manager peyvand-doctor peyvand-web; do
     if [ -f "$BACKUP/$f" ]; then install -m 0755 "$BACKUP/$f" "$PREFIX/$f"; fi
   done
   return 0
@@ -177,11 +177,11 @@ HELPERS_DONE=" "
 install_from_dir() {
   local dir="$1" f installed=" "
   backup_existing
-  if ! install -m 0755 "$dir/khaymali" "$PREFIX/khaymali"; then
+  if ! install -m 0755 "$dir/peyvand" "$PREFIX/peyvand"; then
     rollback_existing
-    die "Failed to install khaymali binary."
+    die "Failed to install peyvand binary."
   fi
-  for f in khaymali-tui khaymali-manager khaymali-doctor khaymali-web; do
+  for f in peyvand-tui peyvand-manager peyvand-doctor peyvand-web; do
     if [ -f "$dir/$f" ]; then
       if ! install -m 0755 "$dir/$f" "$PREFIX/$f"; then
         # Roll back binary AND any newly-installed helpers so no mixed-version state remains
@@ -195,7 +195,7 @@ install_from_dir() {
       HELPERS_DONE="$HELPERS_DONE$f "
     fi
   done
-  ARTIFACT_SHA256="$(sha256sum "$PREFIX/khaymali" | awk '{print $1}')"
+  ARTIFACT_SHA256="$(sha256sum "$PREFIX/peyvand" | awk '{print $1}')"
   return 0
 }
 
@@ -218,29 +218,29 @@ build_from_source() {
   TRUST_STATUS="source-build-locked"
   ( cd "$TMP/src" && { [ -f Cargo.lock ] || cargo generate-lockfile; } && cargo build --release --locked )
   mkdir -p "$TMP/out"
-  cp "$TMP/src/target/release/khaymali" "$TMP/out/"
-  for f in khaymali-tui khaymali-manager khaymali-doctor khaymali-web; do
+  cp "$TMP/src/target/release/peyvand" "$TMP/out/"
+  for f in peyvand-tui peyvand-manager peyvand-doctor peyvand-web; do
     [ ! -f "$TMP/src/scripts/$f" ] || cp "$TMP/src/scripts/$f" "$TMP/out/"
   done
   install_from_dir "$TMP/out"
 }
 
-if [ -n "${KHAYMALI_BIN:-}" ]; then
+if [ -n "${PEYVAND_BIN:-}" ]; then
   TRUST_STATUS="local-binary"
-  say "Installing local binary $KHAYMALI_BIN"
+  say "Installing local binary $PEYVAND_BIN"
   mkdir -p "$TMP/out"
-  cp "$KHAYMALI_BIN" "$TMP/out/khaymali"
-  for f in khaymali-tui khaymali-manager khaymali-doctor khaymali-web; do
+  cp "$PEYVAND_BIN" "$TMP/out/peyvand"
+  for f in peyvand-tui peyvand-manager peyvand-doctor peyvand-web; do
     if [ -f "$(dirname "$0")/scripts/$f" ]; then cp "$(dirname "$0")/scripts/$f" "$TMP/out/"; fi
   done
   install_from_dir "$TMP/out"
-elif [ "${KHAYMALI_BUILD:-0}" = 1 ]; then
+elif [ "${PEYVAND_BUILD:-0}" = 1 ]; then
   build_from_source
 else
   if [ -n "$MIRROR" ]; then base="$MIRROR"
   elif [ "$VERSION" = latest ]; then base="https://github.com/$REPO/releases/latest/download"
   else base="https://github.com/$REPO/releases/download/$VERSION"; fi
-  asset="khaymali-linux-$ARCH.tar.gz"
+  asset="peyvand-linux-$ARCH.tar.gz"
   say "Downloading $asset ($VERSION)..."
   if fetch "$base/$asset" "$TMP/$asset"; then
     rc=0; verify_archive "$TMP/$asset" "$asset" "$base/$asset" || rc=$?
@@ -266,9 +266,9 @@ else
       ok "Build provenance attestation verified"
     fi
     tar -xzf "$TMP/$asset" -C "$TMP"
-    # release tarballs contain a top-level khaymali-linux-<arch>/ directory
-    if [ -x "$TMP/khaymali-linux-$ARCH/khaymali" ]; then
-      install_from_dir "$TMP/khaymali-linux-$ARCH"
+    # release tarballs contain a top-level peyvand-linux-<arch>/ directory
+    if [ -x "$TMP/peyvand-linux-$ARCH/peyvand" ]; then
+      install_from_dir "$TMP/peyvand-linux-$ARCH"
     else
       install_from_dir "$TMP"
     fi
@@ -305,58 +305,58 @@ fi
 # Menu + dashboard helpers. They ship inside the verified archive / local checkout / source build;
 # those copies are used as-is. Only a helper that this run did NOT install is fetched, and then from
 # the SAME ref as the binary (the pinned tag, or main for "latest") - never unverified code from
-# main on top of a pinned, checksum-verified install. Override with KHAYMALI_HELPERS_REF.
-HELPER_REF="${KHAYMALI_HELPERS_REF:-}"
+# main on top of a pinned, checksum-verified install. Override with PEYVAND_HELPERS_REF.
+HELPER_REF="${PEYVAND_HELPERS_REF:-}"
 if [ -z "$HELPER_REF" ]; then if [ -n "$RESOLVED_COMMIT" ]; then HELPER_REF="$RESOLVED_COMMIT"; elif [ "$VERSION" = latest ]; then HELPER_REF=main; else HELPER_REF="$VERSION"; fi; fi
-for f in khaymali-manager khaymali-tui; do
+for f in peyvand-manager peyvand-tui; do
   case "$HELPERS_DONE" in *" $f "*) continue ;; esac
   if fetch "https://raw.githubusercontent.com/$REPO/$HELPER_REF/scripts/$f" "$TMP/$f" 2>/dev/null; then
     sed -i 's/\r$//' "$TMP/$f"
-    if [ "$f" = khaymali-manager ] && ! bash -n "$TMP/$f"; then say "downloaded $f failed syntax check; keeping existing"; continue; fi
-    if [ "$f" = khaymali-tui ] && command -v python3 >/dev/null 2>&1 && ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$TMP/$f"; then say "downloaded $f failed syntax check; keeping existing"; continue; fi
+    if [ "$f" = peyvand-manager ] && ! bash -n "$TMP/$f"; then say "downloaded $f failed syntax check; keeping existing"; continue; fi
+    if [ "$f" = peyvand-tui ] && command -v python3 >/dev/null 2>&1 && ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$TMP/$f"; then say "downloaded $f failed syntax check; keeping existing"; continue; fi
     install -m 0755 "$TMP/$f" "$PREFIX/$f" && ok "Installed: $f ($HELPER_REF)"
   fi
 done
-command -v python3 >/dev/null 2>&1 || say "python3 not found: live dashboard (khaymali-tui) needs it; the text menu works without it."
-# v0.15.1: the optional helper tools (khaymali-manager / -tui / -web / -doctor) are not part of
+command -v python3 >/dev/null 2>&1 || say "python3 not found: live dashboard (peyvand-tui) needs it; the text menu works without it."
+# v0.15.1: the optional helper tools (peyvand-manager / -tui / -web / -doctor) are not part of
 # this release; only the core binary is required. Never fail the install because they are absent.
-[ -x "$PREFIX/khaymali" ] || die "khaymali binary was not installed."
-ok "Installed: $("$PREFIX/khaymali" version 2>/dev/null || echo khaymali)"
+[ -x "$PREFIX/peyvand" ] || die "peyvand binary was not installed."
+ok "Installed: $("$PREFIX/peyvand" version 2>/dev/null || echo peyvand)"
 echo "  Trust status         : $TRUST_STATUS${RESOLVED_COMMIT:+ (commit ${RESOLVED_COMMIT:0:12})}"
 echo "  Binary SHA-256       : ${ARTIFACT_SHA256:-unknown}"
-echo "  Host readiness check : khaymali doctor"
-echo "  Generate keys        : khaymali keygen"
-echo "  Menu                 : khaymali-manager"
-echo "  Live dashboard       : khaymali-tui"
-echo "  Help / all commands  : khaymali --help"
+echo "  Host readiness check : peyvand doctor"
+echo "  Generate keys        : peyvand keygen"
+echo "  Menu                 : peyvand-manager"
+echo "  Live dashboard       : peyvand-tui"
+echo "  Help / all commands  : peyvand --help"
 echo "  systemd unit samples : https://github.com/$REPO/tree/main/deploy/systemd"
-# ---------- Khaymali-Gost (rebranded go-gost/gost v3, MIT; kh-gost-relay-* transports) ----------
-if [ "${KHAYMALI_WITH_GOST:-1}" = 1 ]; then
-  KHAYMALI_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-  KHAYMALI_GOST_INSTALLER=""
-  if [ -f "$KHAYMALI_INSTALL_DIR/khaymali-gost-install.sh" ]; then
-    KHAYMALI_GOST_INSTALLER="$KHAYMALI_INSTALL_DIR/khaymali-gost-install.sh"
-  elif [ -f "$KHAYMALI_INSTALL_DIR/scripts/khaymali-gost-install.sh" ]; then
-    KHAYMALI_GOST_INSTALLER="$KHAYMALI_INSTALL_DIR/scripts/khaymali-gost-install.sh"
+# ---------- Peyvand-Gost (rebranded go-gost/gost v3, MIT; peyvand-gost-relay-* transports) ----------
+if [ "${PEYVAND_WITH_GOST:-1}" = 1 ]; then
+  PEYVAND_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+  PEYVAND_GOST_INSTALLER=""
+  if [ -f "$PEYVAND_INSTALL_DIR/peyvand-gost-install.sh" ]; then
+    PEYVAND_GOST_INSTALLER="$PEYVAND_INSTALL_DIR/peyvand-gost-install.sh"
+  elif [ -f "$PEYVAND_INSTALL_DIR/scripts/peyvand-gost-install.sh" ]; then
+    PEYVAND_GOST_INSTALLER="$PEYVAND_INSTALL_DIR/scripts/peyvand-gost-install.sh"
   fi
-  if [ -x "$PREFIX/khaymali-gost" ]; then
-    "$PREFIX/khaymali-gost" -V 2>/dev/null || true
-  elif [ -n "$KHAYMALI_GOST_INSTALLER" ] && command -v go >/dev/null 2>&1; then
-    if BIN_DIR="$PREFIX" KHAYMALI_GOST_REPO_DIR="$KHAYMALI_INSTALL_DIR/integrations/khaymali-gost" bash "$KHAYMALI_GOST_INSTALLER" install; then
-      ok "khaymali-gost installed"
+  if [ -x "$PREFIX/peyvand-gost" ]; then
+    "$PREFIX/peyvand-gost" -V 2>/dev/null || true
+  elif [ -n "$PEYVAND_GOST_INSTALLER" ] && command -v go >/dev/null 2>&1; then
+    if BIN_DIR="$PREFIX" PEYVAND_GOST_REPO_DIR="$PEYVAND_INSTALL_DIR/integrations/peyvand-gost" bash "$PEYVAND_GOST_INSTALLER" install; then
+      ok "peyvand-gost installed"
     else
-      echo "[!] khaymali-gost install skipped (see logs); Khaymali native transports unaffected"
+      echo "[!] peyvand-gost install skipped (see logs); Peyvand native transports unaffected"
     fi
-  elif [ -n "$KHAYMALI_GOST_INSTALLER" ]; then
-    echo "[!] khaymali-gost not installed: Go toolchain missing; run scripts/khaymali-gost-install.sh install when available"
+  elif [ -n "$PEYVAND_GOST_INSTALLER" ]; then
+    echo "[!] peyvand-gost not installed: Go toolchain missing; run scripts/peyvand-gost-install.sh install when available"
   fi
 fi
 
-# one-command setup: install.sh --join 'khaymali://v1?...'  (code printed by the Exit)
-if [ -n "$JOIN" ]; then exec "$PREFIX/khaymali-manager" join "$JOIN" "$JOIN_MODE"; fi
-if [ -n "$JOIN_BRIDGE" ]; then exec "$PREFIX/khaymali-manager" join-bridge "$JOIN_BRIDGE"; fi
-if [ -t 0 ] && [ -t 1 ] && [ "${KHAYMALI_NO_MENU:-0}" != 1 ]; then
-  for f in khaymali-manager; do
+# one-command setup: install.sh --join 'peyvand://v1?...'  (code printed by the Exit)
+if [ -n "$JOIN" ]; then exec "$PREFIX/peyvand-manager" join "$JOIN" "$JOIN_MODE"; fi
+if [ -n "$JOIN_BRIDGE" ]; then exec "$PREFIX/peyvand-manager" join-bridge "$JOIN_BRIDGE"; fi
+if [ -t 0 ] && [ -t 1 ] && [ "${PEYVAND_NO_MENU:-0}" != 1 ]; then
+  for f in peyvand-manager; do
     if [ -x "$PREFIX/$f" ]; then exec "$PREFIX/$f"; fi
   done
 fi

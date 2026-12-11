@@ -3,11 +3,11 @@
 # request (p50/p95), how fast is an 8 MB download, and do 60 simultaneous requests all succeed?
 # Optional impairment through tests/harsh_proxy.py:  IMPAIR="--delay 80 --jitter 40 --retx 0.05"
 # Only stream carriers that need no root are covered (tcp, camo, udp, ktunnel, ws, wss, mux/resume modes);
-# GRE / spoof / WireGuard are covered by khaymali_suite_e2e.sh and server_verify.sh.
-#   bash tests/protocol_matrix.sh target/release/khaymali
+# GRE / spoof / WireGuard are covered by peyvand_suite_e2e.sh and server_verify.sh.
+#   bash tests/protocol_matrix.sh target/release/peyvand
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-B="$(readlink -f "${1:-$HERE/../target/release/khaymali}")"
+B="$(readlink -f "${1:-$HERE/../target/release/peyvand}")"
 ONLY="${ONLY:-}"; IMPAIR="${IMPAIR:-}"; BULK_MB="${BULK_MB:-8}"
 T=$(mktemp -d); cd "$T" || exit 1; PIDS=""
 cleanup(){ for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }; trap cleanup EXIT
@@ -15,8 +15,8 @@ keys(){ local k; k=$("$B" keygen); eval "$1PK=$(echo "$k"|awk '/public/{print $2
 keys EX; keys EN; SEC=$("$B" secret)
 mkdir www; echo DECOY-SITE > www/index.html; head -c $((BULK_MB*1024*1024)) /dev/urandom > www/bulk.bin
 python3 -m http.server 8000 --bind 127.0.0.1 --directory www >/dev/null 2>&1 & PIDS="$PIDS $!"
-KHAYMALI_KEY=$EXSK "$B" exit --listen 127.0.0.1:6001 --allow "$ENPK" --allow-private 2>exit_plain.log >/dev/null & PIDS="$PIDS $!"
-KHAYMALI_KEY=$EXSK "$B" exit --listen 127.0.0.1:6101 --udp-listen 127.0.0.1:6102 --ktunnel-listen 127.0.0.1:6103 \
+PEYVAND_KEY=$EXSK "$B" exit --listen 127.0.0.1:6001 --allow "$ENPK" --allow-private 2>exit_plain.log >/dev/null & PIDS="$PIDS $!"
+PEYVAND_KEY=$EXSK "$B" exit --listen 127.0.0.1:6101 --udp-listen 127.0.0.1:6102 --ktunnel-listen 127.0.0.1:6103 \
   --ws-listen 127.0.0.1:6104 --wss-listen 127.0.0.1:6105 --allow "$ENPK" --allow-private \
   --camo-secret "$SEC" --camo-fallback 127.0.0.1:8000 2>exit_camo.log >/dev/null & PIDS="$PIDS $!"
 sleep 1.5
@@ -81,7 +81,7 @@ printf '%-16s %-9s %-26s %-22s %s\n' CARRIER READY "SMALL x20" "BULK ${BULK_MB}M
 FAILS=0
 for n in "${NAMES[@]}"; do
   [ -n "$ONLY" ] && [ "$ONLY" != "$n" ] && continue
-  KHAYMALI_KEY=$ENSK "$B" entry --socks 127.0.0.1:7080 --exit-pub "$EXPK" ${ARGS[$n]} --pool 4 2>"entry_$n.log" >/dev/null & E=$!
+  PEYVAND_KEY=$ENSK "$B" entry --socks 127.0.0.1:7080 --exit-pub "$EXPK" ${ARGS[$n]} --pool 4 2>"entry_$n.log" >/dev/null & E=$!
   r=$(python3 probe.py ready)
   if [ "$r" = never ]; then printf '%-16s %-9s %s\n' "$n" "never" "(see entry_$n.log: $(tail -n1 entry_$n.log | cut -c1-90))"; FAILS=$((FAILS+1)); kill $E 2>/dev/null; wait $E 2>/dev/null; continue; fi
   s=$(python3 probe.py seq); b=$(python3 probe.py bulk); c=$(python3 probe.py conc)

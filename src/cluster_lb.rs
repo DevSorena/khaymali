@@ -1,6 +1,6 @@
 //! Cluster Load Balancer, Multi-Hub Sync & Weighted DNS Rotation (`src/cluster_lb.rs`).
 //!
-//! Full Rust port of Khaymali's `cluster_lb.go`, `cluster_sync.go`, and `cluster_dns.go`:
+//! Full Rust port of Peyvand's `cluster_lb.go`, `cluster_sync.go`, and `cluster_dns.go`:
 //!   * 5 LB scheduling modes (`failover`, `balance`, `sticky`, `latency`, `least`) with
 //!     per-member health, EWMA latency, `LB_LATENCY_STREAK = 10` hysteresis, FNV-1a sticky
 //!     source-IP hashing, private loopback bind allocation (`127.10.x.y`), `frps`/`backhaul`
@@ -464,7 +464,7 @@ pub fn dns_healthy_groups(beats: &[MeshBeat], cfg: &DnsConfig) -> Vec<DnsGroup> 
     out
 }
 
-/// Weighted DNS slot rotation (matching Khaymali `dnsRotate`):
+/// Weighted DNS slot rotation (matching Peyvand `dnsRotate`):
 /// - Equal weights -> returns all healthy IPs (DNS round-robin).
 /// - Unequal weights -> rotates one hub per slot proportionally to its weight.
 pub fn dns_rotate(groups: &[DnsGroup], slot_index: u64) -> Vec<String> {
@@ -502,7 +502,7 @@ pub fn render_lb_nft_rules(port: u16, proto: &str, backends: &[SocketAddr]) -> R
         _ => "{ tcp, udp }",
     };
     let mut rules = format!(
-        "table inet khaymali_lb_{port}\ndelete table inet khaymali_lb_{port}\ntable inet khaymali_lb_{port} {{\n  chain prerouting {{\n    type nat hook prerouting priority dstnat - 5; policy accept;\n"
+        "table inet peyvand_lb_{port}\ndelete table inet peyvand_lb_{port}\ntable inet peyvand_lb_{port} {{\n  chain prerouting {{\n    type nat hook prerouting priority dstnat - 5; policy accept;\n"
     );
     if backends.len() == 1 {
         rules.push_str(&format!(

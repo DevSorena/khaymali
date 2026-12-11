@@ -2,9 +2,9 @@
 //! Autopilot moves it. Two channels, both optional:
 //!   * `--alert-webhook URL`            POST `{"source","host","text"}` as JSON
 //!   * `--alert-telegram TOKEN:CHAT_ID` Telegram Bot API `sendMessage`
-//! Environment fallbacks: `KHAYMALI_ALERT_WEBHOOK`, `KHAYMALI_ALERT_TELEGRAM`.
+//! Environment fallbacks: `PEYVAND_ALERT_WEBHOOK`, `PEYVAND_ALERT_TELEGRAM`.
 //!
-//! Delivery uses the system `curl` (already a Khaymali prerequisite) so the binary needs no TLS
+//! Delivery uses the system `curl` (already a Peyvand prerequisite) so the binary needs no TLS
 //! stack of its own. Secrets are handed to curl through a config on stdin, never on the command
 //! line, so they do not show up in `ps`. Sending is best effort and never blocks the tunnel.
 
@@ -63,7 +63,7 @@ fn json_str(s: &str) -> String {
 
 /// curl `-K -` config for the webhook channel.
 pub fn webhook_config(url: &str, host: &str, text: &str) -> String {
-    let body = format!("{{\"source\":\"khaymali\",\"host\":{},\"text\":{}}}", json_str(host), json_str(text));
+    let body = format!("{{\"source\":\"peyvand\",\"host\":{},\"text\":{}}}", json_str(host), json_str(text));
     format!(
         "url = {}\nrequest = \"POST\"\nheader = \"Content-Type: application/json\"\ndata = {}\n",
         cfg_quote(url),
@@ -119,7 +119,7 @@ impl Alerts {
         let host = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_default();
         Some(std::sync::Arc::new(Alerts {
             cfg,
-            host: if host.is_empty() { "khaymali".into() } else { host },
+            host: if host.is_empty() { "peyvand".into() } else { host },
             last: Mutex::new(None),
             last_urgent: Mutex::new(None),
         }))

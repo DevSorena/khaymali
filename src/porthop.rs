@@ -49,7 +49,7 @@ pub fn parse_port_spec(spec: &str) -> Result<Vec<u16>> {
 
 fn slot_index(len: usize, secret: &[u8], slot: u64) -> usize {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("hmac accepts any key length");
-    mac.update(b"khaymali-porthop-v1");
+    mac.update(b"peyvand-porthop-v1");
     mac.update(&slot.to_be_bytes());
     let out = mac.finalize().into_bytes();
     let mut n = [0u8; 8];

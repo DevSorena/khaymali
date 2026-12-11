@@ -1,4 +1,4 @@
-//! Khaymali Tunnel v0.41.0 (Mirage Wave: SARAB + BADSABA + RTT-adaptive carriers) — library root.
+//! Peyvand Tunnel v0.41.0 (Mirage Wave: SARAB + BADSABA + RTT-adaptive carriers) — library root.
 //!
 //! High-performance pure-Rust censorship-circumvention tunnel.
 //! Architecture: Entry ↔ Bridge ↔ Exit with Noise_IK end-to-end encryption.
@@ -6,7 +6,7 @@
 //! and (v0.35) the adaptive core: Mayfly, Cartographer, Prism, Hydra, Caravan, Ladder, Mailbag,
 //! Chameleon, Brutal and the Brain that persists and applies what they learn.
 //!
-//! This crate exposes all core modules used by the `khaymali` binary
+//! This crate exposes all core modules used by the `peyvand` binary
 //! and by integration / negative-security tests.
 
 pub mod adapt;

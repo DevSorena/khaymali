@@ -1,6 +1,6 @@
 //! Telegram control bot (`src/tgbot.rs`): check and steer a running Entry from your phone.
 //!
-//!   khaymali tgbot --token BOT_TOKEN --admin CHAT_ID[,CHAT_ID] [--control SOCK]
+//!   peyvand tgbot --token BOT_TOKEN --admin CHAT_ID[,CHAT_ID] [--control SOCK]
 //!
 //! Commands: /status /pool /health /autopilot /backups /drain ADDR /undrain ADDR /failback /help
 //!
@@ -67,7 +67,7 @@ pub fn parse_command(text: &str) -> Option<Cmd> {
 }
 
 pub fn help_text() -> String {
-    "Khaymali bot\n\
+    "Peyvand bot\n\
 /status  tunnel status\n\
 /censor  پالایش شبکه و تشخیص نوع فیلترینگ (/filter)\n\
 /intel   گزارش هوش، یادگیری و پیش‌بینی تانل\n\

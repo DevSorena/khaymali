@@ -1,13 +1,13 @@
 # NLP reliability notes — v0.11.5
 
 ## Runtime mode
-The NLP runtime defaults to `shadow`. Set `KHAYMALI_NLP_MODE=active` only after local validation to allow bounded parameter changes; `off` disables inference.
+The NLP runtime defaults to `shadow`. Set `PEYVAND_NLP_MODE=active` only after local validation to allow bounded parameter changes; `off` disables inference.
 
 ## Action semantics
 `reduce_chunk_size` is the only NLP action in this set that directly changes a bounded runtime parameter. `recommend_exit_or_bridge` and `recommend_survival_fallback` are advisory outputs only; they do not claim a route switch or fallback transition.
 
 ## Online learning
-Online learning is opt-in (`KHAYMALI_NLP_ONLINE_LEARNING=1`). It is still bounded by the existing hourly cap and delta clamps. Runtime calls require a stable streak and clean live telemetry. For production-grade causal attribution, collect a pre-action baseline and compare post-action telemetry over a fixed observation window before enabling this option.
+Online learning is opt-in (`PEYVAND_NLP_ONLINE_LEARNING=1`). It is still bounded by the existing hourly cap and delta clamps. Runtime calls require a stable streak and clean live telemetry. For production-grade causal attribution, collect a pre-action baseline and compare post-action telemetry over a fixed observation window before enabling this option.
 
 ## Temporal features
 The runtime maps each actual `TransportEvent` to a fixed static token and pushes it into the bounded event window before classification. This is intentionally a compact event sequence, not a full HMM or sequence neural network.

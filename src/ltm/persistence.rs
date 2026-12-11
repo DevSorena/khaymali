@@ -130,15 +130,15 @@ pub fn restore_all() -> Result<()> {
 
 pub fn install_restore_service() -> Result<()> {
     // Use the binary that is actually running: the hardcoded /usr/local/bin path made the unit fail
-    // at boot (tunnels silently not restored) when khaymali is installed anywhere else.
+    // at boot (tunnels silently not restored) when peyvand is installed anywhere else.
     let bin = std::env::current_exe()
         .ok()
         .and_then(|p| p.to_str().map(|s| s.to_string()))
-        .unwrap_or_else(|| "/usr/local/bin/khaymali".into());
+        .unwrap_or_else(|| "/usr/local/bin/peyvand".into());
     let unit = format!(
         "\
 [Unit]
-Description=Restore Khaymali classic tunnels
+Description=Restore Peyvand classic tunnels
 After=network-online.target
 Wants=network-online.target
 

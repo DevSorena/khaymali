@@ -36,17 +36,17 @@ const WINDOW_SIZE: usize = 64;
 const WINDOW_MIN: usize = 16;
 const WINDOW_MAX: usize = 512;
 
-/// Pure parser for `KHAYMALI_UDP_WINDOW` (packets in flight): default 64, clamped to 16..=512.
+/// Pure parser for `PEYVAND_UDP_WINDOW` (packets in flight): default 64, clamped to 16..=512.
 fn parse_window(v: Option<&str>) -> usize {
     v.and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(WINDOW_SIZE).clamp(WINDOW_MIN, WINDOW_MAX)
 }
 
 /// Send window / reorder budget. Throughput is capped at roughly `window * 1180 B / RTT`, so the
-/// default 64 gives about 3 Mbit/s at 200 ms RTT. Raise it on BOTH ends (`KHAYMALI_UDP_WINDOW=256`)
+/// default 64 gives about 3 Mbit/s at 200 ms RTT. Raise it on BOTH ends (`PEYVAND_UDP_WINDOW=256`)
 /// for long fat lines; there is no congestion control, so only raise it with measurements.
 fn window_size() -> usize {
     static W: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *W.get_or_init(|| parse_window(std::env::var("KHAYMALI_UDP_WINDOW").ok().as_deref()))
+    *W.get_or_init(|| parse_window(std::env::var("PEYVAND_UDP_WINDOW").ok().as_deref()))
 }
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const RETX_INTERVAL: Duration = Duration::from_millis(60);
@@ -80,7 +80,7 @@ struct Packet {
 
 fn compute_tag(key: &[u8], body: &[u8]) -> [u8; TAG_LEN] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key");
-    m.update(b"khaymali/udp/v1");
+    m.update(b"peyvand/udp/v1");
     m.update(body);
     let full = m.finalize().into_bytes();
     let mut tag = [0u8; TAG_LEN];
@@ -130,7 +130,7 @@ fn decode_packet(key: &[u8], raw: &[u8]) -> Option<Packet> {
     })
 }
 
-/// FEC operating mode of the sender (`KHAYMALI_FEC=off|light|moderate|aggressive|auto`).
+/// FEC operating mode of the sender (`PEYVAND_FEC=off|light|moderate|aggressive|auto`).
 ///
 /// * `off`        — no parity packets (lowest overhead)
 /// * `light`      — 1 parity per 8 data packets (12.5% overhead)
@@ -161,7 +161,7 @@ impl FecMode {
     }
 
     pub fn from_env() -> Self {
-        std::env::var("KHAYMALI_FEC")
+        std::env::var("PEYVAND_FEC")
             .ok()
             .and_then(|v| Self::parse(&v))
             .unwrap_or(Self::Moderate)
@@ -936,7 +936,7 @@ mod tests {
 
     #[tokio::test]
     async fn udp_carrier_reliable_128k_roundtrip() {
-        let key = b"khaymali-udp-test-secret-key-32b".to_vec();
+        let key = b"peyvand-udp-test-secret-key-32b".to_vec();
         let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = probe.local_addr().unwrap();
         drop(probe);

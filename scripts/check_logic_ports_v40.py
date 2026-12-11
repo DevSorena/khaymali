@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Python algorithmic replay & verification suite for Khaymali v0.40.0 (Vanguard Wave).
+"""Python algorithmic replay & verification suite for Peyvand v0.40.0 (Vanguard Wave).
 Mirrors the exact Rust algorithms in src/zalzal.rs, src/shabnam.rs, src/sangar.rs,
 src/regime_fsm.rs, src/ws_transport.rs, src/simorgh.rs, and src/sarab.rs."""
 import hashlib, hmac, math, struct, os
@@ -97,7 +97,7 @@ def test_zalzal_rlnc():
 # --- 2. SHABNAM 0-RTT Epoch + Replay + ReturnTicket (src/shabnam.rs) ---
 def test_shabnam():
     secret = b"shabnam-zero-handshake-key"
-    master = hmac.new(b"khaymali/shabnam/master/v1", secret, hashlib.sha256).digest()
+    master = hmac.new(b"peyvand/shabnam/master/v1", secret, hashlib.sha256).digest()
     def ep_key(ep, d):
         return hmac.new(master, b"shabnam/epoch/v1" + struct.pack(">QB", ep, d), hashlib.sha256).digest()
     base_ts = 1750000000
@@ -116,8 +116,8 @@ def test_sangar():
     key = b"sangar-baton-secret-v40"
     nonce = b"\x01\x02\x03\x04\x05\x06\x07\x08"
     plain = b"SGR1" + bytes([0x5A]*16) + struct.pack(">IQQI", 3, 987654, 123456, 1)
-    b0 = hmac.new(key, b"khaymali/sangar/baton-ks/0" + nonce, hashlib.sha256).digest()
-    b1 = hmac.new(key, b"khaymali/sangar/baton-ks/1" + nonce, hashlib.sha256).digest()
+    b0 = hmac.new(key, b"peyvand/sangar/baton-ks/0" + nonce, hashlib.sha256).digest()
+    b1 = hmac.new(key, b"peyvand/sangar/baton-ks/1" + nonce, hashlib.sha256).digest()
     ks = (b0 + b1)[:44]
     ct = bytes(a ^ b for a, b in zip(plain, ks))
     assert b"SGR1" not in ct, "magic leaked in ciphertext"

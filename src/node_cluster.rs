@@ -76,7 +76,7 @@ pub async fn recv_node_frame<R: AsyncRead + Unpin>(r: &mut R, io_timeout: Durati
 
 pub fn sign_node_auth(token: &str, node_id: &str, nonce: &str, ts_unix: u64) -> String {
     let mut mac = HmacSha256::new_from_slice(token.as_bytes()).expect("HMAC key");
-    mac.update(b"khaymali-node-auth-v1\n");
+    mac.update(b"peyvand-node-auth-v1\n");
     mac.update(node_id.as_bytes());
     mac.update(b"\n");
     mac.update(nonce.as_bytes());
@@ -136,7 +136,7 @@ impl NodeMigrateOffer {
 
 pub fn node_migrate_mac(token: &str, label: &str, parts: &[&str]) -> String {
     let mut mac = HmacSha256::new_from_slice(token.as_bytes()).expect("HMAC key");
-    mac.update(b"khaymali-node-migrate-v1\n");
+    mac.update(b"peyvand-node-migrate-v1\n");
     mac.update(label.as_bytes());
     for p in parts {
         mac.update(b"\n");

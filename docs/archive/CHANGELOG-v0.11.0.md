@@ -1,11 +1,11 @@
-# Khaymali v0.11.0 — Release Notes
+# Peyvand v0.11.0 — Release Notes
 
 ## Adaptive, multi-mode UDP FEC (`src/udp_transport.rs`)
 
 v0.10.0 used a fixed XOR-parity of 1 packet per 4 data packets. v0.11.0 makes the group size
 variable and lets the sender tune it to the measured loss.
 
-| `KHAYMALI_FEC` | parity per data packets | overhead | use when |
+| `PEYVAND_FEC` | parity per data packets | overhead | use when |
 |---|---|---|---|
 | `off` | none | 0% | clean link |
 | `light` | 1 per 8 | 12.5% | rare loss |
@@ -20,13 +20,13 @@ variable and lets the sender tune it to the measured loss.
   keeps a small sequence-indexed shard cache, so recovery works whatever the arrival order.
 * One lost packet per group is recovered without waiting for ARQ; two or more still fall back
   to selective-repeat ARQ.
-* New metric: `khaymali_udp_fec_group_size` (current group size, 0 = off). Existing
+* New metric: `peyvand_udp_fec_group_size` (current group size, 0 = off). Existing
   `udp_fec_recovered_total` is unchanged.
 * Wire format: `k = 4` still emits the exact v0.10.0 parity payload. Any other `k` emits
   `[0xFE][k][lengths...][xor]`.
 
 ### Upgrade note
-Upgrade **both** sides before setting `KHAYMALI_FEC` to anything other than `moderate`.
+Upgrade **both** sides before setting `PEYVAND_FEC` to anything other than `moderate`.
 A v0.10.0 peer cannot parse parity packets with `k != 4`; it would not crash, but the data it
 "recovers" is wrong and the Noise layer then drops the session. With the default (`moderate`)
 v0.11.0 and v0.10.0 interoperate.

@@ -1,4 +1,4 @@
-# Khaymali v0.5.0 – Final Hardened & Adaptive Release Notes
+# Peyvand v0.5.0 – Final Hardened & Adaptive Release Notes
 
 ## Summary of Fixes & Subsystems Implemented
 
@@ -33,9 +33,9 @@
 
 ### 5. Control Plane, Systemd, TUI/Web & Kernel Tuning
 - Escape-aware JSON string extractor in `src/control.rs` (`extract_json_str`).
-- Added `RuntimeDirectory=khaymali`, `RuntimeDirectoryMode=0750`, and `--control /run/khaymali/<role>.sock` to all `deploy/*.service` units and `scripts/khaymali-manager` (plus `--require-channel-binding` and `--forward` support).
+- Added `RuntimeDirectory=peyvand`, `RuntimeDirectoryMode=0750`, and `--control /run/peyvand/<role>.sock` to all `deploy/*.service` units and `scripts/peyvand-manager` (plus `--require-channel-binding` and `--forward` support).
 - Expanded `install.sh --tune` with `tcp_rmem`, `tcp_wmem`, `tcp_sack`, `tcp_keepalive_time=30`, `tcp_keepalive_intvl=10`, `tcp_keepalive_probes=3`, and `tcp_slow_start_after_idle=0`.
-- Updated `scripts/khaymali-tui` and `scripts/khaymali-web` to compute live forward/user `tx_bps`/`rx_bps` and display real `transport`, `loss_pct`, `chunk_bytes`, and adaptive `recovery_pattern`.
+- Updated `scripts/peyvand-tui` and `scripts/peyvand-web` to compute live forward/user `tx_bps`/`rx_bps` and display real `transport`, `loss_pct`, `chunk_bytes`, and adaptive `recovery_pattern`.
 - Added `scripts/verify_build_and_tests.sh` for one-command verification on Ubuntu with Rust 1.75+.
 
 ---
@@ -52,7 +52,7 @@
 - Added MTU-safe (1180 B payload), HMAC-SHA256 authenticated **Selective-Repeat ARQ** UDP transport (`udp://HOST:PORT`) with 32-bit SACK bitmaps, adaptive retransmission, and **session-ID roaming** across NAT rebinding.
 - Eliminates TCP-over-TCP Head-of-Line blocking under packet loss while keeping full end-to-end Noise_IK encryption and Multiplexing on top.
 - Usage:
-  - Exit: `khaymali exit --listen 0.0.0.0:443 --udp-listen 0.0.0.0:443 --camo-secret <HEX> ...`
+  - Exit: `peyvand exit --listen 0.0.0.0:443 --udp-listen 0.0.0.0:443 --camo-secret <HEX> ...`
   - Entry / Bridge: `--exit udp://<EXIT_IP>:443` (can be mixed with TCP/Camo exits).
 
 ### 8. Smart Statistical Traffic Shaper (`src/shaper.rs`, `src/camo.rs`)
@@ -70,23 +70,23 @@ Merged on top of the v3 core (mux keepalive/closed-watch, UDP RFC1982 seq + RTT-
 - Bottlenecks: `pool_starved` (AIMD pool growth to `--pool-max`), `exit_slow` (growth frozen),
   `stale_pool`, `socks_saturated`.
 - New flags: `--no-adapt`, `--pool-max N`, `--adapt-state FILE|off`; Control RPC `adapt.status`;
-  metrics `khaymali_adapt_*`; tests `tests/chaos.sh` + 20 deterministic unit tests.
+  metrics `peyvand_adapt_*`; tests `tests/chaos.sh` + 20 deterministic unit tests.
 - Fixes: circuit cooldown capped during blackout, single overall deadline for mux+fallback open.
 
 
 ---
 
 ## Manager 0.4.0 / installer: operations hardening
-`scripts/khaymali-manager` (new menu 10-17, new CLI: `update-manager|backup|restore|tune|tune-revert|tune-status|cleanup|notify-test`) and `install.sh`:
-- **systemd unit hardening**: `StartLimitIntervalSec=0` + `RestartSteps/RestartMaxDelaySec` backoff, journald rate limit, `CapabilityBoundingSet`, `RestrictAddressFamilies`, `PrivateDevices`, `RuntimeDirectoryPreserve` (stopping one role no longer deletes another role's control socket), `StateDirectory` so the adaptive engine can really persist learned patterns (`--adapt-state /var/lib/khaymali-<role>/adapt.state`; before, the DynamicUser could not write `/var/lib/khaymali`).
+`scripts/peyvand-manager` (new menu 10-17, new CLI: `update-manager|backup|restore|tune|tune-revert|tune-status|cleanup|notify-test`) and `install.sh`:
+- **systemd unit hardening**: `StartLimitIntervalSec=0` + `RestartSteps/RestartMaxDelaySec` backoff, journald rate limit, `CapabilityBoundingSet`, `RestrictAddressFamilies`, `PrivateDevices`, `RuntimeDirectoryPreserve` (stopping one role no longer deletes another role's control socket), `StateDirectory` so the adaptive engine can really persist learned patterns (`--adapt-state /var/lib/peyvand-<role>/adapt.state`; before, the DynamicUser could not write `/var/lib/peyvand`).
 - **Port-conflict detection** in the wizards (shows the owning process; optional kill with SIGTERM then SIGKILL; never offers for sshd/pid 1; recognises our own running unit).
 - **Forward rules menu** with loop prevention (forward target = Exit tunnel port, or collision with SOCKS/bridge/metrics ports) and spec validation.
 - **Validated config editor**: strict `KEY="value"` check (the file is sourced by root), automatic rollback on invalid file or failed restart.
-- **Backup / restore** of `/etc/khaymali` (mode 600, last 10 kept, restore refuses archives with foreign paths).
+- **Backup / restore** of `/etc/peyvand` (mode 600, last 10 kept, restore refuses archives with foreign paths).
 - **Kernel tuning with a real revert**: original values saved once and restored, per-key support detection, native BBR check (`modprobe tcp_bbr`), status view. `install.sh --tune` no longer overwrites the saved originals on a second run; `--revert-tune` now restores them.
 - **Opt-in scheduled restarts** via systemd timers (no cron needed), **weekly journal cleanup** timer.
-- **Telegram alerts** (`khaymali-notify` + timer): service up/down, restart loops, adaptive `blackout`/`hostile`, boot report. Token is passed to curl on stdin (not visible in `ps`), config parsed as data, delivery through the Entry's own SOCKS5 -> direct -> optional user-supplied relay.
+- **Telegram alerts** (`peyvand-notify` + timer): service up/down, restart loops, adaptive `blackout`/`hostile`, boot report. Token is passed to curl on stdin (not visible in `ps`), config parsed as data, delivery through the Entry's own SOCKS5 -> direct -> optional user-supplied relay.
 - **Safe self-update**: manager script is downloaded, validated (`bash -n`, marker, size), swapped atomically, previous copy restored on failure; latest release tag checked via the API.
 - **Installer**: SHA-256 from GitHub release digest / `.sha256` / `checksums.txt` / `SHA256SUMS`; mismatch aborts, no checksum falls back to a source build (`--allow-unverified` to override); auto-installs curl when missing. Fixed: a fresh install exited silently under `set -e` (`backup_existing` returned 1 when nothing existed yet).
-- Public-IP detection tries five services with IPv4 validation, flags private/NAT addresses; config dir is `0700`; actions logged to `/var/log/khaymali-manager.log`.
+- Public-IP detection tries five services with IPv4 validation, flags private/NAT addresses; config dir is `0700`; actions logged to `/var/log/peyvand-manager.log`.
 - New `tests/manager.sh` (34 offline checks), wired into `verify_build_and_tests.sh`.

@@ -192,8 +192,8 @@ fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 }
 
 fn baton_keystream(key: &[u8], nonce: &[u8; BATON_NONCE_LEN]) -> [u8; BATON_BODY_LEN] {
-    let b0 = hmac_sha256(key, &[b"khaymali/sangar/baton-ks/0", nonce]);
-    let b1 = hmac_sha256(key, &[b"khaymali/sangar/baton-ks/1", nonce]);
+    let b0 = hmac_sha256(key, &[b"peyvand/sangar/baton-ks/0", nonce]);
+    let b1 = hmac_sha256(key, &[b"peyvand/sangar/baton-ks/1", nonce]);
     let mut out = [0u8; BATON_BODY_LEN];
     out[..32].copy_from_slice(&b0);
     out[32..].copy_from_slice(&b1[..BATON_BODY_LEN - 32]);
@@ -215,7 +215,7 @@ impl BatonToken {
         for i in 0..BATON_BODY_LEN {
             body[i] ^= ks[i];
         }
-        let tag = hmac_sha256(key, &[b"khaymali/sangar/baton-mac/v1", &nonce, &body]);
+        let tag = hmac_sha256(key, &[b"peyvand/sangar/baton-mac/v1", &nonce, &body]);
         let mut wire = [0u8; BATON_WIRE_LEN];
         wire[..BATON_NONCE_LEN].copy_from_slice(&nonce);
         wire[BATON_NONCE_LEN..BATON_NONCE_LEN + BATON_BODY_LEN].copy_from_slice(&body);
@@ -231,7 +231,7 @@ impl BatonToken {
         nonce.copy_from_slice(&wire[..BATON_NONCE_LEN]);
         let ct = &wire[BATON_NONCE_LEN..BATON_NONCE_LEN + BATON_BODY_LEN];
         let tag = &wire[BATON_NONCE_LEN + BATON_BODY_LEN..];
-        let expected = hmac_sha256(key, &[b"khaymali/sangar/baton-mac/v1", &nonce, ct]);
+        let expected = hmac_sha256(key, &[b"peyvand/sangar/baton-mac/v1", &nonce, ct]);
         if !ct_eq(tag, &expected[..BATON_TAG_LEN]) {
             return None;
         }

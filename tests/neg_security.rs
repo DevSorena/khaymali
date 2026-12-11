@@ -1,22 +1,22 @@
 //! Mandatory Negative & Security Integration Test Suite (SPEC §8).
 //!
-//! Runs directly against the real `khaymali` library modules (NO standalone simulators).
+//! Runs directly against the real `peyvand` library modules (NO standalone simulators).
 //! Covers all 10 SPEC negative gates + multi-threaded CAS log limiter, safe manifest dir guard,
 //! and strict time-tick Hysteresis / HalfOpen state parity.
 
-use khaymali::camo::{self, CamoCfg, Replay};
-use khaymali::control::{self, ControlState};
-use khaymali::entry::{self, BridgeHandshakeLimiter};
-use khaymali::fallback::FallbackLimiter;
-use khaymali::health::{AdvisoryHint, CircuitState, Exits, FailureKind};
-use khaymali::link::{
+use peyvand::camo::{self, CamoCfg, Replay};
+use peyvand::control::{self, ControlState};
+use peyvand::entry::{self, BridgeHandshakeLimiter};
+use peyvand::fallback::FallbackLimiter;
+use peyvand::health::{AdvisoryHint, CircuitState, Exits, FailureKind};
+use peyvand::link::{
     self, BridgeReplayCache, BRIDGE_READY_V1, MAX_HANDSHAKE_FRAME, MAX_LINK_FRAME, PATTERN,
     PROLOGUE_BRIDGE,
 };
-use khaymali::stats;
-use khaymali::transport;
-use khaymali::udp;
-use khaymali::util::{self, ip_prefix_key, now_unix};
+use peyvand::stats;
+use peyvand::transport;
+use peyvand::udp;
+use peyvand::util::{self, ip_prefix_key, now_unix};
 use snow::Builder;
 use std::io::ErrorKind;
 use std::net::IpAddr;
@@ -329,7 +329,7 @@ async fn neg_09_channel_binding_duplex_roundtrip_injection_replay() {
 #[tokio::test]
 async fn neg_10_control_api_readonly_and_drain() {
     use tokio::net::UnixStream;
-    let sock = format!("/tmp/khaymali-neg10-{}.sock", std::process::id());
+    let sock = format!("/tmp/peyvand-neg10-{}.sock", std::process::id());
     let st = ControlState::new("exit", None, vec![vec![7u8; 32]]);
     let (st2, sock2) = (st.clone(), sock.clone());
     let srv = tokio::spawn(async move { control::serve(sock2, st2).await });
@@ -383,8 +383,8 @@ fn neg_11_log_rate_limiter_race_free() {
 fn neg_12_manifest_dir_refuses_system_paths() {
     assert!(util::ensure_manifest_state_dir("/tmp/manifest.state").is_err());
     assert!(util::ensure_manifest_state_dir("/var/lib/manifest.state").is_err());
-    let safe_dir = format!("/tmp/khaymali-neg12-{}", std::process::id());
-    let safe_path = format!("{safe_dir}/khaymali/manifest.state");
+    let safe_dir = format!("/tmp/peyvand-neg12-{}", std::process::id());
+    let safe_path = format!("{safe_dir}/peyvand/manifest.state");
     assert!(util::ensure_manifest_state_dir(&safe_path).is_ok());
     let _ = std::fs::remove_dir_all(&safe_dir);
 }
@@ -446,7 +446,7 @@ fn neg_13_health_hysteresis_and_half_open_consistency() {
 #[cfg(unix)]
 #[tokio::test]
 async fn neg_14_forward_bounds_quota_and_readonly_rpc() {
-    use khaymali::forward::{ForwardRegistry, ForwardSpec};
+    use peyvand::forward::{ForwardRegistry, ForwardSpec};
     use tokio::net::UnixStream;
 
     // Excessive port range MUST be refused (prevents FD exhaustion)
@@ -460,7 +460,7 @@ async fn neg_14_forward_bounds_quota_and_readonly_rpc() {
     assert!(st.quota_reached());
     assert_eq!(st.state_label(), "quota reached");
 
-    let sock = format!("/tmp/khaymali-neg14-{}.sock", std::process::id());
+    let sock = format!("/tmp/peyvand-neg14-{}.sock", std::process::id());
     let ctl = ControlState::with_forwards("entry", None, Some(reg), vec![]);
     let (ctl2, sock2) = (ctl.clone(), sock.clone());
     let srv = tokio::spawn(async move { control::serve(sock2, ctl2).await });
@@ -482,7 +482,7 @@ async fn neg_14_forward_bounds_quota_and_readonly_rpc() {
 /// #15: Turbo-Tunnel SessionOwner survives carrier death and replays unacked data without RST.
 #[tokio::test]
 async fn neg_15_live_session_resume_and_replay_protection() {
-    use khaymali::session_resume::{
+    use peyvand::session_resume::{
         compute_resume_proof, verify_resume_proof, ReplayLedger, ResumeFrame, SessionOwner,
         SessionRegistry,
     };
@@ -543,7 +543,7 @@ async fn neg_15_live_session_resume_and_replay_protection() {
 /// #16: L3 GRE/IPIP encapsulation, PMTU clamping, and anti-SSRF route filtering.
 #[test]
 fn neg_16_l3_encap_pmtu_and_ssrf_routes() {
-    use khaymali::l3::{CidrRoute, GreEncap, IpipEncap, PmtuTracker, RoutePolicy, MIN_IPV6_MTU};
+    use peyvand::l3::{CidrRoute, GreEncap, IpipEncap, PmtuTracker, RoutePolicy, MIN_IPV6_MTU};
     use std::net::Ipv4Addr;
 
     let mut pkt = vec![0u8; 28];
@@ -576,8 +576,8 @@ fn neg_16_l3_encap_pmtu_and_ssrf_routes() {
 /// #17: Transport benchmark, FEC recovery, and SignedConfig anti-rollback enforcement.
 #[test]
 fn neg_17_transport_fec_and_signed_config_anti_rollback() {
-    use khaymali::fleet::SignedConfig;
-    use khaymali::transport_engine::{CarrierKind, KcpFecCarrier, TransportBenchmark, TransportRegistry};
+    use peyvand::fleet::SignedConfig;
+    use peyvand::transport_engine::{CarrierKind, KcpFecCarrier, TransportBenchmark, TransportRegistry};
 
     let s1 = b"block-alpha-0001";
     let s2 = b"block-bravo-0002";
@@ -606,7 +606,7 @@ fn neg_17_transport_fec_and_signed_config_anti_rollback() {
 /// #18: PROXY Protocol v2 binary header injection in `--forward ...@proxy=v2`.
 #[test]
 fn neg_18_proxy_protocol_v2_wire_verification() {
-    use khaymali::forward::{encode_proxy_v2_header, ForwardProto, ForwardSpec, PROXY_V2_SIG};
+    use peyvand::forward::{encode_proxy_v2_header, ForwardProto, ForwardSpec, PROXY_V2_SIG};
     use std::net::SocketAddr;
 
     let spec = ForwardSpec::parse("443@name=Xray,target=127.0.0.1:8443,proxy=v2").unwrap();
@@ -626,9 +626,9 @@ fn neg_18_proxy_protocol_v2_wire_verification() {
 /// #19: End-to-End Entry MuxCarrier <-> Exit `serve_exit_with_registry` live stream survival across carrier death!
 #[tokio::test]
 async fn neg_19_end_to_end_mux_carrier_session_resume_across_carrier_kill() {
-    use khaymali::mux::{serve_exit_with_registry, MuxCarrier, ResumableOpenResult};
-    use khaymali::session_resume::SessionRegistry;
-    use khaymali::util::encode_sockaddr;
+    use peyvand::mux::{serve_exit_with_registry, MuxCarrier, ResumableOpenResult};
+    use peyvand::session_resume::SessionRegistry;
+    use peyvand::util::encode_sockaddr;
 
     // Destination echo server
     let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -718,7 +718,7 @@ async fn neg_19_end_to_end_mux_carrier_session_resume_across_carrier_kill() {
 /// #20: Multi-Flow FakeTLS-Mux (`ktunnel://`) 8-flow roundtrip + wrong-key rejection.
 #[tokio::test]
 async fn neg_20_ktunnel_multiflow_faketls_roundtrip_and_tamper_rejection() {
-    use khaymali::ktunnel::{self, KtunnelListener};
+    use peyvand::ktunnel::{self, KtunnelListener};
 
     let key = b"ktunnel-neg20-secret-key-32bytes".to_vec();
     let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -765,8 +765,8 @@ async fn neg_20_ktunnel_multiflow_faketls_roundtrip_and_tamper_rejection() {
 /// #21: UDP XOR-Parity FEC 0-RTT packet recovery & comma-separated forward parser.
 #[test]
 fn neg_21_udp_fec_zero_rtt_recovery_and_comma_forwards() {
-    use khaymali::forward::{ForwardMode, ForwardSpec};
-    use khaymali::udp_transport::{encode_fec_parity, recover_fec_shard};
+    use peyvand::forward::{ForwardMode, ForwardSpec};
+    use peyvand::udp_transport::{encode_fec_parity, recover_fec_shard};
 
     let s0 = b"fec-shard-0-payload";
     let s1 = b"fec-shard-1-payload-longer";
@@ -793,11 +793,11 @@ fn neg_21_udp_fec_zero_rtt_recovery_and_comma_forwards() {
 /// #22: KernelTransparentForwarder command generation & Reverse-Dial Noise_IK handshake.
 #[tokio::test]
 async fn neg_22_reverse_dial_handshake_and_kernel_forward_rules() {
-    use khaymali::l3::{KernelForwardRule, KernelTransparentForwarder};
+    use peyvand::l3::{KernelForwardRule, KernelTransparentForwarder};
     use std::net::Ipv4Addr;
 
     let kfwd = KernelTransparentForwarder::new(
-        "khaymali0",
+        "peyvand0",
         vec![KernelForwardRule {
             proto: "tcp",
             listen_port: 443,
@@ -809,7 +809,7 @@ async fn neg_22_reverse_dial_handshake_and_kernel_forward_rules() {
     let apply_cmds = kfwd.render_apply_commands();
     assert!(apply_cmds.iter().any(|c| c.contains(&"DNAT".to_string()) && c.contains(&"10.200.0.2:443".to_string())));
     let clean_cmds = kfwd.render_cleanup_commands();
-    assert!(clean_cmds.iter().any(|c| c.contains(&"KHAYMALI_PREROUTING".to_string())));
+    assert!(clean_cmds.iter().any(|c| c.contains(&"PEYVAND_PREROUTING".to_string())));
 
     // Reverse-dial transport simulation: Exit dials Entry over TCP, then Entry initiates Noise_IK
     let (esk, epk) = link::keygen().unwrap();

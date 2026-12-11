@@ -1,7 +1,7 @@
-# Khaymali Tunnel — Master Engineering Specification (`docs/SPEC.md`)
+# Peyvand Tunnel — Master Engineering Specification (`docs/SPEC.md`)
 
 **Status:** Locked Engineering Contract (v0.4.2)
-**Scope:** Architecture, Threat Model, Cryptographic Layer, Channel Binding, Transport & Fallback Registry, Control Plane Boundaries, Health/KANI Engine, Probabilistic Diagnostics (`khaymali-doctor`), Phased Roadmap, and Negative/Regression Test Gates.
+**Scope:** Architecture, Threat Model, Cryptographic Layer, Channel Binding, Transport & Fallback Registry, Control Plane Boundaries, Health/KANI Engine, Probabilistic Diagnostics (`peyvand-doctor`), Phased Roadmap, and Negative/Regression Test Gates.
 
 Every code change across `Cargo.toml`, `src/*.rs`, `tests/*`, `scripts/*`, and `.github/workflows/*` MUST trace to a section in this contract and pass its verification gate before release.
 
@@ -26,7 +26,7 @@ Every code change across `Cargo.toml`, `src/*.rs`, `tests/*`, `scripts/*`, and `
 * **Claims Never Exceed Measurements:** Diagnostic output is explicitly labeled `"probabilistic"`. Unmeasured claims do not enter documentation.
 
 ### 1.2 Threat Model Summary
-| Threat Vector | Mitigation in Khaymali | Explicit Scope / Caveat |
+| Threat Vector | Mitigation in Peyvand | Explicit Scope / Caveat |
 |---|---|---|
 | **Active Probing (TLS / HTTP / Slowloris)** | Authenticated ClientHello tag + isolated Fallback Registry mirroring same-ASN Decoy with IP + prefix (`/64`, `/24`) quotas & zero artificial timeout in normal state | Mimicked server flight for authorized peers is NOT full Reality/ShadowTLS (Phase 4 decision gated on `doctor` data) |
 | **Bridge Handshake Flood & Replay** | Dual limiter (`32` total / `4` per prefix `/64` or `/24` for handshakes; `256` active), post-auth Replay Cache (`4096`), `±120s` timestamp, encrypted `READY` | `m1` replay cannot bypass `Noise_IK` auth; defense bounds CPU/socket DoS and prevents cache poisoning |
@@ -41,7 +41,7 @@ Every code change across `Cargo.toml`, `src/*.rs`, `tests/*`, `scripts/*`, and `
 
 ### 2.1 `Noise_IK` Links & Bridge Anti-Replay Contract
 * **Cipher Suite:** `Noise_IK_25519_ChaChaPoly_BLAKE2s` (`snow = "0.9"`).
-* **Domain Separation Prologues:** `b"khaymali/link/1"` (Entry↔Exit), `b"khaymali/bridge/1"` (Bridge→Entry).
+* **Domain Separation Prologues:** `b"peyvand/link/1"` (Entry↔Exit), `b"peyvand/bridge/1"` (Bridge→Entry).
 * **Pre-Allocation Frame Ceilings:**
   * Handshake frames: `MAX_HANDSHAKE_FRAME = 2048` bytes.
   * Data transport frames: `MAX_LINK_FRAME = 32768` bytes.
@@ -56,7 +56,7 @@ Entry MUST execute checks in this exact sequence so unauthenticated garbage cann
 5. **Only after steps 1–4 succeed**, check & insert `SHA-256(m1)` into `BridgeReplayCache` (`cap = 4096`, `ttl = 240s`, oldest-entry eviction if full). Duplicate → **silent close** (no `m2`, no fake `READY`).
 6. Send `m2`, derive transport state, and verify encrypted nonce-`0` `READY`:
    * `BRIDGE_READY_V2 || cb_secret (32 bytes)` → enables Channel Binding.
-   * Legacy `BRIDGE_READY_V1` (`khaymali-bridge-ok`) → accepted ONLY when `--require-channel-binding` is NOT set; rejected immediately when `--require-channel-binding` is enabled (prevents silent downgrade).
+   * Legacy `BRIDGE_READY_V1` (`peyvand-bridge-ok`) → accepted ONLY when `--require-channel-binding` is NOT set; rejected immediately when `--require-channel-binding` is enabled (prevents silent downgrade).
 
 ### 2.2 Channel Binding (`Entry ↔ Bridge` Boundary)
 * **Boundary:** Protects ONLY the `Entry ↔ Bridge` hop after `Bridge` completes its independent `Noise_IK` authentication. Bridge never sees Entry↔Exit plaintext or keys.
@@ -64,17 +64,17 @@ Entry MUST execute checks in this exact sequence so unauthenticated garbage cann
   * Bridge generates 32 random bytes `cb_secret` via OS CSPRNG and sends it inside encrypted `READY v2`.
   * Both sides compute RFC 5869 `HKDF-SHA256`:
     * `PRK = HKDF-Extract(salt = h, ikm = cb_secret)`
-    * `K_b2e_mac = HKDF-Expand(PRK, b"khaymali/cb/v2/b2e/mac", 32)`
-    * `K_b2e_len = HKDF-Expand(PRK, b"khaymali/cb/v2/b2e/len", 32)`
-    * `K_e2b_mac = HKDF-Expand(PRK, b"khaymali/cb/v2/e2b/mac", 32)`
-    * `K_e2b_len = HKDF-Expand(PRK, b"khaymali/cb/v2/e2b/len", 32)`
+    * `K_b2e_mac = HKDF-Expand(PRK, b"peyvand/cb/v2/b2e/mac", 32)`
+    * `K_b2e_len = HKDF-Expand(PRK, b"peyvand/cb/v2/b2e/len", 32)`
+    * `K_e2b_mac = HKDF-Expand(PRK, b"peyvand/cb/v2/e2b/mac", 32)`
+    * `K_e2b_len = HKDF-Expand(PRK, b"peyvand/cb/v2/e2b/len", 32)`
 * **Wire Format & Honest Security Scope:**
   * `masked_len (2 bytes) | tag (16 bytes) | payload (len bytes, max 16384)`.
   * `tag = HMAC-SHA256(K_dir_mac, seq_u64_be || len_be || payload)[0..16]`.
   * **Honest Note on Length Masking:** XOR-masking the 2-byte length header is **cosmetic parser hardening** only; an on-path observer can still infer frame/segment sizes from TCP wire lengths. Cryptographic integrity/anti-injection is provided by the 128-bit directional HMAC bound to `cb_secret` and strict monotonic `seq` (`checked_add(1)`, closing cleanly on `u64::MAX`).
 
 ### 2.3 Signed Exit Manifest & Root Verification (Phase 3 Contract)
-* Path `/var/lib/khaymali/manifest.state` is reserved via `MANIFEST_STATE_PATH` and `ensure_manifest_state_dir()`, which refuses any path whose parent leaf directory is not literally named `khaymali` (preventing accidental `chmod 0700` on `/var/lib` or `/tmp`).
+* Path `/var/lib/peyvand/manifest.state` is reserved via `MANIFEST_STATE_PATH` and `ensure_manifest_state_dir()`, which refuses any path whose parent leaf directory is not literally named `peyvand` (preventing accidental `chmod 0700` on `/var/lib` or `/tmp`).
 * Atomic persistence requires advisory lock + temp write + `fsync(file)` + `rename()` + `fsync(parent_dir)`.
 * **Out-of-Band Root Verification:**
   * `ui-tag` (`XXX-XXX`, 6 chars / ~30 bits): visual UI label ONLY — NEVER for security proof.
@@ -98,7 +98,7 @@ Entry MUST execute checks in this exact sequence so unauthenticated garbage cann
 ---
 
 ## 4. Control Plane, Egress Policy & Graceful Drain
-* **Unix Socket Control API (`--control /run/khaymali/control.sock`):**
+* **Unix Socket Control API (`--control /run/peyvand/control.sock`):**
   * Forced `chmod 0600`, `SO_PEERCRED` restricted to `uid == 0` or process `euid`, max request `8192` bytes, max `16` concurrent clients.
   * **Allowed Methods (Strict Read-Only + Drain):** `status`, `peers.list`, `health.history`, `kani.diagnose`, `drain`.
   * **Explicit Prohibition:** No RPC method may add/remove keys, alter allowlists, or modify destination/SSRF policies.
@@ -114,7 +114,7 @@ Entry MUST execute checks in this exact sequence so unauthenticated garbage cann
 
 ---
 
-## 6. `khaymali-doctor` & Regression Gates
+## 6. `peyvand-doctor` & Regression Gates
 * Always run initial tests on an isolated test port (e.g. `8443`) firewalled to the domestic test IP.
 * All outputs carry `"verdict_confidence": "probabilistic"` and separate `timeout` vs `reset`, run a second-connection freeze disambiguator, and step-probe PMTU.
 * `scripts/check_baseline_regression.py` compares candidate stress/doctor JSON runs against a saved baseline and exits non-zero on `p99`, `RSS`, or `goodput` regressions.
@@ -126,7 +126,7 @@ Entry MUST execute checks in this exact sequence so unauthenticated garbage cann
 * **Phase 2A — Core Architecture:** `Transport` Trait, Encrypted Capability Negotiation, secret-bound `HKDF(h, cb_secret)` Channel Binding verified end-to-end on `tokio::io::duplex`, reusable hot-path buffers, zero unbounded queues, Graceful Drain.
 * **Phase 2B — Control & Fallback:** Read-only+drain Unix Socket Control API (`0600` + `SO_PEERCRED`), Fallback Registry (`256`/`24`/`38` per prefix, zero normal timeout, conditional Idle LRU, half-close mirroring), alert-only Decoy Watchdog.
 * **Phase 3 — Scale & KANI:** Time-tick Hysteresis + typed Timeout/Reset Circuit Breaker in `health.rs`, Signed Exit Manifest (offline Ed25519 + `fsync` `manifest.state` + 12-char & SHA-256 out-of-band check), Signed Policy Push with `30s` Commit-Confirm Rollback.
-* **Phase 4 — Data-Driven Selection (strictly gated on Phase 1 `doctor` baseline):** (A) Mux + independent Session Resume + OpenWrt `khaymali-bridge-lite` (post real RAM measurement) + 3-stage Split-Path, OR (B) XHTTP/CDN, OR (C) BoringSSL / Aparecium-hardened ShadowTLS v3; QUIC optional last.
+* **Phase 4 — Data-Driven Selection (strictly gated on Phase 1 `doctor` baseline):** (A) Mux + independent Session Resume + OpenWrt `peyvand-bridge-lite` (post real RAM measurement) + 3-stage Split-Path, OR (B) XHTTP/CDN, OR (C) BoringSSL / Aparecium-hardened ShadowTLS v3; QUIC optional last.
 
 ---
 

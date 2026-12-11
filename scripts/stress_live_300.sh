@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stepped live tunnel stress test: 10, 25, 50, 100, 200, 300 concurrent SOCKS5 clients (SPEC §8)
 # Usage: bash scripts/stress_live_300.sh [SOCKS_ADDR] [TARGET_URL] [MAX_STEP] [--json]
-# Only the heavy steps:  KHAYMALI_STEPS="200 300" bash scripts/stress_live_300.sh
+# Only the heavy steps:  PEYVAND_STEPS="200 300" bash scripts/stress_live_300.sh
 set -euo pipefail
 
 SOCKS_ADDR="${1:-127.0.0.1:1080}"
@@ -31,16 +31,16 @@ import sys, time, json, subprocess, concurrent.futures
 
 socks, url, max_step, json_mode = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4] == "1"
 import os
-only = os.environ.get("KHAYMALI_STEPS", "").split()
+only = os.environ.get("PEYVAND_STEPS", "").split()
 steps = [int(x) for x in only] if only else [s for s in (10, 25, 50, 100, 200, 300) if s <= max_step]
 if max_step < 1 or max_step > 300:
     raise SystemExit("MAX_STEP must be between 1 and 300")
 if not steps or any(x not in (10, 25, 50, 100, 200, 300) for x in steps):
-    raise SystemExit("KHAYMALI_STEPS may contain only 10 25 50 100 200 300")
+    raise SystemExit("PEYVAND_STEPS may contain only 10 25 50 100 200 300")
 
 def rss_mb():
     try:
-        out = subprocess.check_output(["pgrep", "-x", "khaymali"], text=True).split()
+        out = subprocess.check_output(["pgrep", "-x", "peyvand"], text=True).split()
         total_kb = 0
         for pid in out:
             with open(f"/proc/{pid}/status") as f:
@@ -63,7 +63,7 @@ def one(_):
 
 report = {"schema_version": 1, "timestamp": int(time.time()), "socks": socks, "url": url, "steps": []}
 if not json_mode:
-    print(f"=== KHAYMALI STEPPED LIVE STRESS ({socks} -> {url}) ===")
+    print(f"=== PEYVAND STEPPED LIVE STRESS ({socks} -> {url}) ===")
 
 failed_any = False
 for conc in steps:

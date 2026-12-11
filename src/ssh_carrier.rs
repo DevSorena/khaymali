@@ -1,7 +1,7 @@
 //! Bagher SSH Tunnel Carrier (`ssh://[USER@]HOST[:SSH_PORT]/REMOTE_PORT`, `src/ssh_carrier.rs`).
 //!
-//! Ported from Khaymali's `bagher_carrier.go` & `bagher_links.go`:
-//!   * Carries Khaymali Noise_IK links inside SSH when only SSH passes the firewall.
+//! Ported from Peyvand's `bagher_carrier.go` & `bagher_links.go`:
+//!   * Carries Peyvand Noise_IK links inside SSH when only SSH passes the firewall.
 //!   * Solves OpenSSH `ssh -N` Nagle latency spike by opening a lightweight session exec so
 //!     `sshd` immediately enables `TCP_NODELAY` on the carrier socket.
 //!   * Supports IPv6 bracketed `known_hosts`, reverse-forward (`-R`) generation, and multi-link
@@ -69,8 +69,8 @@ impl SshCarrierSpec {
             _ => 443,
         };
 
-        let mut identity_file = std::env::var("KHAYMALI_SSH_KEY").ok().filter(|s| !s.is_empty());
-        let mut known_hosts = std::env::var("KHAYMALI_SSH_KNOWN_HOSTS").ok().filter(|s| !s.is_empty());
+        let mut identity_file = std::env::var("PEYVAND_SSH_KEY").ok().filter(|s| !s.is_empty());
+        let mut known_hosts = std::env::var("PEYVAND_SSH_KNOWN_HOSTS").ok().filter(|s| !s.is_empty());
         let mut strict_host_key = false;
         let mut alive_interval_secs = 15u16;
         let mut alive_count_max = 3u16;

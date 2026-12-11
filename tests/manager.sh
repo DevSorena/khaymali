@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Offline unit tests for khaymali-manager helpers (no root, no systemd needed).
+# Offline unit tests for peyvand-manager helpers (no root, no systemd needed).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export KHAYMALI_MANAGER_SOURCED=1 KHAYMALI_CONF="$T/etc" KHAYMALI_UNITDIR="$T/units" KHAYMALI_LOG="$T/log" \
-       KHAYMALI_BACKUP_DIR="$T/bk" KHAYMALI_BINPATH=/bin/true
+export PEYVAND_MANAGER_SOURCED=1 PEYVAND_CONF="$T/etc" PEYVAND_UNITDIR="$T/units" PEYVAND_LOG="$T/log" \
+       PEYVAND_BACKUP_DIR="$T/bk" PEYVAND_BINPATH=/bin/true
 mkdir -p "$T/etc" "$T/units"
 # shellcheck disable=SC1091
-. "$HERE/scripts/khaymali-manager"
+. "$HERE/scripts/peyvand-manager"
 systemctl() { return 0; }   # stub: no systemd in CI
 
 PASS=0; FAILN=0
@@ -50,18 +50,18 @@ tn "interval bogus" interval_spec 5years
 save_kv "$(conf entry)" EXIT_PUB "$(printf 'a%.0s' {1..64})" EXITS "198.51.100.9:443" SOCKS "127.0.0.1:1080" POOL 8 METRICS "127.0.0.1:9090" SELF_PUB x
 write_env entry "$(printf 'b%.0s' {1..64})" ""
 write_unit entry >/dev/null 2>&1
-U="$T/units/khaymali-entry.service"
+U="$T/units/peyvand-entry.service"
 t "unit written"          test -s "$U"
 t "unit StartLimit off"   grep -q '^StartLimitIntervalSec=0' "$U"
 t "unit hardening"        grep -q '^CapabilityBoundingSet=CAP_NET_BIND_SERVICE' "$U"
-t "unit state dir"        grep -q '^StateDirectory=khaymali-entry' "$U"
-t "unit adapt-state arg"  grep -q -- '--adapt-state /var/lib/khaymali-entry/adapt.state' "$U"
+t "unit state dir"        grep -q '^StateDirectory=peyvand-entry' "$U"
+t "unit adapt-state arg"  grep -q -- '--adapt-state /var/lib/peyvand-entry/adapt.state' "$U"
 t "unit runtime preserve" grep -q '^RuntimeDirectoryPreserve=yes' "$U"
 [ "$(stat -c %a "$U")" = 644 ] && ok || bad "unit mode 644"
 [ "$(stat -c %a "$(envf entry)")" = 600 ] && ok || bad "env mode 600"
 
 # backup / restore safety
-backup_conf quiet; B="$(ls "$T"/bk/khaymali-conf-*.tar.gz | head -1)"
+backup_conf quiet; B="$(ls "$T"/bk/peyvand-conf-*.tar.gz | head -1)"
 t  "backup created"       test -f "$B"
 [ "$(stat -c %a "$B")" = 600 ] && ok || bad "backup mode 600"
 mkdir -p "$T/evil/etc/x"; echo hi > "$T/evil/etc/x/y"; tar -czf "$T/evil.tgz" -C "$T/evil" etc/x
@@ -80,11 +80,11 @@ tune_pairs | grep -qvE '^[a-z0-9_.-]+=.+$' && bad "tune_pairs format" || ok
 # v0.16.0
 [ "$(list_dedup "k1 k2 k1  k2")" = "k1 k2" ] && ok || bad "dedup keys"
 [ "$(list_add "k1" "k1")" = "k1" ] && ok || bad "no duplicate add"
-J='khaymali://v1?ep=1.2.3.4:443&pk=aa&sni=s&sec=bb&ek=cc&epk=dd'
+J='peyvand://v1?ep=1.2.3.4:443&pk=aa&sni=s&sec=bb&ek=cc&epk=dd'
 [ "$(qparam "$J" ep)" = "1.2.3.4:443" ] && [ "$(qparam "$J" epk)" = dd ] && ok || bad "join params"
 tn "join bad scheme" join_check "http://x"
 [ "$(lc Bridge)" = bridge ] && ok || bad "case-insensitive mode"
-LC_ALL=C grep -q '[^ -~[:space:]]' "$HERE/scripts/khaymali-manager" && bad "manager not ASCII" || ok
+LC_ALL=C grep -q '[^ -~[:space:]]' "$HERE/scripts/peyvand-manager" && bad "manager not ASCII" || ok
 # v0.25 SBS-X manager helpers & unit generation
 [ "$(strip_uri_host "sbsx://1.2.3.4:4443+5.6.7.8:4443")" = "1.2.3.4" ] && ok || bad "strip_uri_host sbsx dual"
 [ "$(strip_uri_port "sbsx://1.2.3.4:4443+5.6.7.8:4443")" = "4443" ] && ok || bad "strip_uri_port sbsx dual"
@@ -92,9 +92,9 @@ LC_ALL=C grep -q '[^ -~[:space:]]' "$HERE/scripts/khaymali-manager" && bad "mana
 save_kv "$(conf exit)" LISTEN "0.0.0.0:443" SBSX_LISTEN "0.0.0.0:4443" SBSX_PROFILE "stealth" SBSX_POLICY "parity" ALLOW "aa" CAMO "bb" FALLBACK "example.com:443"
 write_env exit "$(printf 'c%.0s' {1..64})" ""
 write_unit exit >/dev/null 2>&1
-t "exit unit sbsx-listen" grep -q -- '--sbsx-listen 0.0.0.0:4443' "$T/units/khaymali-exit.service"
-t "exit unit sbsx profile" grep -q '^Environment=KHAYMALI_SBSX_PROFILE=stealth' "$T/units/khaymali-exit.service"
-t "exit unit sbsx policy"  grep -q '^Environment=KHAYMALI_SBSX_POLICY=parity' "$T/units/khaymali-exit.service"
+t "exit unit sbsx-listen" grep -q -- '--sbsx-listen 0.0.0.0:4443' "$T/units/peyvand-exit.service"
+t "exit unit sbsx profile" grep -q '^Environment=PEYVAND_SBSX_PROFILE=stealth' "$T/units/peyvand-exit.service"
+t "exit unit sbsx policy"  grep -q '^Environment=PEYVAND_SBSX_POLICY=parity' "$T/units/peyvand-exit.service"
 
 
 # v0.29 Pro UI unit generation & catalog
@@ -103,9 +103,9 @@ write_unit entry >/dev/null 2>&1
 t "entry unit autopilot"    grep -q -- '--autopilot' "$U"
 t "entry unit tg alert"     grep -q -- '--alert-telegram 123:ABC:999' "$U"
 t "entry unit alert proxy"  grep -q -- '--alert-proxy socks5h://127.0.0.1:1080' "$U"
-t "entry unit padding"      grep -q '^Environment=KHAYMALI_PADDING=heavy' "$U"
-t "entry unit stealth"      grep -q '^Environment=KHAYMALI_STEALTH_IDLE=on' "$U"
-t "entry unit predict"      grep -q '^Environment=KHAYMALI_PREDICTIVE_RECONNECT=on' "$U"
+t "entry unit padding"      grep -q '^Environment=PEYVAND_PADDING=heavy' "$U"
+t "entry unit stealth"      grep -q '^Environment=PEYVAND_STEALTH_IDLE=on' "$U"
+t "entry unit predict"      grep -q '^Environment=PEYVAND_PREDICTIVE_RECONNECT=on' "$U"
 CAT_OUT="$(COLUMNS=124 show_catalog)"
 grep -q "sbsx://stealth" <<<"$CAT_OUT" && ok || bad "catalog renders wide"
 grep -q "sbsx://P1+P2" <<<"$CAT_OUT" && ok || bad "catalog wide not truncated"
@@ -115,17 +115,17 @@ MAIN_N="$(COLUMNS=80 render_main_menu)"
 grep -q "QUICK START & LIVE VIEW" <<<"$MAIN_N" && ok || bad "single-panel main menu narrow"
 grep -q "t.me/nullroutedev" <<<"$MAIN_W" && ok || bad "telegram channel in main menu"
 grep -q "Linux Tunnel Mgr (LTM)" <<<"$MAIN_W" && ok || bad "LTM in main menu"
-grep -q "l2tpv3:5000" <<<"$CAT_OUT" && grep -q "gretap" <<<"$CAT_OUT" && grep -q "kmlight:2096" <<<"$CAT_OUT" && ok || bad "LTM protocols in catalog"
+grep -q "l2tpv3:5000" <<<"$CAT_OUT" && grep -q "gretap" <<<"$CAT_OUT" && grep -q "peyvand_light:2096" <<<"$CAT_OUT" && ok || bad "LTM protocols in catalog"
 
 
-# v0.32 native Pro LTM tests (tunnels.json + khaymali-light config.json)
-export KHAYMALI_LTM_DIR="$T/ltm" KHAYMALI_LIGHT_DIR="$T/light"
+# v0.32 native Pro LTM tests (tunnels.json + peyvand-light config.json)
+export PEYVAND_LTM_DIR="$T/ltm" PEYVAND_LIGHT_DIR="$T/light"
 printf "gre\n198.51.100.5\n203.0.113.1\n10.99.1.1\n10.99.1.2\n1400\n" | ltm_create_tunnel >/dev/null 2>&1
 t "ltm saves tunnels.json"   grep -q '"proto": "gre"' "$T/ltm/tunnels.json"
 t "ltm saves peer_ip"        grep -q '"peer_ip": "10.99.1.2"' "$T/ltm/tunnels.json"
-printf "server\nmysecretkey123\nkmlight0\n10.200.0.1\n10.200.0.2\n1400\n2096\n0.0.0.0\n" | ltm_light_setup >/dev/null 2>&1
-t "kmlight saves config.json" grep -q '"secret": "mysecretkey123"' "$T/light/config.json"
-t "kmlight installs unit"     grep -q 'light --config' "$T/units/khaymali-light.service"
+printf "server\nmysecretkey123\npeyvand_light0\n10.200.0.1\n10.200.0.2\n1400\n2096\n0.0.0.0\n" | ltm_light_setup >/dev/null 2>&1
+t "peyvand_light saves config.json" grep -q '"secret": "mysecretkey123"' "$T/light/config.json"
+t "peyvand_light installs unit"     grep -q 'light --config' "$T/units/peyvand-light.service"
 
 echo "manager tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]

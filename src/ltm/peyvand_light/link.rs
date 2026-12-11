@@ -1,13 +1,13 @@
 //! TUN ↔ UDP forwarding — performance-oriented hot path.
 //!
-//! Design goals (parity with the old Go light tunnel + main Khaymali habits):
+//! Design goals (parity with the old Go light tunnel + main Peyvand habits):
 //!   * 16 MiB UDP socket buffers so bursts are not silently dropped
 //!   * No per-packet heap allocation
 //!   * Peer address published once (Atomic) — no Mutex on the data path
 //!   * Non-blocking I/O with short parks instead of 1s read timeouts
 //!   * Header stamp is a flat memcpy + 2-byte tag (already cheap)
 
-use super::config::KmLightConfig;
+use super::config::PeyvandLightConfig;
 use super::frame::{Framer, HEADER_LEN};
 use super::tun::TunDevice;
 use anyhow::{Context, Result};
@@ -23,7 +23,7 @@ const MAX_PKT: usize = 2048;
 const SOCK_BUF: usize = 16 * 1024 * 1024;
 
 pub struct Link {
-    pub cfg: KmLightConfig,
+    pub cfg: PeyvandLightConfig,
     pub tun: TunDevice,
     pub fr: Framer,
     pub sock: UdpSocket,
@@ -34,16 +34,16 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn run(cfg: KmLightConfig) -> Result<()> {
+    pub fn run(cfg: PeyvandLightConfig) -> Result<()> {
         cfg.validate()?;
         if cfg.weak_secret() {
-            eprintln!("khaymali-light: WARNING shared key is shorter than 8 characters and can be recovered from a captured packet; run the setup again to generate a new one");
+            eprintln!("peyvand-light: WARNING shared key is shorter than 8 characters and can be recovered from a captured packet; run the setup again to generate a new one");
         }
         let fr = Framer::new(&cfg.secret);
         let tun = TunDevice::open(&cfg.tun_name)?;
         super::tun::bring_up(&cfg, &tun.name)?;
         eprintln!(
-            "khaymali-light {}: interface {} up ({}/{} mtu {} role {})",
+            "peyvand-light {}: interface {} up ({}/{} mtu {} role {})",
             env!("CARGO_PKG_VERSION"),
             tun.name,
             cfg.tun_ip,
@@ -92,21 +92,21 @@ impl Link {
 
         let l1 = Arc::clone(&link);
         thread::Builder::new()
-            .name("kmlight-tun2net".into())
+            .name("peyvand_light-tun2net".into())
             .spawn(move || {
                 if let Err(e) = tun_to_net(l1) {
                     eprintln!("tun→net: {e}");
                 }
                 // The TUN reader ending (interface deleted, read error) leaves a half-dead tunnel
                 // that still looks "running"; exit so systemd's Restart=always rebuilds it.
-                eprintln!("khaymali-light: TUN reader stopped, exiting for restart");
+                eprintln!("peyvand-light: TUN reader stopped, exiting for restart");
                 std::process::exit(1);
             })?;
 
         let l2 = Arc::clone(&link);
         if l2.cfg.role == "client" && l2.cfg.keepalive > 0 {
             thread::Builder::new()
-                .name("kmlight-ka".into())
+                .name("peyvand_light-ka".into())
                 .spawn(move || keepalive_loop(l2))?;
         }
 

@@ -72,7 +72,7 @@ impl EpochKeyRing {
     }
 
     pub fn from_secret(secret: &[u8]) -> Self {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(b"khaymali/sarab/kdf/v1")
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(b"peyvand/sarab/kdf/v1")
             .expect("hmac accepts any key");
         mac.update(secret);
         let out: [u8; 32] = mac.finalize().into_bytes().into();
@@ -86,7 +86,7 @@ impl EpochKeyRing {
     pub fn derive_token(&self, session_id: u64, direction: u8, epoch: u64) -> [u8; TOKEN_LEN] {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.master)
             .expect("hmac accepts 32-byte key");
-        mac.update(b"khaymali/sarab/epoch/v1");
+        mac.update(b"peyvand/sarab/epoch/v1");
         mac.update(&session_id.to_be_bytes());
         mac.update(&[direction]);
         mac.update(&epoch.to_be_bytes());
@@ -139,7 +139,7 @@ impl EpochKeyRing {
     pub fn derive_stream_key(&self, direction: u8, epoch: u64) -> [u8; 32] {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.master)
             .expect("hmac accepts 32-byte key");
-        mac.update(b"khaymali/sarab/stream/v1");
+        mac.update(b"peyvand/sarab/stream/v1");
         mac.update(&[direction]);
         mac.update(&epoch.to_be_bytes());
         mac.finalize().into_bytes().into()
@@ -322,7 +322,7 @@ fn sarab_xor_stream(key: &[u8; 32], nonce: &[u8; 8], buf: &mut [u8]) {
     let mut ctr = 0u32;
     while off < buf.len() {
         let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts 32-byte key");
-        m.update(b"khaymali/sarab/ks/v1");
+        m.update(b"peyvand/sarab/ks/v1");
         m.update(nonce);
         m.update(&ctr.to_be_bytes());
         let blk = m.finalize().into_bytes();
@@ -337,7 +337,7 @@ fn sarab_xor_stream(key: &[u8; 32], nonce: &[u8; 8], buf: &mut [u8]) {
 
 fn sarab_mac(key: &[u8; 32], cid: &[u8; 8], nonce: &[u8; 8], body_ct: &[u8]) -> [u8; 32] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts 32-byte key");
-    m.update(b"khaymali/sarab/mac/v1");
+    m.update(b"peyvand/sarab/mac/v1");
     m.update(cid);
     m.update(nonce);
     m.update(body_ct);

@@ -9,7 +9,7 @@
 //! Designed for zero alert spam:
 //!   * Confirmation hysteresis (2 consecutive ticks, or immediate escalation for high-confidence
 //!     international blackout / severe RST spikes).
-//!   * Per-regime cooldown (`KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS`, default 300s) with immediate
+//!   * Per-regime cooldown (`PEYVAND_CENSOR_ALERT_COOLDOWN_SECS`, default 300s) with immediate
 //!     delivery on genuine regime changes and recovery back to `Clean`.
 //!   * Closed-loop countermeasures: pushes live hints into `sbsx` and `TransportRegistry`
 //!     automatically while reporting the diagnosis + action taken to Telegram.
@@ -345,7 +345,7 @@ pub fn classify_filtering(ev: &CensorEvidence) -> CensorAssessment {
             "sbsx",
             SbsxProfile::HostileStealth,
             "فعال‌سازی SBS-X HostileStealth (پدینگ سنگین + Junk)، کاهش وزن TCP خام و تقویت WSS/SBS-X",
-            "از حامل sbsx:// یا wss:// با SNI معتبر استفاده کنید و در صورت تداوم KHAYMALI_PADDING=heavy را فعال کنید.",
+            "از حامل sbsx:// یا wss:// با SNI معتبر استفاده کنید و در صورت تداوم PEYVAND_PADDING=heavy را فعال کنید.",
         ),
         CensorRegime::SniTlsBlocking => (
             format!(
@@ -402,7 +402,7 @@ pub fn classify_filtering(ev: &CensorEvidence) -> CensorAssessment {
             "auto",
             SbsxProfile::WispBrutal,
             "پایش مسیر جایگزین و آماده‌سازی سوییچ نرم بدون قطع نشست‌های باز",
-            "در صورت تداوم پرش RTT، با /pool یا khaymali pathtest مسیر جایگزین را بررسی کنید.",
+            "در صورت تداوم پرش RTT، با /pool یا peyvand pathtest مسیر جایگزین را بررسی کنید.",
         ),
     };
 
@@ -478,7 +478,7 @@ pub fn apply_countermeasures(a: &CensorAssessment) {
 }
 
 fn alert_cooldown() -> Duration {
-    let secs = std::env::var("KHAYMALI_CENSOR_ALERT_COOLDOWN_SECS")
+    let secs = std::env::var("PEYVAND_CENSOR_ALERT_COOLDOWN_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(DEFAULT_ALERT_COOLDOWN_SECS)

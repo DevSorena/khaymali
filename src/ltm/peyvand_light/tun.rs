@@ -1,6 +1,6 @@
 //! Linux TUN (IFF_TUN | IFF_NO_PI).
 
-use super::config::KmLightConfig;
+use super::config::PeyvandLightConfig;
 use crate::sysrun;
 use anyhow::{bail, Context, Result};
 use std::fs::OpenOptions;
@@ -93,7 +93,7 @@ fn raise_sysctl(key: &str, target: u64) {
     }
 }
 
-pub fn bring_up(cfg: &KmLightConfig, dev: &str) -> Result<()> {
+pub fn bring_up(cfg: &PeyvandLightConfig, dev: &str) -> Result<()> {
     let _ = sysrun::run(&cmd(&["ip", "addr", "flush", "dev", dev]));
     let out = sysrun::run(&cmd(&[
         "ip", "addr", "add", &format!("{}/{}", cfg.tun_ip, cfg.prefix), "dev", dev,

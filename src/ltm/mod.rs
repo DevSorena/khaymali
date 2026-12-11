@@ -1,11 +1,11 @@
-//! Linux Tunnel Manager — classic kernel tunnels + Khaymali Light.
+//! Linux Tunnel Manager — classic kernel tunnels + Peyvand Light.
 //!
-//! Integrated into the main Khaymali binary:
-//!   khaymali tunnels              interactive menu
-//!   khaymali tunnels-restore      boot-time restore
-//!   khaymali tunnels-clean        remove temporary interfaces
-//!   khaymali tunnels-bench        auto benchmark (iperf3 / TCP fallback)
-//!   khaymali light                run Khaymali Light data plane
+//! Integrated into the main Peyvand binary:
+//!   peyvand tunnels              interactive menu
+//!   peyvand tunnels-restore      boot-time restore
+//!   peyvand tunnels-clean        remove temporary interfaces
+//!   peyvand tunnels-bench        auto benchmark (iperf3 / TCP fallback)
+//!   peyvand light                run Peyvand Light data plane
 //!
 //! Uses [`crate::sysrun`] for all kernel commands so dry-run / --plan works.
 
@@ -15,7 +15,7 @@ pub mod drivers;
 pub mod cleanup;
 pub mod persistence;
 pub mod menu;
-pub mod kmlight;
+pub mod peyvand_light;
 pub mod benchmark;
 pub mod qos;
 

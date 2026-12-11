@@ -95,7 +95,7 @@ impl DownlinkProfile {
 
 pub fn derive_split_token(noise_secret: &[u8], session_id: u64, epoch: u32) -> [u8; TOKEN_LEN] {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(noise_secret).expect("HMAC key");
-    mac.update(b"khaymali-phantom-split-v1");
+    mac.update(b"peyvand-phantom-split-v1");
     mac.update(&session_id.to_be_bytes());
     mac.update(&epoch.to_be_bytes());
     let out = mac.finalize().into_bytes();

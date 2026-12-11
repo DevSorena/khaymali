@@ -1,6 +1,6 @@
 //! Layer-3 GRE Carrier Wraps, Path MTU Keeper, `/30` Pair Allocator & Carrier Advisor.
 //!
-//! Ported from Khaymali's `carrier6.go`, `carrier.go`, `gre_mtu.go`, `gre_pair.go`, and
+//! Ported from Peyvand's `carrier6.go`, `carrier.go`, `gre_mtu.go`, `gre_pair.go`, and
 //! `carrieradvisor.go`.
 
 use anyhow::{bail, Context, Result};
@@ -13,7 +13,7 @@ use std::sync::Mutex;
 pub const MTU_DIRECT_GRE: u16 = 1380;
 pub const MTU_WSS_WRAP: u16 = 1360;
 pub const MTU_MIN_SAFE: u16 = 1280;
-pub const DEFAULT_MTU_FILE: &str = "/var/lib/khaymali/gre_mtu";
+pub const DEFAULT_MTU_FILE: &str = "/var/lib/peyvand/gre_mtu";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GreWrapKind {

@@ -1,4 +1,4 @@
-# Khaymali wire protocol (v1)
+# Peyvand wire protocol (v1)
 
 All integers are big-endian. This document describes version 0.2.
 
@@ -18,7 +18,7 @@ Noise transport messages carry at most 16384 plaintext bytes (+16 byte tag). Eac
 nonce counter starting at 0 (stateless transport state).
 
 ## 2. Entry ↔ Exit link: Noise_IK
-* Pattern `Noise_IK_25519_ChaChaPoly_BLAKE2s`, prologue `khaymali/link/1`.
+* Pattern `Noise_IK_25519_ChaChaPoly_BLAKE2s`, prologue `peyvand/link/1`.
 * The Entry (initiator) pins the Exit's static public key. The Exit (responder) accepts only initiators
   whose static public key is in its `--allow` list; otherwise it closes without replying.
 * After the handshake: `Link` carries application messages.
@@ -42,9 +42,9 @@ Idle timeout 120 s. IPv4 only. Fragmented SOCKS5 UDP datagrams are dropped.
 `0x01 + 4 bytes`, `0x04 + 16 bytes`, or `0x03 + len + name`, followed by a 2-byte port.
 
 ## 3. Bridge → Entry authentication
-Noise_IK with prologue `khaymali/bridge/1`; the Bridge is the initiator and pins the Entry's public key.
+Noise_IK with prologue `peyvand/bridge/1`; the Bridge is the initiator and pins the Entry's public key.
 The Entry accepts only keys in `--allow-bridge`. After the two handshake messages the Bridge sends one
-encrypted confirmation frame (`khaymali-bridge-ok`, nonce 0); this proves possession of the static key
+encrypted confirmation frame (`peyvand-bridge-ok`, nonce 0); this proves possession of the static key
 and defeats replay of a captured first message. The transport state is then discarded and the stream is
 spliced raw to the Exit; the Entry immediately starts the Entry↔Exit handshake over it.
 

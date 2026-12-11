@@ -150,7 +150,7 @@ pub struct ShabnamCodec {
 
 impl ShabnamCodec {
     pub fn from_secret(secret: &[u8]) -> Self {
-        let master = hmac_sha256(b"khaymali/shabnam/master/v1", &[secret]);
+        let master = hmac_sha256(b"peyvand/shabnam/master/v1", &[secret]);
         Self {
             master,
             seen: EpochReplayGuard::new(524_288),

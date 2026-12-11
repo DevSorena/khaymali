@@ -70,7 +70,7 @@ fn brain() -> &'static Mutex<Brain> {
             phantom: crate::phantom_split::PhantomSplit::new(),
             ghost: crate::ghost_tcp::DpiHopCalibrator::new(),
             mirage: crate::mirage_edge::MirageRegistry::new(),
-            siphon: crate::siphon::SiphonStriper::new("s.khaymali.invalid"),
+            siphon: crate::siphon::SiphonStriper::new("s.peyvand.invalid"),
             dropbox: crate::dropbox::DropBoxRegistry::new(),
             cusum: crate::cusum::CusumDetector::new(),
             canary: crate::cusum::ShadowCanary::new(),
@@ -857,7 +857,7 @@ pub fn apex_status_text(state_path: Option<&str>) -> String {
         init(Some(sp));
     }
     let now = crate::util::now_unix();
-    let mut o = String::from("=== Khaymali v0.41.0 Mirage Wave + Vanguard + Sentinel + Adaptive Omega ===\n");
+    let mut o = String::from("=== Peyvand v0.41.0 Mirage Wave + Vanguard + Sentinel + Adaptive Omega ===\n");
     if let Some(sp) = state_path {
         let saved = status_from_file(sp);
         if !saved.is_empty() {

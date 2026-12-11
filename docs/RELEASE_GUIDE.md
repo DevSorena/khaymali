@@ -1,6 +1,6 @@
 # Release Guide (`docs/RELEASE_GUIDE.md`)
 
-Khaymali is one public MIT repository: Rust source, CI and static-musl release workflows, hardened
+Peyvand is one public MIT repository: Rust source, CI and static-musl release workflows, hardened
 `systemd` units, a Grafana dashboard and loopback/netns stress and security suites.
 
 ## Before you push or tag
@@ -29,8 +29,8 @@ Khaymali is one public MIT repository: Rust source, CI and static-musl release w
    ```bash
    git tag v0.22.1 && git push --tags
    ```
-   `release.yml` builds static `x86_64` and `aarch64` musl tarballs (binary, `khaymali-manager`,
-   `khaymali-tui`, deploy files, test scripts), smoke-tests the amd64 binary, writes `.sha256` files and
+   `release.yml` builds static `x86_64` and `aarch64` musl tarballs (binary, `peyvand-manager`,
+   `peyvand-tui`, deploy files, test scripts), smoke-tests the amd64 binary, writes `.sha256` files and
    a GitHub build-provenance attestation.
 
 ## Installer trust model
@@ -38,15 +38,15 @@ Khaymali is one public MIT repository: Rust source, CI and static-musl release w
 `install.sh` verifies the archive SHA-256 (or builds from source with `--locked`). The menu and
 dashboard helpers come from the same verified archive; if one is missing they are fetched from the
 SAME ref as the binary (the pinned tag, `main` for `latest`), not blindly from `main`
-(`KHAYMALI_HELPERS_REF` overrides). Unknown installer options are rejected instead of ignored.
+(`PEYVAND_HELPERS_REF` overrides). Unknown installer options are rejected instead of ignored.
 
 ## Security hygiene
 
-* **Never** commit private keys (`KHAYMALI_KEY`), camouflage secrets (`KHAYMALI_CAMO_SECRET`), `.env`
+* **Never** commit private keys (`PEYVAND_KEY`), camouflage secrets (`PEYVAND_CAMO_SECRET`), `.env`
   files or `.model`/`.state` artifacts (blocked by `.gitignore`).
 * Verify downloads:
   ```bash
-  sha256sum -c khaymali-linux-amd64.tar.gz.sha256
-  gh attestation verify khaymali-linux-amd64.tar.gz -R DevSorena/khaymali
+  sha256sum -c peyvand-linux-amd64.tar.gz.sha256
+  gh attestation verify peyvand-linux-amd64.tar.gz -R DevSorena/peyvand
   ```
 * Run the server verification with a throwaway Telegram bot/chat, not the production alert bot.

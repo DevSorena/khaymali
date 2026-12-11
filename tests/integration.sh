@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end test on loopback. Needs: cargo-built binary, python3, curl, openssl.
-# Usage: tests/integration.sh [path/to/khaymali]
+# Usage: tests/integration.sh [path/to/peyvand]
 set -u
-B=${1:-$(dirname "$0")/../target/release/khaymali}
+B=${1:-$(dirname "$0")/../target/release/peyvand}
 B=$(readlink -f "$B")
 T=$(mktemp -d)
 cd "$T" || exit 1
@@ -60,8 +60,8 @@ dl() {
 }
 
 echo "== 1. direct mode, no camouflage"
-KHAYMALI_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private 2>exit1.log
-KHAYMALI_KEY=$ENSK bg "$B" entry --socks 127.0.0.1:1081 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool 4 --metrics 127.0.0.1:9091 2>entry1.log
+PEYVAND_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private 2>exit1.log
+PEYVAND_KEY=$ENSK bg "$B" entry --socks 127.0.0.1:1081 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool 4 --metrics 127.0.0.1:9091 2>entry1.log
 sleep 1.5
 SPEED=$(dl 1081); echo "  speed ~ $(awk -v s="${SPEED:-0}" 'BEGIN{printf "%d", s/1000000}') MB/s (loopback)"
 check "32MB download intact" "$([ "$(sha got.1081)" = "$(sha file.bin)" ] && echo yes || echo no)"
@@ -69,8 +69,8 @@ PIDS_OK=""; for i in $(seq 1 20); do timeout 20 curl -s --socks5-hostname 127.0.
 check "20 sequential small requests" "$([ ${#PIDS_OK} -eq 20 ] && echo yes || echo no)"
 check "refused target gives a SOCKS error (no hang)" "$(timeout 10 curl -s --socks5-hostname 127.0.0.1:1081 http://127.0.0.1:9/ -o /dev/null; [ $? -eq 97 ] && echo yes || echo no)"
 M=$(curl -s http://127.0.0.1:9091/metrics)
-check "metrics endpoint reports traffic" "$(echo "$M" | grep -q 'khaymali_streams_total [1-9]' && echo yes || echo no)"
-check "metrics report exit health" "$(echo "$M" | grep -q 'khaymali_exit_up{addr="127.0.0.1:4440"} 1' && echo yes || echo no)"
+check "metrics endpoint reports traffic" "$(echo "$M" | grep -q 'peyvand_streams_total [1-9]' && echo yes || echo no)"
+check "metrics report exit health" "$(echo "$M" | grep -q 'peyvand_exit_up{addr="127.0.0.1:4440"} 1' && echo yes || echo no)"
 
 echo "== 2. UDP ASSOCIATE through the tunnel"
 cat > udptest.py <<'PY'
@@ -88,10 +88,10 @@ PY
 check "UDP datagram echoed via Entry->Exit" "$(timeout 15 python3 udptest.py 2>/dev/null | grep -q udp-ok && echo yes || echo no)"
 
 echo "== 3. bridge mode + camouflage + decoy fallback + authenticated bridge"
-KHAYMALI_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4443 --allow "$ENPK" --allow-private --camo-secret "$CAMO" --camo-fallback 127.0.0.1:8443 2>exit2.log
-KHAYMALI_KEY=$ENSK bg "$B" entry --socks 127.0.0.1:1082 --exit-pub "$EXPK" --bridge-listen 127.0.0.1:4444 --allow-bridge "$BRPK" --pool 4 2>entry2.log
+PEYVAND_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4443 --allow "$ENPK" --allow-private --camo-secret "$CAMO" --camo-fallback 127.0.0.1:8443 2>exit2.log
+PEYVAND_KEY=$ENSK bg "$B" entry --socks 127.0.0.1:1082 --exit-pub "$EXPK" --bridge-listen 127.0.0.1:4444 --allow-bridge "$BRPK" --pool 4 2>entry2.log
 sleep 0.5
-KHAYMALI_KEY=$BRSK bg "$B" bridge --entry 127.0.0.1:4444 --entry-pub "$ENPK" --exit 127.0.0.1:4443 --camo-secret "$CAMO" --camo-sni decoy.test --pool 4 2>bridge2.log
+PEYVAND_KEY=$BRSK bg "$B" bridge --entry 127.0.0.1:4444 --entry-pub "$ENPK" --exit 127.0.0.1:4443 --camo-secret "$CAMO" --camo-sni decoy.test --pool 4 2>bridge2.log
 # wait until the bridge has really connected (a fixed sleep made this step fail on slow or impaired paths)
 for _w in $(seq 1 120); do
   timeout 10 curl -s -m 8 --socks5-hostname 127.0.0.1:1082 http://127.0.0.1:8000/index.html 2>/dev/null | grep -q DECOY-SITE && break
@@ -107,9 +107,9 @@ check "active probe (plain TLS client) sees the real decoy site" "$(timeout 10 c
 D1=$(timeout 10 curl -s http://127.0.0.1:8443/ -o /dev/null -w '%{http_code}/%{size_download}')
 D2=$(timeout 10 curl -s http://127.0.0.1:4443/ -o /dev/null -w '%{http_code}/%{size_download}')
 check "plain-HTTP probe: same HTTP outcome as the decoy itself ($D1 vs $D2), no tunnel" "$([ "$D1" = "$D2" ] && echo yes || echo no)"
-KHAYMALI_KEY=$EVSK timeout 6 "$B" bridge --entry 127.0.0.1:4444 --entry-pub "$ENPK" --exit 127.0.0.1:4443 --camo-secret "$CAMO" --camo-sni decoy.test --pool 1 2>evil.log >/dev/null
+PEYVAND_KEY=$EVSK timeout 6 "$B" bridge --entry 127.0.0.1:4444 --entry-pub "$ENPK" --exit 127.0.0.1:4443 --camo-secret "$CAMO" --camo-sni decoy.test --pool 1 2>evil.log >/dev/null
 check "bridge with a non-allowlisted key is rejected by Entry" "$(grep -q 'not in allowlist' entry2.log && echo yes || echo no)"
-KHAYMALI_KEY=$EVSK timeout 4 "$B" entry --socks 127.0.0.1:1099 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool 1 2>evil2.log >/dev/null
+PEYVAND_KEY=$EVSK timeout 4 "$B" entry --socks 127.0.0.1:1099 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool 1 2>evil2.log >/dev/null
 check "entry with a non-allowlisted key is rejected by Exit" "$(grep -q 'not in allowlist' exit1.log && echo yes || echo no)"
 check "authenticated clients are counted, probes counted separately (exit log shows no tunnel for probes)" "$(! grep -q 'bad request type' exit2.log && echo yes || echo no)"
 
@@ -127,16 +127,16 @@ try:
 finally:
     srv.kill()
 PY
-if [ -f /tmp/khaymali-hello.bin ]; then
-  check "OpenSSL answers our ClientHello with a ServerHello (not an alert)" "$(timeout 15 python3 hello_check.py /tmp/khaymali-hello.bin 2>/dev/null | grep -q server-hello && echo yes || echo no)"
+if [ -f /tmp/peyvand-hello.bin ]; then
+  check "OpenSSL answers our ClientHello with a ServerHello (not an alert)" "$(timeout 15 python3 hello_check.py /tmp/peyvand-hello.bin 2>/dev/null | grep -q server-hello && echo yes || echo no)"
 else
-  echo "  SKIP: run 'cargo test -- --ignored dump_hello' first to create /tmp/khaymali-hello.bin"
+  echo "  SKIP: run 'cargo test -- --ignored dump_hello' first to create /tmp/peyvand-hello.bin"
 fi
 
 echo "== 5. multi-exit failover"
-KHAYMALI_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4451 --allow "$ENPK" --allow-private 2>exit3.log
-KHAYMALI_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4452 --allow "$ENPK" --allow-private 2>exit4.log; P2=$LASTPID
-KHAYMALI_KEY=$ENSK bg "$B" entry --socks 127.0.0.1:1083 --exit-pub "$EXPK" --exit 127.0.0.1:4451 --exit 127.0.0.1:4452 --pool 4 --max-age 5 2>entry3.log
+PEYVAND_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4451 --allow "$ENPK" --allow-private 2>exit3.log
+PEYVAND_KEY=$EXSK bg "$B" exit --listen 127.0.0.1:4452 --allow "$ENPK" --allow-private 2>exit4.log; P2=$LASTPID
+PEYVAND_KEY=$ENSK bg "$B" entry --socks 127.0.0.1:1083 --exit-pub "$EXPK" --exit 127.0.0.1:4451 --exit 127.0.0.1:4452 --pool 4 --max-age 5 2>entry3.log
 sleep 2
 kill "$P2" 2>/dev/null; sleep 7
 OKS=""; for i in $(seq 1 10); do timeout 20 curl -s --socks5-hostname 127.0.0.1:1083 http://127.0.0.1:8000/index.html | grep -q DECOY-SITE && OKS="$OKS."; done

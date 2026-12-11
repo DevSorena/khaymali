@@ -1,19 +1,19 @@
 //! Live Carrier Swap Coordinator & Transactional Unit Switcher (`src/carrier_swap.rs`).
 //!
-//! Full Rust port of Khaymali's `carrier_swap.go` and `engineSwitchTx`:
+//! Full Rust port of Peyvand's `carrier_swap.go` and `engineSwitchTx`:
 //!   * `CarrierChoice` parser supporting `frp:<tcp|kcp|quic|websocket>`,
 //!     `backhaul:<tcp|tcpmux|ws|wss|wsmux|wssmux|udp>`, `gre-backhaul:<...>`,
-//!     and native `khaymali:<ws|wss|ssh|spoof|udp|tcp>`.
+//!     and native `peyvand:<ws|wss|ssh|spoof|udp|tcp>`.
 //!   * `UnitSwitchTx`: atomic config-file backup + systemd unit switch with complete
 //!     rollback of modified files and previously-active units on any failure.
 //!   * `SwapCoordinator` 4-phase state machine (`foreign` -> `local` -> `verify` -> automatic
 //!     `revert` on both sides when verification fails), plus `manual` bundle mode (`hsh1_`/`bh1_`/`gh1_`).
 //!   * `ForeignSwapAgent` HTTP server implementing `/api/peer/swap-carrier` and
-//!     `/api/peer/swap-status` signed with Khaymali HMAC-SHA256 headers.
+//!     `/api/peer/swap-status` signed with Peyvand HMAC-SHA256 headers.
 
 use crate::cluster_mesh::{
     make_signed_headers, read_http_request, signed_http_request, write_http_response,
-    KhaymaliMeshVerifier,
+    PeyvandMeshVerifier,
 };
 use crate::hjson::{self, Json};
 use crate::setup_bundle;
@@ -38,7 +38,7 @@ pub const FRP_PROTOCOLS: &[&str] = &[
     "frp-stealth-tls",
 ];
 pub const BACKHAUL_TRANSPORTS: &[&str] = &["tcp", "tcpmux", "ws", "wss", "wsmux", "wssmux", "udp"];
-pub const KHAYMALI_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "sbsx", "tcp"];
+pub const PEYVAND_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "sbsx", "tcp"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CarrierChoice {
@@ -60,7 +60,7 @@ impl CarrierChoice {
             "frp" => format!("GRE + FRP ({})", self.transport),
             "gre-backhaul" => format!("Backhaul over GRE ({})", self.transport),
             "backhaul" => format!("Backhaul ({})", self.transport),
-            "khaymali" => format!("Khaymali Native ({})", self.transport),
+            "peyvand" => format!("Peyvand Native ({})", self.transport),
             _ => self.id(),
         }
     }
@@ -90,18 +90,18 @@ impl CarrierChoice {
                 }
                 t.to_string()
             }
-            "khaymali" => {
+            "peyvand" => {
                 let t = if tr_raw.is_empty() { "wss" } else { tr_raw };
-                if !KHAYMALI_TRANSPORTS.contains(&t) {
+                if !PEYVAND_TRANSPORTS.contains(&t) {
                     bail!(
-                        "unknown Khaymali transport '{t}' (expected {})",
-                        KHAYMALI_TRANSPORTS.join(", ")
+                        "unknown Peyvand transport '{t}' (expected {})",
+                        PEYVAND_TRANSPORTS.join(", ")
                     );
                 }
                 t.to_string()
             }
             other => bail!(
-                "unknown carrier engine '{other}' (expected frp:<t>, backhaul:<t>, gre-backhaul:<t>, or khaymali:<t>)"
+                "unknown carrier engine '{other}' (expected frp:<t>, backhaul:<t>, gre-backhaul:<t>, or peyvand:<t>)"
             ),
         };
         Ok(Self {
@@ -116,9 +116,9 @@ impl CarrierChoice {
             ("frp", false) => "frpc".into(),
             ("backhaul" | "gre-backhaul", true) => "backhaul-server".into(),
             ("backhaul" | "gre-backhaul", false) => "backhaul-client".into(),
-            ("khaymali", true) => "khaymali-entry".into(),
-            ("khaymali", false) => "khaymali-exit".into(),
-            _ => "khaymali-entry".into(),
+            ("peyvand", true) => "peyvand-entry".into(),
+            ("peyvand", false) => "peyvand-exit".into(),
+            _ => "peyvand-entry".into(),
         }
     }
 }
@@ -126,7 +126,7 @@ impl CarrierChoice {
 pub fn is_main_unit(svc: &str) -> bool {
     matches!(
         svc,
-        "frps" | "frpc" | "backhaul-server" | "backhaul-client" | "khaymali-entry" | "khaymali-exit"
+        "frps" | "frpc" | "backhaul-server" | "backhaul-client" | "peyvand-entry" | "peyvand-exit"
     )
 }
 
@@ -139,7 +139,7 @@ pub fn peer_unit_for(id: u32, choice: &CarrierChoice, is_iran: bool) -> String {
         ("frp", false) => format!("frpc-{id}"),
         ("backhaul" | "gre-backhaul", true) => format!("backhaul-server-{id}"),
         ("backhaul" | "gre-backhaul", false) => format!("backhaul-client-{id}"),
-        _ => format!("khaymali-peer-{id}"),
+        _ => format!("peyvand-peer-{id}"),
     }
 }
 
@@ -147,7 +147,7 @@ pub fn peer_unit_for(id: u32, choice: &CarrierChoice, is_iran: bool) -> String {
 // Transactional Config + Systemd Unit Switcher (`UnitSwitchTx`)
 // ============================================================================
 
-/// Atomic file + systemd transaction mirroring Khaymali's `engineSwitchTx`.
+/// Atomic file + systemd transaction mirroring Peyvand's `engineSwitchTx`.
 /// Backs up overwritten files and records which services were previously active,
 /// restoring both on [`UnitSwitchTx::rollback`].
 pub struct UnitSwitchTx {
@@ -263,7 +263,7 @@ pub struct SwapTunnel {
 }
 
 impl SwapTunnel {
-    /// Generates the Khaymali manual foreign setup bundle (`hsh1_`, `bh1_`, or `gh1_`) for `to`.
+    /// Generates the Peyvand manual foreign setup bundle (`hsh1_`, `bh1_`, or `gh1_`) for `to`.
     pub fn manual_bundle(&self, to: &CarrierChoice) -> String {
         if self.token.is_empty() || self.local_pub.is_empty() || self.ctrl_port == 0 {
             return String::new();
@@ -454,7 +454,7 @@ pub type ForeignApplyFn = Arc<dyn Fn(&CarrierChoice, &PeerSwapRequest) -> Result
 pub struct ForeignSwapAgent {
     pub secret: String,
     pub state: Mutex<ForeignSwapState>,
-    pub verifier: KhaymaliMeshVerifier,
+    pub verifier: PeyvandMeshVerifier,
     pub apply_fn: ForeignApplyFn,
 }
 
@@ -463,7 +463,7 @@ impl ForeignSwapAgent {
         Arc::new(Self {
             secret,
             state: Mutex::new(ForeignSwapState::default()),
-            verifier: KhaymaliMeshVerifier::new(),
+            verifier: PeyvandMeshVerifier::new(),
             apply_fn,
         })
     }
@@ -676,7 +676,7 @@ impl Default for SwapOptions {
     }
 }
 
-/// Runs the full 4-phase Khaymali live carrier swap:
+/// Runs the full 4-phase Peyvand live carrier swap:
 /// 1. Tell foreign server via signed Peer Link (`/api/peer/swap-carrier`)
 /// 2. Switch local (Iran) server carrier via `local_switch`
 /// 3. Poll `verify_linked` (and foreign `/api/peer/swap-status`) until connected or timed out
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn unit_switch_tx_rolls_back_files_cleanly() {
-        let dir = std::env::temp_dir().join(format!("khaymali-tx-{}", now_unix()));
+        let dir = std::env::temp_dir().join(format!("peyvand-tx-{}", now_unix()));
         let _ = std::fs::create_dir_all(&dir);
         let existing = dir.join("frps.toml");
         let created = dir.join("backhaul.toml");

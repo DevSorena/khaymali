@@ -9,7 +9,7 @@ pub struct Protocol {
 }
 
 pub const PROTOCOLS: &[Protocol] = &[
-    Protocol { id: "kmlight", name: "Khaymali Light", layer: "L3", port: Some(2096) },
+    Protocol { id: "peyvand_light", name: "Peyvand Light", layer: "L3", port: Some(2096) },
     Protocol { id: "ipip", name: "IPIP", layer: "L3", port: None },
     Protocol { id: "gre", name: "GRE", layer: "L3", port: None },
     Protocol { id: "gretap", name: "GRETAP", layer: "L2", port: None },

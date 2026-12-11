@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline self-test of the test/stress TOOLING itself (no khaymali binary, no root, no network):
+# Offline self-test of the test/stress TOOLING itself (no peyvand binary, no root, no network):
 #   - scripts/stress_live_300.sh against a local SOCKS5 + HTTP origin
 #   - tests/harsh_proxy.py: transparent forwarding, added delay, early-RST mode
 #   - scripts/ab_compare.py and scripts/check_baseline_regression.py gates
@@ -22,7 +22,7 @@ sleep 1
 WANT=$(sha256sum "$T/www/payload.bin" | cut -d' ' -f1)
 
 echo "== stress_live_300.sh against local SOCKS5 + origin"
-KHAYMALI_STEPS="10 25" bash "$ROOT/scripts/stress_live_300.sh" "127.0.0.1:$SP" "http://127.0.0.1:$HP/payload.bin" 300 --json >"$T/live.json" 2>"$T/live.err"; RC=$?
+PEYVAND_STEPS="10 25" bash "$ROOT/scripts/stress_live_300.sh" "127.0.0.1:$SP" "http://127.0.0.1:$HP/payload.bin" 300 --json >"$T/live.json" 2>"$T/live.err"; RC=$?
 check "load generator exits 0 when everything succeeds" "$([ $RC -eq 0 ] && echo yes || echo no)"
 check "JSON: step 10 and 25 present, 100% ok" "$(python3 -I - "$T/live.json" <<'PY'
 import json,sys
@@ -32,7 +32,7 @@ PY
 )"
 bash "$ROOT/scripts/stress_live_300.sh" "10.1.2.3:1080" "http://127.0.0.1:$HP/payload.bin" 10 >/dev/null 2>&1
 check "load generator refuses a non-loopback SOCKS target" "$([ $? -eq 2 ] && echo yes || echo no)"
-KHAYMALI_STEPS="7" bash "$ROOT/scripts/stress_live_300.sh" "127.0.0.1:$SP" "http://127.0.0.1:$HP/payload.bin" 300 >/dev/null 2>&1
+PEYVAND_STEPS="7" bash "$ROOT/scripts/stress_live_300.sh" "127.0.0.1:$SP" "http://127.0.0.1:$HP/payload.bin" 300 >/dev/null 2>&1
 check "load generator rejects an unsupported step list" "$([ $? -ne 0 ] && echo yes || echo no)"
 
 echo "== harsh_proxy.py"

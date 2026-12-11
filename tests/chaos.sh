@@ -4,15 +4,15 @@
 #   2. Exit killed (blackout)              -> condition blackout, clients fail FAST (not a 20 s hang)
 #   3. Exit restarted                      -> condition recovering/normal, traffic flows again, recovery counted
 #   4. adapt.status on the control socket works, --no-adapt keeps the system inert
-# Usage: bash tests/chaos.sh [path/to/khaymali]
+# Usage: bash tests/chaos.sh [path/to/peyvand]
 set -u
-B="$(readlink -f "${1:-$(dirname "$0")/../target/release/khaymali}")"
+B="$(readlink -f "${1:-$(dirname "$0")/../target/release/peyvand}")"
 T=$(mktemp -d); cd "$T"
 PASS=0; FAIL=0; PIDS=""
 check() { if [ "$2" = yes ]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1"; FAIL=$((FAIL+1)); fi; }
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }
 trap cleanup EXIT
-metric() { curl -s --max-time 3 "http://127.0.0.1:$1/metrics" | awk -v k="khaymali_$2" '$1==k{print $2}'; }
+metric() { curl -s --max-time 3 "http://127.0.0.1:$1/metrics" | awk -v k="peyvand_$2" '$1==k{print $2}'; }
 get() { timeout 25 curl -s --max-time 20 --socks5-hostname 127.0.0.1:$1 http://127.0.0.1:8000/index.html | grep -q CHAOS-OK && echo yes || echo no; }
 
 mkdir www; echo CHAOS-OK > www/index.html
@@ -20,9 +20,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory www >/dev/null 2>&1 & P
 EX=$("$B" keygen); EXPK=$(echo "$EX" | awk '/public/{print $2}'); EXSK=$(echo "$EX" | awk '/private/{print $2}')
 EN=$("$B" keygen); ENPK=$(echo "$EN" | awk '/public/{print $2}'); ENSK=$(echo "$EN" | awk '/private/{print $2}')
 sleep 1
-start_exit() { KHAYMALI_KEY=$EXSK "$B" exit --listen 127.0.0.1:4470 --allow "$ENPK" --allow-private >/dev/null 2>exit.log & EXIT_PID=$!; PIDS="$PIDS $EXIT_PID"; }   # tracked: cleanup must kill every exit it started (it used to leak one on port 4470)
+start_exit() { PEYVAND_KEY=$EXSK "$B" exit --listen 127.0.0.1:4470 --allow "$ENPK" --allow-private >/dev/null 2>exit.log & EXIT_PID=$!; PIDS="$PIDS $EXIT_PID"; }   # tracked: cleanup must kill every exit it started (it used to leak one on port 4470)
 start_exit
-KHAYMALI_KEY=$ENSK "$B" entry --socks 127.0.0.1:1090 --exit-pub "$EXPK" --exit 127.0.0.1:4470 --pool 4 \
+PEYVAND_KEY=$ENSK "$B" entry --socks 127.0.0.1:1090 --exit-pub "$EXPK" --exit 127.0.0.1:4470 --pool 4 \
   --metrics 127.0.0.1:9190 --control "$T/entry.sock" --adapt-state "$T/adapt.state" 2>entry.log & PIDS="$PIDS $!"
 sleep 3
 
@@ -64,7 +64,7 @@ PY
 )
   check "adapt.status answers with condition+tuning" "$(echo "$ST" | grep -q '"condition"' && echo "$ST" | grep -q '"tuning"' && echo yes || echo no)"
 fi
-KHAYMALI_KEY=$ENSK "$B" entry --socks 127.0.0.1:1091 --exit-pub "$EXPK" --exit 127.0.0.1:4470 --pool 4 --no-adapt \
+PEYVAND_KEY=$ENSK "$B" entry --socks 127.0.0.1:1091 --exit-pub "$EXPK" --exit 127.0.0.1:4470 --pool 4 --no-adapt \
   --metrics 127.0.0.1:9191 2>noadapt.log & PIDS="$PIDS $!"
 sleep 3
 check "--no-adapt: traffic works" "$(get 1091)"

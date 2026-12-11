@@ -396,7 +396,7 @@ pub struct BadsabaCodec {
 
 impl BadsabaCodec {
     pub fn from_secret(secret: &[u8]) -> Self {
-        Self { master: hmac(b"khaymali/badsaba/master/v1", &[secret]), seen: EpochReplayGuard::new(262_144) }
+        Self { master: hmac(b"peyvand/badsaba/master/v1", &[secret]), seen: EpochReplayGuard::new(262_144) }
     }
 
     pub fn epoch_of(unix_secs: u64) -> u64 {
@@ -404,13 +404,13 @@ impl BadsabaCodec {
     }
 
     fn key(&self, dir: u8, epoch: u64) -> [u8; 32] {
-        hmac(&self.master, &[b"khaymali/badsaba/key/v1", &[dir], &epoch.to_be_bytes()])
+        hmac(&self.master, &[b"peyvand/badsaba/key/v1", &[dir], &epoch.to_be_bytes()])
     }
 
     fn xor(key: &[u8; 32], nonce: &[u8], buf: &mut [u8]) {
         let mut ctr = 0u32;
         for chunk in buf.chunks_mut(32) {
-            let blk = hmac(key, &[b"khaymali/badsaba/ks/v1", nonce, &ctr.to_be_bytes()]);
+            let blk = hmac(key, &[b"peyvand/badsaba/ks/v1", nonce, &ctr.to_be_bytes()]);
             for (b, k) in chunk.iter_mut().zip(blk.iter()) {
                 *b ^= *k;
             }
@@ -424,7 +424,7 @@ impl BadsabaCodec {
         let nonce = rand_bytes::<NONCE_LEN>();
         let mut body = plain.to_vec();
         Self::xor(&key, &nonce, &mut body);
-        let tag = hmac(&key, &[b"khaymali/badsaba/mac/v1", &nonce, &body]);
+        let tag = hmac(&key, &[b"peyvand/badsaba/mac/v1", &nonce, &body]);
         let mut out = Vec::with_capacity(NONCE_LEN + body.len() + TAG_LEN);
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&body);
@@ -449,7 +449,7 @@ impl BadsabaCodec {
         let cur = Self::epoch_of(unix_secs);
         for ep in [cur, cur.saturating_sub(1), cur.saturating_add(1)] {
             let key = self.key(dir, ep);
-            let exp = hmac(&key, &[b"khaymali/badsaba/mac/v1", nonce, body]);
+            let exp = hmac(&key, &[b"peyvand/badsaba/mac/v1", nonce, body]);
             if ct_eq(tag, &exp[..TAG_LEN]) {
                 if check_replay {
                     self.seen.insert(cur, ep, nonce_arr);

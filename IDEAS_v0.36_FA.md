@@ -1,4 +1,4 @@
-# معماری هسته تطبیقی اوج — Khaymali v0.36.0 (Adaptive Apex)
+# معماری هسته تطبیقی اوج — Peyvand v0.36.0 (Adaptive Apex)
 
 نسخه `v0.36.0` هسته **خیمالی** را از یک تونل‌ساز تطبیقی (Adaptive Core در v0.35) به یک سیستم **مقاوم در برابر DPI مبتنی بر یادگیری ماشین، اینترنت طبقاتی/Allowlist و قطعی‌های بین‌الملل** ارتقا می‌دهد. تمامی ۱۱ ماژول جدید بدون افزودن هیچ وابستگی جدیدی به `Cargo.toml` پیاده‌سازی و در `src/brain.rs` (فایل اتمیک `.brain`) یکپارچه شده‌اند.
 
@@ -47,15 +47,15 @@
 
 ```bash
 # نمایش داشبورد کامل هسته Adaptive Apex
-khaymali apex
+peyvand apex
 
 # مدیریت استخر DNS Striping (Siphon)
-khaymali siphon status
-khaymali siphon zone s.example.org
-khaymali siphon add 10.20.0.1:53 HTTPS 2
+peyvand siphon status
+peyvand siphon zone s.example.org
+peyvand siphon add 10.20.0.1:53 HTTPS 2
 
 # بررسی برنامه دیسینک Ghost-TCP برای یک رنج IP
-khaymali ghost-plan 203.0.0.0/16
+peyvand ghost-plan 203.0.0.0/16
 
 # تست و بیلد روی سرور دارای Rust toolchain
 cargo test --lib

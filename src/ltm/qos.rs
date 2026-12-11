@@ -45,7 +45,7 @@ pub fn valid_rate(r: &str) -> bool {
 
 /// Host-wide kernel tuning suitable for tunnels (BBR + fq + large buffers).
 pub fn apply_host_perf() -> Result<usize> {
-    let n = PerfConfig::default().apply("/etc/sysctl.d/99-khaymali.conf")?;
+    let n = PerfConfig::default().apply("/etc/sysctl.d/99-peyvand.conf")?;
     println!("[+] Applied {n} sysctl tunables (BBR, fq, 16MiB buffers, ip_forward).");
     Ok(n)
 }
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn dev_and_rate_validation() {
-        assert!(valid_dev("gre_0") && valid_dev("kmlight0") && valid_dev("wg-1.x"));
+        assert!(valid_dev("gre_0") && valid_dev("peyvand_light0") && valid_dev("wg-1.x"));
         assert!(!valid_dev("") && !valid_dev("-oops") && !valid_dev("a b") && !valid_dev("sixteen_chars_xx"));
         assert!(valid_rate("50mbit") && valid_rate("2.5mbit") && valid_rate("1gbit"));
         assert!(!valid_rate("") && !valid_rate("-1mbit") && !valid_rate("fast") && !valid_rate("10 mbit"));

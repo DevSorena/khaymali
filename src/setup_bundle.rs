@@ -1,6 +1,6 @@
-//! Khaymali Setup Bundles (`hsh1_`, `bh1_`, `gh1_`), Port Specs & UFW/TOML Helpers (`src/setup_bundle.rs`).
+//! Peyvand Setup Bundles (`hsh1_`, `bh1_`, `gh1_`), Port Specs & UFW/TOML Helpers (`src/setup_bundle.rs`).
 //!
-//! Full Rust port of Khaymali's `setup_bundle.go` and `setup_ports.go`:
+//! Full Rust port of Peyvand's `setup_bundle.go` and `setup_ports.go`:
 //!   * `hsh1_<IRAN_PUB>_<FRP_PORT>_<IRAN_GRE>_<FOREIGN_GRE>_<TOKEN>[_<PORTS>][_fou<P1>-<P2>][_tr-<TR>]`
 //!   * `bh1_<IRAN_PUB>_<BH_PORT>_<TRANSPORT>[+udp<PORT>]_<TOKEN>[_<PORTS>]`
 //!   * `gh1_<IRAN_PUB>_<BH_PORT>_<IRAN_GRE>_<FOREIGN_GRE>_<TRANSPORT>[+udp<PORT>]_<TOKEN>[_<PORTS>]`
@@ -71,7 +71,7 @@ pub fn split_bundle_transport(t: &str) -> (String, bool, u16) {
     }
 }
 
-/// Builds a Khaymali GRE+FRP setup bundle (`hsh1_...`).
+/// Builds a Peyvand GRE+FRP setup bundle (`hsh1_...`).
 #[allow(clippy::too_many_arguments)]
 pub fn make_frp_bundle(
     iran_pub: &str,
@@ -142,7 +142,7 @@ pub fn make_gre_backhaul_bundle(
     s
 }
 
-/// Parses any Khaymali bundle (`hsh1_...`, `bh1_...`, or `gh1_...`).
+/// Parses any Peyvand bundle (`hsh1_...`, `bh1_...`, or `gh1_...`).
 pub fn parse_bundle(s: &str) -> Result<SetupBundle> {
     let t = s.trim();
     if t.starts_with(BUNDLE_PREFIX_BACKHAUL) {
@@ -373,7 +373,7 @@ pub fn parse_numeric_ports(spec: &str) -> Vec<u16> {
 }
 
 // ============================================================================
-// frpc.toml `[[proxies]]` Rewriter (Khaymali `rewriteTomlPorts`)
+// frpc.toml `[[proxies]]` Rewriter (Peyvand `rewriteTomlPorts`)
 // ============================================================================
 
 #[derive(Clone, Debug, Default)]

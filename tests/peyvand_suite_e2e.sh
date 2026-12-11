@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-BIN="${1:-target/release/khaymali}"
-[[ -x "$BIN" ]] || { echo "usage: $0 <path-to-khaymali-binary>"; exit 2; }
+BIN="${1:-target/release/peyvand}"
+[[ -x "$BIN" ]] || { echo "usage: $0 <path-to-peyvand-binary>"; exit 2; }
 
 echo "[1/5] Checking registered carriers..."
 "$BIN" transports | grep -q "wss"
@@ -22,7 +22,7 @@ BUNDLE=$(echo "$OUT" | grep "^SPOOF1:" | head -n1)
 "$BIN" spoof parse "$BUNDLE" | grep -q "ip=198.51.100.1"
 
 echo "[4/5] Checking Iran-to-Iran Hub Mesh NAT rule generation..."
-"$BIN" mesh hub-fwd --port 443 --proto both --peer-hub 198.51.100.9 | grep -q "KHAYMALI-HUBFWD"
+"$BIN" mesh hub-fwd --port 443 --proto both --peer-hub 198.51.100.9 | grep -q "PEYVAND-HUBFWD"
 
 echo "[5/5] Checking live WS + WSS Exit <-> Entry tunnel..."
 SEC=$("$BIN" secret)
@@ -55,4 +55,4 @@ sleep 1.2
 "$BIN" dial status --control "$TMP/entry.sock" | grep -q '"mode":"auto"'
 "$BIN" carrier swap "ws://127.0.0.1:28080" --control "$TMP/entry.sock" | grep -q '"ok":true'
 
-echo "ALL KHAYMALI SUITE E2E CHECKS PASSED!"
+echo "ALL PEYVAND SUITE E2E CHECKS PASSED!"

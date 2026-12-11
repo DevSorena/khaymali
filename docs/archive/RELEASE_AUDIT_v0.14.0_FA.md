@@ -1,4 +1,4 @@
-# گزارش ممیزی Khaymali v0.14.0
+# گزارش ممیزی Peyvand v0.14.0
 
 ## تغییرات تکمیل‌شده در سورس
 
@@ -7,7 +7,7 @@
    - Platt scaling با حداقل ۳۰ نمونه برچسب‌خورده و حداقل ۵ نمونه از هر کلاس اضافه شد.
    - تا قبل از fit موفق، احتمال پیش‌بینی‌شده `None` است؛ بنابراین امتیاز heuristic به‌عنوان احتمال معرفی نمی‌شود.
    - Brier Score، Log Loss و ECE روی Holdout مستقل محاسبه می‌شوند.
-   - دستور `khaymali calibrate-risk TRAIN.tsv HOLDOUT.tsv OUTPUT.model` فرایند آموزش و ارزیابی را در اختیار اپراتور می‌گذارد.
+   - دستور `peyvand calibrate-risk TRAIN.tsv HOLDOUT.tsv OUTPUT.model` فرایند آموزش و ارزیابی را در اختیار اپراتور می‌گذارد.
 
 2. **Digital Twin**
    - شبیه‌ساز صف/لینک با ظرفیت لینک، اندازه بسته، ظرفیت صف، تأخیر پایه، loss تصادفی seeded، jitter و outage اضافه شد.
@@ -30,18 +30,18 @@
    - loader اندازه، ابعاد، وزن‌ها، شمارنده‌ها، مرتب‌بودن vocabulary و قفل‌بودن کلاس Unrelated را بررسی می‌کند.
    - ذخیره‌سازی atomic و با mode `0600` در Unix انجام می‌شود.
    - یادگیری پس از تأیید سلامت ابتدا در مدل Candidate جداگانه انجام می‌شود؛ مدل فعال تا عبور از Holdout تغییر نمی‌کند.
-   - `KHAYMALI_NLP_MODEL_PATH` برای load مدل فعال و `KHAYMALI_NLP_CANDIDATE_PATH` برای ذخیره Candidate استفاده می‌شود.
-   - دستور `khaymali promote-nlp-candidate HOLDOUT.tsv` فقط در صورت بهبود accuracy و عدم افزایش نامجاز false positive مدل را ارتقا می‌دهد.
+   - `PEYVAND_NLP_MODEL_PATH` برای load مدل فعال و `PEYVAND_NLP_CANDIDATE_PATH` برای ذخیره Candidate استفاده می‌شود.
+   - دستور `peyvand promote-nlp-candidate HOLDOUT.tsv` فقط در صورت بهبود accuracy و عدم افزایش نامجاز false positive مدل را ارتقا می‌دهد.
    - نسخه قبلی قبل از ارتقا backup می‌شود و `kani.rollback` امکان بازگشت را فراهم می‌کند.
    - اگر persistence پس از آموزش شکست بخورد، مدل در حافظه به snapshot قبل از آموزش برمی‌گردد.
    - Reset نیز تلاش می‌کند baseline را در artifact ذخیره کند.
-   - با `kani.reload` مدل در Runtime فعلی بدون restart بارگذاری مجدد می‌شود؛ بارگذاری از مسیر تنظیم‌شده در `KHAYMALI_NLP_MODEL_PATH` انجام می‌شود.
+   - با `kani.reload` مدل در Runtime فعلی بدون restart بارگذاری مجدد می‌شود؛ بارگذاری از مسیر تنظیم‌شده در `PEYVAND_NLP_MODEL_PATH` انجام می‌شود.
 
 6. **Experiment Manager و Resource Budget**
    - scheduler با انتخاب سناریوهای آزمایش‌نشده و سپس UCB ساده اضافه شد.
    - مقایسه baseline/candidate با seed مشترک انجام می‌شود.
    - سقف شمارش و تخمین حافظه برای observation و experiment اعمال می‌شود.
-   - دستور `khaymali intelligence-lab` سناریوهای آفلاین را اجرا می‌کند و هیچ بسته‌ای روی شبکه ارسال نمی‌کند.
+   - دستور `peyvand intelligence-lab` سناریوهای آفلاین را اجرا می‌کند و هیچ بسته‌ای روی شبکه ارسال نمی‌کند.
 
 ## تست‌های اضافه‌شده
 - Platt calibration monotonicity و عدم صدور probability بدون fit.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare candidate Khaymali live-stress JSON against a saved baseline (SPEC §1.1, §6).
+"""Compare candidate Peyvand live-stress JSON against a saved baseline (SPEC §1.1, §6).
 
 Fails (exit 1) if any step regresses beyond allowed tolerances:
   * p99_ms increased by > 20% (and > 5ms absolute)

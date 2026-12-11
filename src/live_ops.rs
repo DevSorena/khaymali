@@ -36,7 +36,7 @@ pub fn render_brief(
     autopilot_state_path: Option<&str>,
 ) -> String {
     let mut out = String::with_capacity(2048);
-    out.push_str("=== Khaymali Live Brief / وضعیت زنده تانل ===\n");
+    out.push_str("=== Peyvand Live Brief / وضعیت زنده تانل ===\n");
     out.push_str(&format!(
         "نقش/Role: {} | نسخه/Version: {}\n",
         role,
@@ -258,7 +258,7 @@ pub async fn run_soft_optimizer_with_alerts(
                     eprintln!("[live_ops] {msg}");
                     last_actions.push(msg.clone());
                     if let Some(a) = &alerts {
-                        a.send(&format!("[khaymali] {msg}"));
+                        a.send(&format!("[peyvand] {msg}"));
                     }
                 }
                 // Rotate preferred to next-best selectable exit.
@@ -267,7 +267,7 @@ pub async fn run_soft_optimizer_with_alerts(
                     eprintln!("[live_ops] {msg}");
                     last_actions.push(msg.clone());
                     if let Some(a) = &alerts {
-                        a.send(&format!("[khaymali] {msg}"));
+                        a.send(&format!("[peyvand] {msg}"));
                     }
                 }
                 stall_since = None;
@@ -300,7 +300,7 @@ pub async fn run_soft_optimizer_with_alerts(
                 None,
             );
             // Keep telegram readable: last actions + short summary
-            let mut dig = String::from("[khaymali] گزارش ۲ساعته / 2h digest\n");
+            let mut dig = String::from("[peyvand] گزارش ۲ساعته / 2h digest\n");
             dig.push_str(&format!(
                 "links={links} streams={streams} bytes_up={up} bytes_down={down} exit_up={any_exit_up}\n"
             ));

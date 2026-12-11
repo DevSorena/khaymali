@@ -22,11 +22,11 @@
 //!     symbols are emitted as H3 GREASE/DATA repair frames when loss crosses
 //!     thresholds; FEC strength relaxes on clean links. QUIC native reliable
 //!     retransmission + FEC shield both active.
-//!   * **Per-method protection on top of QUIC:** inner `x-khaymali-nonce`
+//!   * **Per-method protection on top of QUIC:** inner `x-peyvand-nonce`
 //!     session binding + replay-safe strictly increasing per-direction sequence
 //!     inside H3 payload? QUIC already replay-protects; we keep per-frame
 //!     `seq` + `ReplayWindow`, session tag, `morph`-style randomised pads.
-//!   * Inner Khaymali Noise/MUX runs on top; teardown closes connection +
+//!   * Inner Peyvand Noise/MUX runs on top; teardown closes connection +
 //!     streams; no orphaned tasks; malformed inputs never panic; bounded
 //!     buffers; idle timeout.
 //!

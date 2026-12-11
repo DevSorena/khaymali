@@ -52,9 +52,9 @@ impl KavirKeys {
     pub fn derive(master: &[u8], is_server_tx: bool) -> Self {
         let dir: &[u8] = if is_server_tx { b"s2c" } else { b"c2s" };
         Self {
-            enc: hmac_sha256(master, &[b"khaymali/kavir/enc/v1/", dir]),
-            mac: hmac_sha256(master, &[b"khaymali/kavir/mac/v1/", dir]),
-            hdr: hmac_sha256(master, &[b"khaymali/kavir/hdr/v1/", dir]),
+            enc: hmac_sha256(master, &[b"peyvand/kavir/enc/v1/", dir]),
+            mac: hmac_sha256(master, &[b"peyvand/kavir/mac/v1/", dir]),
+            hdr: hmac_sha256(master, &[b"peyvand/kavir/hdr/v1/", dir]),
         }
     }
 }

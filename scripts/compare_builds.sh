@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# A/B comparison of two khaymali binaries under the harsh-network stress suite, with an A/A run
+# A/B comparison of two peyvand binaries under the harsh-network stress suite, with an A/A run
 # so run-to-run noise is measured instead of guessed (roadmap sections 21 and rule 13).
 #
 # Order is ABBA (old, new, new, old) to cancel slow drift (thermal, cache, background load).
 #
 # Usage:
 #   bash scripts/compare_builds.sh OLD_BIN NEW_BIN [OUT_DIR]
-#   KHAYMALI_NLP_MODE=active bash scripts/compare_builds.sh old new /tmp/cmp-active
+#   PEYVAND_NLP_MODE=active bash scripts/compare_builds.sh old new /tmp/cmp-active
 #
 # Needs: python3 (same requirements as tests/stress_harsh.sh). No root required.
 # Result: OUT_DIR/summary.txt plus the JSON reports. Exit code 1 if NEW is worse than OLD on the
@@ -15,9 +15,9 @@ set -uo pipefail
 
 OLD="${1:?usage: compare_builds.sh OLD_BIN NEW_BIN [OUT_DIR]}"
 NEW="${2:?usage: compare_builds.sh OLD_BIN NEW_BIN [OUT_DIR]}"
-OUT="${3:-/tmp/khaymali-compare}"
+OUT="${3:-/tmp/peyvand-compare}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MODE="${KHAYMALI_NLP_MODE:-shadow}"
+MODE="${PEYVAND_NLP_MODE:-shadow}"
 
 [ -x "$OLD" ] || { echo "old binary not executable: $OLD" >&2; exit 2; }
 [ -x "$NEW" ] || { echo "new binary not executable: $NEW" >&2; exit 2; }
@@ -27,7 +27,7 @@ mkdir -p "$OUT"
 run() {
   local name="$1" bin="$2"
   echo "=== run $name ($bin, NLP_MODE=$MODE) ==="
-  OUT="$OUT/$name" KHAYMALI_NLP_MODE="$MODE" bash "$ROOT/tests/stress_harsh.sh" "$bin" \
+  OUT="$OUT/$name" PEYVAND_NLP_MODE="$MODE" bash "$ROOT/tests/stress_harsh.sh" "$bin" \
     >"$OUT/$name.log" 2>&1 || echo "warning: $name exited non-zero, see $OUT/$name.log"
 }
 

@@ -5,7 +5,7 @@
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
-/// Simple but effective argument parser used throughout Khaymali.
+/// Simple but effective argument parser used throughout Peyvand.
 #[derive(Debug, Clone)]
 pub struct Args(HashMap<String, Vec<String>>);
 
@@ -56,8 +56,8 @@ impl Args {
         use crate::util::unhex;
         let h = self
             .get("key")
-            .or_else(|| std::env::var("KHAYMALI_KEY").ok())
-            .context("missing --key or KHAYMALI_KEY")?;
+            .or_else(|| std::env::var("PEYVAND_KEY").ok())
+            .context("missing --key or PEYVAND_KEY")?;
         let k = unhex(&h)?;
         if k.len() != 32 {
             bail!("private key must be 32 bytes (64 hex chars)");

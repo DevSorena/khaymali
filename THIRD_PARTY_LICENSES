@@ -1,18 +1,18 @@
 Third-Party Licenses
 ====================
 
-khaymali-gost / Khaymali-Relay (integrations/khaymali-gost)
+peyvand-gost / Peyvand-Relay (integrations/peyvand-gost)
 -------------------------------------------------------------
 
 Contains a rebranded build of the open-source `go-gost/gost` v3 project
-(https://github.com/go-gost/gost), bundled under the `khaymali-gost` binary
-name and `khaymali-relay-*` Khaymali service names. No third-party naming
-appears in Khaymali user-facing flows; original attribution is preserved here
-and in `integrations/khaymali-gost/LICENSE`.
+(https://github.com/go-gost/gost), bundled under the `peyvand-gost` binary
+name and `peyvand-relay-*` Peyvand service names. No third-party naming
+appears in Peyvand user-facing flows; original attribution is preserved here
+and in `integrations/peyvand-gost/LICENSE`.
 
 Original license: MIT
 Original copyright: Copyright (c) 2016 ginuerzh
 
 The complete original MIT license text is preserved verbatim in
-`integrations/khaymali-gost/LICENSE`, and original copyright notices in the
+`integrations/peyvand-gost/LICENSE`, and original copyright notices in the
 vendored source are left intact. Upstream v3.3.3.

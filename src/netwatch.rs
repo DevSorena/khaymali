@@ -6,8 +6,8 @@
 //! TCP ports every ~1 s (SYN only, no payload); the moment one answers it wakes every sleeping
 //! dialer, spread over 0-350 ms so the reconnect is not a perfectly synchronized burst.
 //!
-//! While the tunnel is healthy it costs nothing (no probes). `KHAYMALI_NETWATCH=off` disables it;
-//! `KHAYMALI_NETWATCH_TARGETS=host:port,...` adds probe targets (useful for UDP-only exits, which
+//! While the tunnel is healthy it costs nothing (no probes). `PEYVAND_NETWATCH=off` disables it;
+//! `PEYVAND_NETWATCH_TARGETS=host:port,...` adds probe targets (useful for UDP-only exits, which
 //! cannot be SYN-probed).
 
 use crate::stats;
@@ -86,14 +86,14 @@ async fn probe_any(targets: &[String]) -> bool {
 /// Starts the watcher. `exit_addrs` are the configured exit addresses (any carrier scheme).
 pub fn spawn(exit_addrs: Vec<String>) {
     let off = matches!(
-        std::env::var("KHAYMALI_NETWATCH").unwrap_or_default().trim().to_ascii_lowercase().as_str(),
+        std::env::var("PEYVAND_NETWATCH").unwrap_or_default().trim().to_ascii_lowercase().as_str(),
         "0" | "off" | "false" | "no"
     );
     if off {
         return;
     }
     let mut targets: Vec<String> = exit_addrs.iter().filter_map(|a| tcp_probe_target(a)).collect();
-    if let Ok(extra) = std::env::var("KHAYMALI_NETWATCH_TARGETS") {
+    if let Ok(extra) = std::env::var("PEYVAND_NETWATCH_TARGETS") {
         targets.extend(extra.split(',').map(|s| s.trim().to_string()).filter(|s| s.contains(':')));
     }
     targets.sort();

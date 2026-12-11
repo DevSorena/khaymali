@@ -1,5 +1,5 @@
-#ifndef KHAYMALI_KTUN_PROTO_H
-#define KHAYMALI_KTUN_PROTO_H
+#ifndef PEYVAND_KTUN_PROTO_H
+#define PEYVAND_KTUN_PROTO_H
 
 #include <linux/types.h>
 
@@ -17,4 +17,4 @@ struct ktun_hdr {
     __u8   auth_tag[KTUN_TAG_LEN];
 } __attribute__((packed));
 
-#endif /* KHAYMALI_KTUN_PROTO_H */
+#endif /* PEYVAND_KTUN_PROTO_H */

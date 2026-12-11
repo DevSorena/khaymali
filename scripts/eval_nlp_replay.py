@@ -8,7 +8,7 @@ import json, math, subprocess, sys
 from collections import defaultdict
 
 if len(sys.argv) < 3:
-    print("usage: eval_nlp_replay.py <khaymali-bin> <replay_dataset.jsonl>", file=sys.stderr)
+    print("usage: eval_nlp_replay.py <peyvand-bin> <replay_dataset.jsonl>", file=sys.stderr)
     sys.exit(2)
 
 bin_path, dataset_path = sys.argv[1], sys.argv[2]
@@ -93,8 +93,8 @@ for rec, out in zip(recs, outs):
 
 import os
 print("=== NLP REPLAY AUDIT (text + optional numeric metrics) ===")
-print("Model evaluated: " + (os.environ.get("KHAYMALI_NLP_MODEL_PATH") or "pretrained baseline")
-      + "  (set KHAYMALI_NLP_MODEL_PATH to audit the deployed artifact)")
+print("Model evaluated: " + (os.environ.get("PEYVAND_NLP_MODEL_PATH") or "pretrained baseline")
+      + "  (set PEYVAND_NLP_MODEL_PATH to audit the deployed artifact)")
 print(f"Records: {len(recs)}; records with LinkMetrics: {metric_records}; unlabeled: {unlabeled}")
 print("Predictions across all records: " + ", ".join(f"{k}={pred_counts[k]}" for k in CLASSES))
 if total_fault:

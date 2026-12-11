@@ -1,6 +1,6 @@
 //! Reverse-Path Doctor & Auto-Fix Engine (`src/revpath.rs`).
 //!
-//! Ported from Khaymali's `revpath.go` & `revfix.go`.
+//! Ported from Peyvand's `revpath.go` & `revfix.go`.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -91,7 +91,7 @@ pub struct RevPathDiagnosis {
 
 pub fn classify(m: &ProbeMatrix, s: &LocalKernelSnapshot) -> RevPathDiagnosis {
     let mut ev = Vec::new();
-    let iface = if s.gre_if.is_empty() { "khaymali0" } else { s.gre_if.as_str() };
+    let iface = if s.gre_if.is_empty() { "peyvand0" } else { s.gre_if.as_str() };
 
     if m.icmp_gre_64_ok == Some(true) && m.icmp_gre_1300df_ok == Some(false) {
         ev.push("64B ICMP over tunnel succeeded, but 1300B DF ICMP failed".into());
@@ -187,13 +187,13 @@ pub fn classify(m: &ProbeMatrix, s: &LocalKernelSnapshot) -> RevPathDiagnosis {
                 confidence: "high",
                 auto_fixable: true,
                 evidence: ev,
-                suggested_fix: "Allow proto 47, proto 41, and tunnel interface in dedicated KHAYMALI-REVPATH chain.",
+                suggested_fix: "Allow proto 47, proto 41, and tunnel interface in dedicated PEYVAND-REVPATH chain.",
                 fix_commands: vec![
-                    vec!["iptables".into(), "-N".into(), "KHAYMALI-REVPATH".into()],
-                    vec!["iptables".into(), "-I".into(), "INPUT".into(), "-j".into(), "KHAYMALI-REVPATH".into()],
-                    vec!["iptables".into(), "-A".into(), "KHAYMALI-REVPATH".into(), "-p".into(), "47".into(), "-j".into(), "ACCEPT".into()],
-                    vec!["iptables".into(), "-A".into(), "KHAYMALI-REVPATH".into(), "-p".into(), "41".into(), "-j".into(), "ACCEPT".into()],
-                    vec!["iptables".into(), "-A".into(), "KHAYMALI-REVPATH".into(), "-i".into(), iface.into(), "-j".into(), "ACCEPT".into()],
+                    vec!["iptables".into(), "-N".into(), "PEYVAND-REVPATH".into()],
+                    vec!["iptables".into(), "-I".into(), "INPUT".into(), "-j".into(), "PEYVAND-REVPATH".into()],
+                    vec!["iptables".into(), "-A".into(), "PEYVAND-REVPATH".into(), "-p".into(), "47".into(), "-j".into(), "ACCEPT".into()],
+                    vec!["iptables".into(), "-A".into(), "PEYVAND-REVPATH".into(), "-p".into(), "41".into(), "-j".into(), "ACCEPT".into()],
+                    vec!["iptables".into(), "-A".into(), "PEYVAND-REVPATH".into(), "-i".into(), iface.into(), "-j".into(), "ACCEPT".into()],
                 ],
             };
         }
@@ -252,7 +252,7 @@ pub fn classify(m: &ProbeMatrix, s: &LocalKernelSnapshot) -> RevPathDiagnosis {
         confidence: "low",
         auto_fixable: false,
         evidence: vec!["Insufficient probe results".into()],
-        suggested_fix: "Run `khaymali revpath check` with peer inner & public addresses.",
+        suggested_fix: "Run `peyvand revpath check` with peer inner & public addresses.",
         fix_commands: vec![],
     }
 }

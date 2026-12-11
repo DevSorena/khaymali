@@ -1,6 +1,6 @@
 //! SSH Port-Forward Engine & Bagher Restricted Key Lock (`src/sshfwd.rs`).
 //!
-//! Full Rust port of Khaymali's `sshfwd.go`:
+//! Full Rust port of Peyvand's `sshfwd.go`:
 //!   * `SshFwdConfig` persistence (`sshfwd.json`) supporting direct SSH reverse/local
 //!     forwarding (`-R`/`-L`) and Bagher SSH carrier modes.
 //!   * Restricted `authorized_keys` lock (`command="/bin/false",restrict,port-forwarding`
@@ -36,7 +36,7 @@ impl Default for SshFwdConfig {
             remote_host: String::new(),
             ssh_port: 22,
             ssh_user: "root".into(),
-            key_path: "/etc/khaymali/sshfwd_ed25519".into(),
+            key_path: "/etc/peyvand/sshfwd_ed25519".into(),
             frp_port: 7000,
             ports: Vec::new(),
             compression: false,
@@ -175,7 +175,7 @@ impl SshFwdConfig {
         args.push(format!("{}@{}", self.ssh_user, self.remote_host));
 
         Ok(format!(
-            "[Unit]\nDescription=Khaymali SSH Port Forward ({})\nAfter=network-online.target\nWants=network-online.target\n\n\
+            "[Unit]\nDescription=Peyvand SSH Port Forward ({})\nAfter=network-online.target\nWants=network-online.target\n\n\
 [Service]\nType=simple\nExecStart={}\nRestart=always\nRestartSec=3\nLimitNOFILE=65535\n\n\
 [Install]\nWantedBy=multi-user.target\n",
             self.mode,
@@ -207,16 +207,16 @@ pub fn format_authorized_key_line(pub_key: &str, mode: &str, frp_port: u16, port
             }
         }
     }
-    Ok(format!("{} {pk} # khaymali-bagher", opts.join(",")))
+    Ok(format!("{} {pk} # peyvand-bagher", opts.join(",")))
 }
 
-/// Upgrades legacy unlocked `# khaymali-bagher` keys in `authorized_keys` text.
+/// Upgrades legacy unlocked `# peyvand-bagher` keys in `authorized_keys` text.
 pub fn upgrade_bagher_key_locks(authorized_keys: &str) -> (String, usize) {
     let mut upgraded = 0usize;
     let mut out = Vec::new();
     for line in authorized_keys.lines() {
         let t = line.trim();
-        if (t.contains("# khaymali-bagher"))
+        if (t.contains("# peyvand-bagher"))
             && !t.starts_with(BAGHER_KEY_LOCK)
         {
             // Strip any old options before ssh-ed25519 / ssh-rsa / ecdsa-
@@ -241,7 +241,7 @@ pub fn upgrade_bagher_key_locks(authorized_keys: &str) -> (String, usize) {
 
 pub fn apply_sshfwd(cfg: &SshFwdConfig, unit_dir: &str) -> Result<()> {
     let unit = cfg.render_service_unit()?;
-    sysrun::install_unit(unit_dir, "khaymali-sshfwd.service", &unit, true)
+    sysrun::install_unit(unit_dir, "peyvand-sshfwd.service", &unit, true)
 }
 
 #[cfg(test)]
@@ -256,7 +256,7 @@ mod tests {
             remote_host: "198.51.100.10".into(),
             ssh_port: 22,
             ssh_user: "tunnel".into(),
-            key_path: "/etc/khaymali/id_ed25519".into(),
+            key_path: "/etc/peyvand/id_ed25519".into(),
             frp_port: 7000,
             ports: vec![443],
             compression: false,
@@ -281,7 +281,7 @@ mod tests {
             remote_host: "198.51.100.10".into(),
             ssh_port: 2222,
             ssh_user: "tunnel".into(),
-            key_path: "/etc/khaymali/id_ed25519".into(),
+            key_path: "/etc/peyvand/id_ed25519".into(),
             frp_port: 7000,
             ports: vec![443, 8443],
             compression: true,
@@ -295,7 +295,7 @@ mod tests {
         assert!(line.starts_with(BAGHER_KEY_LOCK));
         assert!(line.contains("permitopen=\"127.0.0.1:443\""));
 
-        let legacy = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold # khaymali-bagher\n";
+        let legacy = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold # peyvand-bagher\n";
         let (up, n) = upgrade_bagher_key_locks(legacy);
         assert_eq!(n, 1);
         assert!(up.starts_with(BAGHER_KEY_LOCK));

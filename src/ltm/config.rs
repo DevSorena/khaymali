@@ -3,13 +3,13 @@
 use std::path::{Path, PathBuf};
 
 pub const SYNC_PORT: u16 = 9876;
-pub const KMLIGHT_BENCH_PORT: u16 = 2096;
-pub const KMLIGHT_DIR: &str = "/etc/khaymali-light";
-pub const KMLIGHT_CONFIG: &str = "/etc/khaymali-light/config.json";
-pub const KMLIGHT_SERVICE: &str = "khaymali-light";
-pub const KMLIGHT_UNIT: &str = "/etc/systemd/system/khaymali-light.service";
-pub const RESTORE_SERVICE: &str = "khaymali-tunnels-restore";
-pub const RESTORE_UNIT: &str = "/etc/systemd/system/khaymali-tunnels-restore.service";
+pub const PEYVAND_LIGHT_BENCH_PORT: u16 = 2096;
+pub const PEYVAND_LIGHT_DIR: &str = "/etc/peyvand-light";
+pub const PEYVAND_LIGHT_CONFIG: &str = "/etc/peyvand-light/config.json";
+pub const PEYVAND_LIGHT_SERVICE: &str = "peyvand-light";
+pub const PEYVAND_LIGHT_UNIT: &str = "/etc/systemd/system/peyvand-light.service";
+pub const RESTORE_SERVICE: &str = "peyvand-tunnels-restore";
+pub const RESTORE_UNIT: &str = "/etc/systemd/system/peyvand-tunnels-restore.service";
 
 pub const MODULES: &[&str] = &[
     "ip_gre", "ip_tunnel", "gretap", "ipip", "tunnel4", "vxlan", "geneve",
@@ -18,11 +18,11 @@ pub const MODULES: &[&str] = &[
 
 pub fn state_dir() -> PathBuf {
     if Path::new("/etc").is_dir() {
-        PathBuf::from("/etc/khaymali/tunnels")
+        PathBuf::from("/etc/peyvand/tunnels")
     } else {
         std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join(".khaymali/tunnels"))
-            .unwrap_or_else(|| PathBuf::from("/tmp/khaymali-tunnels"))
+            .map(|h| PathBuf::from(h).join(".peyvand/tunnels"))
+            .unwrap_or_else(|| PathBuf::from("/tmp/peyvand-tunnels"))
     }
 }
 

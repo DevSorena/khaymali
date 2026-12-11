@@ -106,7 +106,7 @@ impl FlightRecorder {
 
     pub fn report(&self, limit: usize) -> String {
         let mut out = format!(
-            "=== Khaymali v0.38 Flight-Recorder Blackbox (logged={} buffered={} zombies_reaped={} tracked={}) ===\n",
+            "=== Peyvand v0.38 Flight-Recorder Blackbox (logged={} buffered={} zombies_reaped={} tracked={}) ===\n",
             self.total_logged,
             self.events.len(),
             self.watchdog.reaped_total,

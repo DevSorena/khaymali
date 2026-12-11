@@ -1,6 +1,6 @@
 {
-  "title": "Khaymali Tunnel v0.27 \u2014 Censorship Forensics, SBS-X & Intelligence",
-  "uid": "khaymali-v015-intel",
+  "title": "Peyvand Tunnel v0.27 \u2014 Censorship Forensics, SBS-X & Intelligence",
+  "uid": "peyvand-v015-intel",
   "schemaVersion": 39,
   "version": 3,
   "refresh": "5s",
@@ -17,15 +17,15 @@
       },
       "targets": [
         {
-          "expr": "khaymali_streams_active",
+          "expr": "peyvand_streams_active",
           "legendFormat": "streams_active"
         },
         {
-          "expr": "khaymali_links_ready",
+          "expr": "peyvand_links_ready",
           "legendFormat": "links_ready"
         },
         {
-          "expr": "khaymali_adapt_pool_target",
+          "expr": "peyvand_adapt_pool_target",
           "legendFormat": "pool_target"
         }
       ]
@@ -42,15 +42,15 @@
       },
       "targets": [
         {
-          "expr": "rate(khaymali_bytes_up_total[30s]) * 8 / 1000",
+          "expr": "rate(peyvand_bytes_up_total[30s]) * 8 / 1000",
           "legendFormat": "up_kbps"
         },
         {
-          "expr": "rate(khaymali_bytes_down_total[30s]) * 8 / 1000",
+          "expr": "rate(peyvand_bytes_down_total[30s]) * 8 / 1000",
           "legendFormat": "down_kbps"
         },
         {
-          "expr": "khaymali_intelligence_measured_goodput_kbps",
+          "expr": "peyvand_intelligence_measured_goodput_kbps",
           "legendFormat": "measured_goodput_kbps"
         }
       ]
@@ -67,19 +67,19 @@
       },
       "targets": [
         {
-          "expr": "khaymali_intelligence_predicted_severity",
+          "expr": "peyvand_intelligence_predicted_severity",
           "legendFormat": "severity_now"
         },
         {
-          "expr": "khaymali_intelligence_projected_severity",
+          "expr": "peyvand_intelligence_projected_severity",
           "legendFormat": "projected_severity"
         },
         {
-          "expr": "khaymali_intelligence_degradation_probability_milli / 10",
+          "expr": "peyvand_intelligence_degradation_probability_milli / 10",
           "legendFormat": "risk_prob_pct"
         },
         {
-          "expr": "khaymali_intelligence_path_score_tenths / 10",
+          "expr": "peyvand_intelligence_path_score_tenths / 10",
           "legendFormat": "path_score"
         }
       ]
@@ -96,19 +96,19 @@
       },
       "targets": [
         {
-          "expr": "rate(khaymali_nlp_actions_total[1m])",
+          "expr": "rate(peyvand_nlp_actions_total[1m])",
           "legendFormat": "nlp_actions/s"
         },
         {
-          "expr": "rate(khaymali_nlp_recommendations_total[1m])",
+          "expr": "rate(peyvand_nlp_recommendations_total[1m])",
           "legendFormat": "nlp_recommendations/s"
         },
         {
-          "expr": "rate(khaymali_nlp_abstentions_total[1m])",
+          "expr": "rate(peyvand_nlp_abstentions_total[1m])",
           "legendFormat": "nlp_abstentions/s"
         },
         {
-          "expr": "khaymali_adaptive_chunk_bytes",
+          "expr": "peyvand_adaptive_chunk_bytes",
           "legendFormat": "chunk_bytes"
         }
       ]
@@ -125,15 +125,15 @@
       },
       "targets": [
         {
-          "expr": "khaymali_exit_rtt_ms",
+          "expr": "peyvand_exit_rtt_ms",
           "legendFormat": "rtt_ms {{addr}}"
         },
         {
-          "expr": "khaymali_exit_jitter_ms",
+          "expr": "peyvand_exit_jitter_ms",
           "legendFormat": "jitter_ms {{addr}}"
         },
         {
-          "expr": "khaymali_udp_loss_per_mille / 10",
+          "expr": "peyvand_udp_loss_per_mille / 10",
           "legendFormat": "udp_loss_pct"
         }
       ]
@@ -150,15 +150,15 @@
       },
       "targets": [
         {
-          "expr": "khaymali_transport_rank_score",
+          "expr": "peyvand_transport_rank_score",
           "legendFormat": "score {{carrier}}"
         },
         {
-          "expr": "khaymali_transport_rank_ok_ratio * 100",
+          "expr": "peyvand_transport_rank_ok_ratio * 100",
           "legendFormat": "ok_pct {{carrier}}"
         },
         {
-          "expr": "khaymali_predict_prewarm_active * 100",
+          "expr": "peyvand_predict_prewarm_active * 100",
           "legendFormat": "predict_prewarm"
         }
       ]
@@ -175,19 +175,19 @@
       },
       "targets": [
         {
-          "expr": "khaymali_sbsx_sessions_active",
+          "expr": "peyvand_sbsx_sessions_active",
           "legendFormat": "sbsx_sessions"
         },
         {
-          "expr": "rate(khaymali_sbsx_fec_recovered_total[1m])",
+          "expr": "rate(peyvand_sbsx_fec_recovered_total[1m])",
           "legendFormat": "rs_fec_rec/s"
         },
         {
-          "expr": "rate(khaymali_sbsx_cross_path_shards_total[1m])",
+          "expr": "rate(peyvand_sbsx_cross_path_shards_total[1m])",
           "legendFormat": "cross_path/s"
         },
         {
-          "expr": "khaymali_stealth_idle_mux_closed_total",
+          "expr": "peyvand_stealth_idle_mux_closed_total",
           "legendFormat": "stealth_mux_closed"
         }
       ]
@@ -204,19 +204,19 @@
       },
       "targets": [
         {
-          "expr": "khaymali_censor_regime",
+          "expr": "peyvand_censor_regime",
           "legendFormat": "censor_regime (0=clean..8=flap)"
         },
         {
-          "expr": "khaymali_censor_confidence",
+          "expr": "peyvand_censor_confidence",
           "legendFormat": "censor_confidence_pct"
         },
         {
-          "expr": "khaymali_censor_transitions_total",
+          "expr": "peyvand_censor_transitions_total",
           "legendFormat": "censor_transitions"
         },
         {
-          "expr": "khaymali_censor_alerts_sent_total",
+          "expr": "peyvand_censor_alerts_sent_total",
           "legendFormat": "telegram_censor_alerts"
         }
       ]

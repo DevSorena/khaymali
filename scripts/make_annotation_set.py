@@ -12,7 +12,7 @@ usage:
 
 * Lines are normalised (timestamps, hex ids, numbers -> placeholders) and de-duplicated per template.
 * A template goes entirely to holdout or dev, never both (no near-duplicate leakage).
-* holdout.tsv is in the `log<TAB>class` format of `khaymali promote-nlp-candidate`.
+* holdout.tsv is in the `log<TAB>class` format of `peyvand promote-nlp-candidate`.
 """
 import collections, json, random, re, sys
 

@@ -12,7 +12,7 @@
 //!   * **Fragmented-H2:** inner stream bytes are split into small DATA frames
 //!     (`MAX_DATA_FRAGMENT = 512`), each H2-DATA-padded with random padding
 //!     (`PADDED` flag) and randomised total frame sizes (polymorphic shaping);
-//!     CDN-style SNI/Host cover name (`x-khaymali-cdn` header); `morph`-grade
+//!     CDN-style SNI/Host cover name (`x-peyvand-cdn` header); `morph`-grade
 //!     size variation; no static magic bytes; first flight is printable ASCII.
 //!   * Per-frame authenticated encryption: ChaCha20-Poly1305, per-direction keys
 //!     (HMAC-SHA256 from carrier secret + 128-bit per-session tag + direction
@@ -74,8 +74,8 @@ pub struct DirectionKeys {
 }
 
 pub fn derive_keys(secret: &[u8], session_tag: &[u8; 16], dir_label: &[u8]) -> DirectionKeys {
-    let key = hmac_key(secret, &[b"khaymali/peygham/key/v1", session_tag, dir_label]);
-    let pfx = hmac_key(secret, &[b"khaymali/peygham/nonce/v1", session_tag, dir_label]);
+    let key = hmac_key(secret, &[b"peyvand/peygham/key/v1", session_tag, dir_label]);
+    let pfx = hmac_key(secret, &[b"peyvand/peygham/nonce/v1", session_tag, dir_label]);
     let mut nonce_prefix = [0u8; 4];
     nonce_prefix.copy_from_slice(&pfx[..4]);
     DirectionKeys { key, nonce_prefix }
@@ -229,7 +229,7 @@ fn request_headers(authority: &str, session_hex: &str) -> Vec<u8> {
     p.extend_from_slice(&hpack_literal("content-type", "application/dns-message"));
     p.extend_from_slice(&hpack_literal("accept", "application/dns-message"));
     p.extend_from_slice(&hpack_literal("user-agent", "Mozilla/5.0 (compatible; DoH-client)"));
-    p.extend_from_slice(&hpack_literal("x-khaymali-session", session_hex));
+    p.extend_from_slice(&hpack_literal("x-peyvand-session", session_hex));
     p
 }
 
@@ -289,7 +289,7 @@ fn spawn_session(stream: TcpStream, secret: Vec<u8>, session_tag: [u8; 16], dir_
                 Ok(n) => {
                     let chunk = read_buf[..n].to_vec();
                     // Fragmented H2 DATA; per-frame AEAD; randomised padding + total size.
-                    let Some(protected) = protect(&out_keys, seq, b"khaymali/peygham", &chunk) else { break };
+                    let Some(protected) = protect(&out_keys, seq, b"peyvand/peygham", &chunk) else { break };
                     seq += 1;
                     let frame = h2_data_padded(1, &protected, false);
                     if net_w.write_all(&frame).await.is_err() {
@@ -316,7 +316,7 @@ fn spawn_session(stream: TcpStream, secret: Vec<u8>, session_tag: [u8; 16], dir_
                     let end_stream = flags & H2_FLAG_END_STREAM != 0;
                     let Some(inner) = h2_data_unpad(flags, &payload) else { break };
                     if !inner.is_empty() {
-                        if let Some(plain) = unprotect(&in_keys, &mut replay, &inner, b"khaymali/peygham") {
+                        if let Some(plain) = unprotect(&in_keys, &mut replay, &inner, b"peyvand/peygham") {
                             if app_w.write_all(&plain).await.is_err() {
                                 break;
                             }
@@ -455,7 +455,7 @@ impl PeyghamCarrierListener {
                     continue;
                 }
                 if typ == H2_FRAME_HEADERS {
-                    if let Some(hex) = hpack_find(&payload, "x-khaymali-session") {
+                    if let Some(hex) = hpack_find(&payload, "x-peyvand-session") {
                         session_tag = unhex16(&hex);
                     }
                     break;
@@ -507,9 +507,12 @@ mod tests {
         assert_eq!(unpadded, inner);
         assert!(h2_data_unpad(H2_FLAG_PADDED, &[]).is_none());
         assert!(h2_data_unpad(H2_FLAG_PADDED, &[5, 1, 2]).is_none());
-        let mut truncated = payload.to_vec();
-        truncated.truncate(3);
+        // pad_len byte claims more padding than the payload actually contains
+        let truncated = vec![3u8, 1, 2];
         assert!(h2_data_unpad(H2_FLAG_PADDED, &truncated).is_none());
+        // pad_len byte claims padding but no inner/pad bytes follow at all
+        let truncated_hdr = vec![3u8];
+        assert!(h2_data_unpad(H2_FLAG_PADDED, &truncated_hdr).is_none());
     }
 
     #[test]
@@ -538,7 +541,7 @@ mod tests {
         assert_eq!(hpack_find(&p, ":path").as_deref(), Some("/dns-query"));
         assert_eq!(hpack_find(&p, ":authority").as_deref(), Some("cdn.cloudflare.com"));
         assert_eq!(hpack_find(&p, "content-type").as_deref(), Some("application/dns-message"));
-        assert_eq!(hpack_find(&p, "x-khaymali-session").as_deref(), Some(hex16(&[0xAB; 16]).as_str()));
+        assert_eq!(hpack_find(&p, "x-peyvand-session").as_deref(), Some(hex16(&[0xAB; 16]).as_str()));
         assert!(hpack_find(&p, "nope").is_none());
         // session hex round trip
         assert_eq!(unhex16(&hex16(&[0xCD; 16])), Some([0xCD; 16]));

@@ -1,6 +1,6 @@
 //! Xray-Core Config Generator, REALITY Keygen, Presets & VLESS URIs (`src/xray_engine.rs`).
 //!
-//! Full Rust port of Khaymali's `xray_config.go` and `xray.go`:
+//! Full Rust port of Peyvand's `xray_config.go` and `xray.go`:
 //!   * RFC 4122 UUID v4 generator (`new_xray_uuid`) and REALITY X25519 keypair generator
 //!     (`new_xray_reality_keys`) backed by our RFC 7748 verified `x25519_public_from_private`.
 //!   * Built-in censorship-resistant presets (`reality-vision`, `reality-grpc`, `reality-xhttp`,
@@ -97,7 +97,7 @@ pub fn xray_preset(name: &str) -> Result<XrayProfile> {
             sni: "www.microsoft.com".into(),
             dest: "www.microsoft.com:443".into(),
             fingerprint: "chrome".into(),
-            path: "khaymali-grpc".into(),
+            path: "peyvand-grpc".into(),
             fragment: None,
             noise: None,
         }),
@@ -141,7 +141,7 @@ pub fn xray_preset(name: &str) -> Result<XrayProfile> {
             sni: String::new(),
             dest: String::new(),
             fingerprint: String::new(),
-            path: "seed-khaymali".into(),
+            path: "seed-peyvand".into(),
             fragment: None,
             noise: Some(XrayNoise {
                 kind: "rand".into(),
@@ -376,9 +376,9 @@ pub fn apply_xray_link(link: &XrayLink, conf_dir: &str, unit_dir: &str) -> Resul
     } else {
         let _ = sysrun::run(&crate::v!["write-file", &conf_path, format!("{}B", json.len())]);
     }
-    let unit_name = format!("khaymali-xray-{}.service", link.id);
+    let unit_name = format!("peyvand-xray-{}.service", link.id);
     let unit = format!(
-        "[Unit]\nDescription=Khaymali Xray Link {}\nAfter=network-online.target\n\n\
+        "[Unit]\nDescription=Peyvand Xray Link {}\nAfter=network-online.target\n\n\
 [Service]\nType=simple\nExecStart=/usr/local/bin/xray run -c {conf_path}\nRestart=always\nRestartSec=2\nLimitNOFILE=65535\n\n\
 [Install]\nWantedBy=multi-user.target\n",
         link.id

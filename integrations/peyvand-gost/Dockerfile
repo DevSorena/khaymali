@@ -23,9 +23,9 @@ COPY . .
 
 ARG VERSION=dev
 
-RUN cd cmd/khaymali-gost && \
-    xx-go build -ldflags "-s -w -X main.version=${VERSION}" -o khaymali-gost && \
-    xx-verify khaymali-gost
+RUN cd cmd/peyvand-gost && \
+    xx-go build -ldflags "-s -w -X main.version=${VERSION}" -o peyvand-gost && \
+    xx-verify peyvand-gost
 
 FROM alpine:3.23
 
@@ -34,6 +34,6 @@ RUN apk add --no-cache iptables nftables
 
 WORKDIR /bin/
 
-COPY --from=builder /app/cmd/khaymali-gost/khaymali-gost .
+COPY --from=builder /app/cmd/peyvand-gost/peyvand-gost .
 
-ENTRYPOINT ["/bin/khaymali-gost"]
+ENTRYPOINT ["/bin/peyvand-gost"]

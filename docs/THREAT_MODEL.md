@@ -1,4 +1,4 @@
-# Khaymali Threat Model (`docs/THREAT_MODEL.md`)
+# Peyvand Threat Model (`docs/THREAT_MODEL.md`)
 
 ## Trust Boundaries
 1. **Entry ↔ Exit (`Noise_IK`):** End-to-end encrypted & mutually authenticated with pinned static keys.
@@ -8,6 +8,6 @@
 5. **Control Plane Boundary:** Unix socket (`0600` + `SO_PEERCRED`) exposes strictly read-only status/history/diagnose plus graceful `drain`. No RPC call can alter keys, allowlists, or destination policy.
 
 ## Explicit Non-Goals / Honest Boundaries
-* Current `camo` mimics a TLS 1.3 handshake for authenticated peers; it is NOT full Reality/ShadowTLS (Phase 4 decision gated on real `khaymali-doctor` baselines).
+* Current `camo` mimics a TLS 1.3 handshake for authenticated peers; it is NOT full Reality/ShadowTLS (Phase 4 decision gated on real `peyvand-doctor` baselines).
 * Length XOR-masking in Channel Binding is cosmetic parser hardening, not traffic-size hiding.
-* Not formally security-audited; do not rely on Khaymali for life-critical anonymity.
+* Not formally security-audited; do not rely on Peyvand for life-critical anonymity.

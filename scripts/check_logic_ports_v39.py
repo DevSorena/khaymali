@@ -45,7 +45,7 @@ def analyze(p):
 def cover(secret,salt,n):
     want=min(n,256); out=bytearray(); block=0
     while len(out)<want:
-        d=hmac.new(secret,b"khaymali-cover-prefix-v1"+salt.to_bytes(8,"big")+block.to_bytes(4,"big"),hashlib.sha256).digest()
+        d=hmac.new(secret,b"peyvand-cover-prefix-v1"+salt.to_bytes(8,"big")+block.to_bytes(4,"big"),hashlib.sha256).digest()
         for b in d:
             if len(out)<want: out.append(0x20+b%95)
         block+=1

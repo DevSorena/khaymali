@@ -1,4 +1,4 @@
-# Khaymali v0.13.0 — Adaptive Network Intelligence
+# Peyvand v0.13.0 — Adaptive Network Intelligence
 
 ## Added
 - Bounded predictive degradation scoring with trend projection (heuristic, not probability).

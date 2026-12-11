@@ -11,8 +11,8 @@
 //! No ML, no network: a plain frequency estimate that stays silent until it has at least 14 days
 //! of history (and so at least two weeks to show a recurrence).
 //!
-//! Env: `KHAYMALI_PREDICTIVE_RECONNECT=on` (default off), `KHAYMALI_PREDICT_STATE=FILE`,
-//! `KHAYMALI_PREDICT_THRESHOLD=0.5`, `KHAYMALI_PREDICT_LEAD_SECS=300`, `KHAYMALI_PREDICT_MIN_DAYS=14`.
+//! Env: `PEYVAND_PREDICTIVE_RECONNECT=on` (default off), `PEYVAND_PREDICT_STATE=FILE`,
+//! `PEYVAND_PREDICT_THRESHOLD=0.5`, `PEYVAND_PREDICT_LEAD_SECS=300`, `PEYVAND_PREDICT_MIN_DAYS=14`.
 
 use crate::stats;
 use crate::util::{now_unix, write_atomic};
@@ -26,7 +26,7 @@ const WEEK: u64 = 7 * 24 * HOUR;
 const KEEP_SECS: u64 = 60 * 24 * HOUR;
 const MAX_ONSETS: usize = 2000;
 const BUCKETS: u64 = 168;
-const DEFAULT_STATE: &str = "/var/lib/khaymali/outage-history.txt";
+const DEFAULT_STATE: &str = "/var/lib/peyvand/outage-history.txt";
 
 /// Hour-of-week bucket (any fixed origin works: only recurrence matters, not the weekday name).
 pub fn bucket_of(ts: u64) -> u64 {
@@ -159,7 +159,7 @@ pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         matches!(
-            std::env::var("KHAYMALI_PREDICTIVE_RECONNECT")
+            std::env::var("PEYVAND_PREDICTIVE_RECONNECT")
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase()
@@ -170,7 +170,7 @@ pub fn enabled() -> bool {
 }
 
 fn state_path() -> String {
-    std::env::var("KHAYMALI_PREDICT_STATE").unwrap_or_else(|_| DEFAULT_STATE.to_string())
+    std::env::var("PEYVAND_PREDICT_STATE").unwrap_or_else(|_| DEFAULT_STATE.to_string())
 }
 
 fn hist() -> &'static Mutex<History> {
@@ -248,9 +248,9 @@ pub fn spawn() {
         eprintln!("[predict] loaded {} outage onset(s) from history", loaded.len());
         *hist().lock().unwrap_or_else(|e| e.into_inner()) = loaded;
     }
-    let threshold = env_f64("KHAYMALI_PREDICT_THRESHOLD", 0.5).clamp(0.1, 1.0);
-    let lead = env_u64("KHAYMALI_PREDICT_LEAD_SECS", 300).min(3600);
-    let min_days = env_u64("KHAYMALI_PREDICT_MIN_DAYS", 14).max(14);
+    let threshold = env_f64("PEYVAND_PREDICT_THRESHOLD", 0.5).clamp(0.1, 1.0);
+    let lead = env_u64("PEYVAND_PREDICT_LEAD_SECS", 300).min(3600);
+    let min_days = env_u64("PEYVAND_PREDICT_MIN_DAYS", 14).max(14);
     tokio::spawn(async move {
         loop {
             let now = now_unix();

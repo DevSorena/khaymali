@@ -1,12 +1,12 @@
 name: Bug Report
-description: Report a bug or harsh-network failure in Khaymali Tunnel
+description: Report a bug or harsh-network failure in Peyvand Tunnel
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        **Security Reminder:** Never paste private keys (`KHAYMALI_KEY`), camouflage secrets (`KHAYMALI_CAMO_SECRET`), or real public server IPs. For security vulnerabilities, use the private **Security** tab instead of a public issue.
+        **Security Reminder:** Never paste private keys (`PEYVAND_KEY`), camouflage secrets (`PEYVAND_CAMO_SECRET`), or real public server IPs. For security vulnerabilities, use the private **Security** tab instead of a public issue.
   - type: checkboxes
     id: redaction
     attributes:
@@ -17,8 +17,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Khaymali Version & OS
-      placeholder: "khaymali 0.15.0 / Ubuntu 24.04 / kernel 6.8"
+      label: Peyvand Version & OS
+      placeholder: "peyvand 0.15.0 / Ubuntu 24.04 / kernel 6.8"
     validations:
       required: true
   - type: dropdown
@@ -42,5 +42,5 @@ body:
   - type: textarea
     id: diagnostics
     attributes:
-      label: Output of `khaymali doctor` and redacted logs
+      label: Output of `peyvand doctor` and redacted logs
       render: shell

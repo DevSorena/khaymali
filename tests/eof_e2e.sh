@@ -3,7 +3,7 @@
 # settings (mux + session resume). Before the fix a "Connection: close" response never ended
 # for the client, and a client that half-closed its sending side hung the request.
 set -u
-B=${1:-$(dirname "$0")/../target/release/khaymali}; B=$(readlink -f "$B")
+B=${1:-$(dirname "$0")/../target/release/peyvand}; B=$(readlink -f "$B")
 T=$(mktemp -d); cd "$T" || exit 1
 PIDS=""; PASS=0; FAIL=0
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }; trap cleanup EXIT
@@ -44,9 +44,9 @@ async def main():
 asyncio.run(main())
 PY
 python3 origin.py & PIDS="$PIDS $!"
-KHAYMALI_KEY=$EXSK "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private >/dev/null 2>exit.log & PIDS="$PIDS $!"
+PEYVAND_KEY=$EXSK "$B" exit --listen 127.0.0.1:4440 --allow "$ENPK" --allow-private >/dev/null 2>exit.log & PIDS="$PIDS $!"
 sleep 1
-KHAYMALI_KEY=$ENSK "$B" entry --socks 127.0.0.1:1080 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool 8 >/dev/null 2>entry.log & PIDS="$PIDS $!"
+PEYVAND_KEY=$ENSK "$B" entry --socks 127.0.0.1:1080 --exit-pub "$EXPK" --exit 127.0.0.1:4440 --pool 8 >/dev/null 2>entry.log & PIDS="$PIDS $!"
 sleep 4
 grep -q "session_resume=true" entry.log && ok "default settings in use (mux + session resume)" || bad "session resume not active"
 out=$(python3 client.py close 2>&1); case "$out" in *STRESS-OK) ok "server EOF reaches the client (close-delimited response)";; *) bad "server EOF reaches the client: '$out'";; esac

@@ -699,15 +699,15 @@ pub async fn run(cfg: ExitCfg) -> Result<()> {
         });
     }
 
-    // FNT rateless fountain carrier: enabled with KHAYMALI_FNT_LISTEN=ADDR (feature `fountain-carrier`).
+    // FNT rateless fountain carrier: enabled with PEYVAND_FNT_LISTEN=ADDR (feature `fountain-carrier`).
     #[cfg(feature = "fountain-carrier")]
     {
-        if let Ok(fnt_addr) = std::env::var("KHAYMALI_FNT_LISTEN") {
+        if let Ok(fnt_addr) = std::env::var("PEYVAND_FNT_LISTEN") {
             let fnt_key = cfg
                 .camo
                 .as_ref()
                 .map(|c| c.secret.clone())
-                .ok_or_else(|| anyhow::anyhow!("KHAYMALI_FNT_LISTEN requires --camo-secret"))?;
+                .ok_or_else(|| anyhow::anyhow!("PEYVAND_FNT_LISTEN requires --camo-secret"))?;
             let mut fl = crate::fountain_carrier::FountainListener::bind(&fnt_addr, fnt_key).await?;
             eprintln!("[exit] FNT fountain carrier listening on {fnt_addr}");
             let (cfg_f, conn_sem_f, peer_quota_f, ctl_f, sreg_f) = (

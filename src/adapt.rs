@@ -972,7 +972,7 @@ fn learn_outage(g: &mut Inner) -> Vec<String> {
 // ---------------------------------------------------------------------------------------------
 
 fn render_state(l: &Learned) -> String {
-    let mut s = String::from("# khaymali learned patterns (safe to delete)\n");
+    let mut s = String::from("# peyvand learned patterns (safe to delete)\n");
     s.push_str(&format!("saved_unix={}\n", crate::util::now_unix()));
     if let Some(v) = l.kill_age_s {
         s.push_str(&format!("kill_age_s={v}\n"));
@@ -1375,7 +1375,7 @@ mod tests {
 
     #[test]
     fn learned_patterns_are_loaded_at_startup() {
-        let dir = std::env::temp_dir().join(format!("khaymali-adapt-{}", crate::util::now_unix()));
+        let dir = std::env::temp_dir().join(format!("peyvand-adapt-{}", crate::util::now_unix()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("adapt.state").to_string_lossy().to_string();
         let l = Learned { kill_age_s: Some(80), outage_period_s: None, outage_len_s: Some(15) };

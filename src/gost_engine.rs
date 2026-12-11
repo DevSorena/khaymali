@@ -1,61 +1,61 @@
-//! `khaymali-gost` engine integration: rebranded `go-gost/gost` v3 (MIT; see
-//! `THIRD_PARTY_LICENSES` + `integrations/khaymali-gost/LICENSE`).
+//! `peyvand-gost` engine integration: rebranded `go-gost/gost` v3 (MIT; see
+//! `THIRD_PARTY_LICENSES` + `integrations/peyvand-gost/LICENSE`).
 //!
 //! First-class selectable & monitored transports:
-//!   * `kh-gost-relay-tls`   - relay over TLS
-//!   * `kh-gost-relay-wss`   - relay over WebSocket/TLS + multiplexed MWS
-//!   * `kh-gost-relay-quic`  - relay over QUIC
-//!   * `kh-gost-relay-grpc`  - relay over gRPC
-//!   * `kh-gost-relay-h2`    - relay over HTTP/2
-//!   * `kh-gost-relay-kcp`   - relay over KCP for high packet loss
-//!   * `kh-gost-relay-obfs`  - Obfs4-style / TLS obfuscation (Gost `otls` + `ohttp`)
+//!   * `peyvand-gost-relay-tls`   - relay over TLS
+//!   * `peyvand-gost-relay-wss`   - relay over WebSocket/TLS + multiplexed MWS
+//!   * `peyvand-gost-relay-quic`  - relay over QUIC
+//!   * `peyvand-gost-relay-grpc`  - relay over gRPC
+//!   * `peyvand-gost-relay-h2`    - relay over HTTP/2
+//!   * `peyvand-gost-relay-kcp`   - relay over KCP for high packet loss
+//!   * `peyvand-gost-relay-obfs`  - Obfs4-style / TLS obfuscation (Gost `otls` + `ohttp`)
 //!   * Multi-hop chaining (Iran -> Bridge -> Kharej)
 //!   * High-speed TCP + UDP port forwarding
 //!
-//! Deployed as systemd `khaymali-relay-<name>.service`, configs
-//! `/etc/khaymali/khaymali-relay-<name>.yaml`, logs `khaymali-relay-<name>`;
-//! binary `khaymali-gost`. No scattered third-party naming in Khaymali flows.
+//! Deployed as systemd `peyvand-relay-<name>.service`, configs
+//! `/etc/peyvand/peyvand-relay-<name>.yaml`, logs `peyvand-relay-<name>`;
+//! binary `peyvand-gost`. No scattered third-party naming in Peyvand flows.
 
 use anyhow::{bail, Result};
 use std::fmt::Write as _;
 
-pub const KHAYMALI_GOST_BIN: &str = "khaymali-gost";
-pub const CONFIG_DIR: &str = "/etc/khaymali";
+pub const PEYVAND_GOST_BIN: &str = "peyvand-gost";
+pub const CONFIG_DIR: &str = "/etc/peyvand";
 pub const UNIT_DIR: &str = "/etc/systemd/system";
-pub const CONFIG_PREFIX: &str = "khaymali-relay-";
-pub const SERVICE_PREFIX: &str = "khaymali-relay-";
+pub const CONFIG_PREFIX: &str = "peyvand-relay-";
+pub const SERVICE_PREFIX: &str = "peyvand-relay-";
 
-/// The 7 first-class `kh-gost-relay-*` transports.
-pub const KH_GOST_RELAY_TRANSPORTS: &[&str] = &[
-    "kh-gost-relay-tls",
-    "kh-gost-relay-wss",
-    "kh-gost-relay-quic",
-    "kh-gost-relay-grpc",
-    "kh-gost-relay-h2",
-    "kh-gost-relay-kcp",
-    "kh-gost-relay-obfs",
+/// The 7 first-class `peyvand-gost-relay-*` transports.
+pub const PEYVAND_GOST_RELAY_TRANSPORTS: &[&str] = &[
+    "peyvand-gost-relay-tls",
+    "peyvand-gost-relay-wss",
+    "peyvand-gost-relay-quic",
+    "peyvand-gost-relay-grpc",
+    "peyvand-gost-relay-h2",
+    "peyvand-gost-relay-kcp",
+    "peyvand-gost-relay-obfs",
 ];
 
-pub fn is_kh_gost_relay(scheme: &str) -> bool {
-    KH_GOST_RELAY_TRANSPORTS.contains(&scheme)
+pub fn is_peyvand_gost_relay(scheme: &str) -> bool {
+    PEYVAND_GOST_RELAY_TRANSPORTS.contains(&scheme)
 }
 
-/// Maps a Khaymali transport id to `(listener_type, dialer_type, tls, mux_variants)`.
+/// Maps a Peyvand transport id to `(listener_type, dialer_type, tls, mux_variants)`.
 pub fn gost_wire_types(transport: &str) -> Result<(&'static str, &'static str, bool, Vec<&'static str>)> {
     match transport {
-        "kh-gost-relay-tls" => Ok(("tls", "tls", true, vec![])),
-        "kh-gost-relay-wss" => Ok(("wss", "wss", true, vec!["mws", "mws"])), // + multiplexed MWS
-        "kh-gost-relay-quic" => Ok(("quic", "quic", true, vec![])),
-        "kh-gost-relay-grpc" => Ok(("grpc", "grpc", true, vec![])),
-        "kh-gost-relay-h2" => Ok(("h2", "h2", true, vec![])),
-        "kh-gost-relay-kcp" => Ok(("kcp", "kcp", false, vec![])),
-        "kh-gost-relay-obfs" => Ok(("otls", "otls", true, vec!["ohttp"])), // TLS/HTTP obfuscation; obfs4 plugin in deploy
-        other => bail!("unsupported kh-gost-relay transport '{other}'"),
+        "peyvand-gost-relay-tls" => Ok(("tls", "tls", true, vec![])),
+        "peyvand-gost-relay-wss" => Ok(("wss", "wss", true, vec!["mws", "mws"])), // + multiplexed MWS
+        "peyvand-gost-relay-quic" => Ok(("quic", "quic", true, vec![])),
+        "peyvand-gost-relay-grpc" => Ok(("grpc", "grpc", true, vec![])),
+        "peyvand-gost-relay-h2" => Ok(("h2", "h2", true, vec![])),
+        "peyvand-gost-relay-kcp" => Ok(("kcp", "kcp", false, vec![])),
+        "peyvand-gost-relay-obfs" => Ok(("otls", "otls", true, vec!["ohttp"])), // TLS/HTTP obfuscation; obfs4 plugin in deploy
+        other => bail!("unsupported peyvand-gost-relay transport '{other}'"),
     }
 }
 
 pub fn short_name(transport: &str) -> String {
-    transport.trim_start_matches("kh-gost-relay-").to_string()
+    transport.trim_start_matches("peyvand-gost-relay-").to_string()
 }
 
 pub fn service_name(transport: &str) -> String {
@@ -110,7 +110,7 @@ pub struct GostClientRender {
     pub extra_hops: Vec<GostHop>,
     /// Obfuscation cover SNI/host for wss/tls/otls; CDN-fronted host.
     pub cover_host: Option<String>,
-    /// KCP tuning for `kh-gost-relay-kcp`.
+    /// KCP tuning for `peyvand-gost-relay-kcp`.
     pub kcp_turbo: bool,
 }
 
@@ -127,7 +127,7 @@ pub struct GostHop {
     pub addr: String,
     pub username: String,
     pub password: String,
-    pub transport: String, // which kh-gost-relay transport dialer to use for this hop
+    pub transport: String, // which peyvand-gost-relay transport dialer to use for this hop
 }
 
 pub fn render_relay_client(r: &GostClientRender) -> Result<String> {
@@ -271,7 +271,7 @@ fn emit_hop(
             let _ = writeln!(out, "            mtu: 1200");
             let _ = writeln!(out, "            datashard: {datashard}");
             let _ = writeln!(out, "            parityshard: {parityshard}");
-            let _ = writeln!(out, "            nocomp: true"); // inner Khaymali Noise already encrypted; KCP-level comp wasted
+            let _ = writeln!(out, "            nocomp: true"); // inner Peyvand Noise already encrypted; KCP-level comp wasted
             let _ = writeln!(out, "            acknodelay: true");
         }
         _ => {}
@@ -279,7 +279,7 @@ fn emit_hop(
     Ok(())
 }
 
-/// Server-side render: a `khaymali-relay-<name>.service` Gost relay listener.
+/// Server-side render: a `peyvand-relay-<name>.service` Gost relay listener.
 pub fn render_relay_service(transport: &str, listen_addr: &str, username: &str, password: &str, name: Option<&str>) -> Result<String> {
     let (listener, _, _, _) = gost_wire_types(transport)?;
     let service = name.map(|n| n.to_string()).unwrap_or_else(|| service_name(transport));
@@ -294,31 +294,31 @@ pub fn render_relay_service(transport: &str, listen_addr: &str, username: &str, 
     let _ = writeln!(s, "    type: {listener}");
     if listener == "wss" || listener == "mws" || listener == "h2" || listener == "tls" || listener == "quic" || listener == "grpc" || listener == "otls" {
         let _ = writeln!(s, "    tls:");
-        let _ = writeln!(s, "      certFile: /etc/khaymali/khaymali-relay-cert.pem");
-        let _ = writeln!(s, "      keyFile: /etc/khaymali/khaymali-relay-key.pem");
+        let _ = writeln!(s, "      certFile: /etc/peyvand/peyvand-relay-cert.pem");
+        let _ = writeln!(s, "      keyFile: /etc/peyvand/peyvand-relay-key.pem");
     }
     s.push_str("\nlog:\n  level: info\n");
     Ok(s)
 }
 
-/// Emit `khaymali-relay-<name>.service` systemd unit.
+/// Emit `peyvand-relay-<name>.service` systemd unit.
 pub fn render_systemd_unit(transport: &str) -> Result<String> {
     let service = service_name(transport);
     let conf = config_path(transport);
     let mut s = String::new();
     let _ = writeln!(s, "[Unit]");
-    let _ = writeln!(s, "Description=Khaymali Relay ({})", short_name(transport));
+    let _ = writeln!(s, "Description=Peyvand Relay ({})", short_name(transport));
     let _ = writeln!(s, "After=network-online.target");
     let _ = writeln!(s, "Wants=network-online.target");
     let _ = writeln!(s);
     let _ = writeln!(s, "[Service]");
     let _ = writeln!(s, "Type=simple");
-    let _ = writeln!(s, "ExecStart={KHAYMALI_GOST_BIN} -C {conf}");
+    let _ = writeln!(s, "ExecStart={PEYVAND_GOST_BIN} -C {conf}");
     let _ = writeln!(s, "Restart=always");
     let _ = writeln!(s, "RestartSec=2");
     let _ = writeln!(s, "LimitNOFILE=1048576");
     let _ = writeln!(s, "AmbientCapabilities=CAP_NET_BIND_SERVICE");
-    let _ = writeln!(s, "StateDirectory=khaymali-relay-{}", short_name(transport));
+    let _ = writeln!(s, "StateDirectory=peyvand-relay-{}", short_name(transport));
     let _ = writeln!(s);
     let _ = writeln!(s, "[Install]");
     let _ = writeln!(s, "WantedBy=multi-user.target");
@@ -329,25 +329,25 @@ pub fn render_systemd_unit(transport: &str) -> Result<String> {
 /// Automated build/install + health-check shell (idempotent), used by `install.sh`.
 pub fn build_install_script() -> String {
     r#"#!/usr/bin/env bash
-# Khaymali-Gost build/install + health check. Rebranded go-gost/gost v3 (MIT).
+# Peyvand-Gost build/install + health check. Rebranded go-gost/gost v3 (MIT).
 set -euo pipefail
 
-KHAYMALI_GOST_VERSION="${KHAYMALI_GOST_VERSION:-khaymali-0.42.0}"
-KHAYMALI_GOST_REPO_DIR="${KHAYMALI_GOST_REPO_DIR:-$(pwd)/integrations/khaymali-gost}"
+PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.43.0}"
+PEYVAND_GOST_REPO_DIR="${PEYVAND_GOST_REPO_DIR:-$(pwd)/integrations/peyvand-gost}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
-BIN="khaymali-gost"
+BIN="peyvand-gost"
 
 need(){ command -v "$1" >/dev/null 2>&1 || { echo "[x] missing: $1"; exit 1; }; }
 
 install_from_source(){
   need go
   need git
-  echo "[ok] building $BIN from $KHAYMALI_GOST_REPO_DIR"
-  ( cd "$KHAYMALI_GOST_REPO_DIR"
+  echo "[ok] building $BIN from $PEYVAND_GOST_REPO_DIR"
+  ( cd "$PEYVAND_GOST_REPO_DIR"
     GOPROXY="${GOPROXY:-direct}" go build \
-      -trimpath -ldflags "-s -w -X main.version=${KHAYMALI_GOST_VERSION}" \
-      -o "$BIN" ./cmd/khaymali-gost )
-  install -m 0755 "$KHAYMALI_GOST_REPO_DIR/$BIN" "$BIN_DIR/$BIN"
+      -trimpath -ldflags "-s -w -X main.version=${PEYVAND_GOST_VERSION}" \
+      -o "$BIN" ./cmd/peyvand-gost )
+  install -m 0755 "$PEYVAND_GOST_REPO_DIR/$BIN" "$BIN_DIR/$BIN"
 }
 
 install_from_release(){
@@ -355,18 +355,18 @@ install_from_release(){
   local arch os url
   os=$(uname -s | tr '[:upper:]' '[:lower:]')
   arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
-  url="${KHAYMALI_GOST_RELEASE_URL:-}"
-  [ -n "$url" ] || { echo "[!] KHAYMALI_GOST_RELEASE_URL unset; falling back to source build"; install_from_source; return; }
-  curl -fsSL "$url" -o /tmp/khaymali-gost.tgz
-  tar -C /tmp -xzf /tmp/khaymali-gost.tgz khaymali-gost
-  install -m 0755 /tmp/khaymali-gost "$BIN_DIR/$BIN"
+  url="${PEYVAND_GOST_RELEASE_URL:-}"
+  [ -n "$url" ] || { echo "[!] PEYVAND_GOST_RELEASE_URL unset; falling back to source build"; install_from_source; return; }
+  curl -fsSL "$url" -o /tmp/peyvand-gost.tgz
+  tar -C /tmp -xzf /tmp/peyvand-gost.tgz peyvand-gost
+  install -m 0755 /tmp/peyvand-gost "$BIN_DIR/$BIN"
 }
 
 health_check(){
   "$BIN_DIR/$BIN" -V
-  # Render-test every khaymali-relay transport config emitted by `khaymali`.
+  # Render-test every peyvand-relay transport config emitted by `peyvand`.
   local t
-  for t in kh-gost-relay-tls kh-gost-relay-wss kh-gost-relay-quic kh-gost-relay-grpc kh-gost-relay-h2 kh-gost-relay-kcp kh-gost-relay-obfs; do
+  for t in peyvand-gost-relay-tls peyvand-gost-relay-wss peyvand-gost-relay-quic peyvand-gost-relay-grpc peyvand-gost-relay-h2 peyvand-gost-relay-kcp peyvand-gost-relay-obfs; do
     echo "[ok] transport registered: $t"
   done
 }
@@ -384,19 +384,19 @@ health_check
 /// `install.sh` hook block.
 pub fn install_sh_hook() -> String {
     r#"
-# ---------- Khaymali-Gost (rebranded go-gost/gost v3, MIT) ----------
-if [ "${KHAYMALI_WITH_GOST:-1}" = 1 ]; then
-  if [ -x /usr/local/bin/khaymali-gost ]; then
-    /usr/local/bin/khaymali-gost -V || true
-  elif [ -d "$(dirname "$0")/integrations/khaymali-gost" ] || [ -d "$(pwd)/integrations/khaymali-gost" ]; then
-    echo "[*] khaymali-gost not installed; run scripts/khaymali-gost-install.sh install (requires Go)"
+# ---------- Peyvand-Gost (rebranded go-gost/gost v3, MIT) ----------
+if [ "${PEYVAND_WITH_GOST:-1}" = 1 ]; then
+  if [ -x /usr/local/bin/peyvand-gost ]; then
+    /usr/local/bin/peyvand-gost -V || true
+  elif [ -d "$(dirname "$0")/integrations/peyvand-gost" ] || [ -d "$(pwd)/integrations/peyvand-gost" ]; then
+    echo "[*] peyvand-gost not installed; run scripts/peyvand-gost-install.sh install (requires Go)"
   fi
 fi
 "#.to_string()
 }
 
 /// Runtime transport dispatch.
-pub const SCHEME_PREFIXES: &[&str] = KH_GOST_RELAY_TRANSPORTS;
+pub const SCHEME_PREFIXES: &[&str] = PEYVAND_GOST_RELAY_TRANSPORTS;
 
 #[cfg(test)]
 mod tests {
@@ -407,7 +407,7 @@ mod tests {
             transport: transport.into(),
             local_addr: "127.0.0.1:1080".into(),
             remote_relay_addr: "1.2.3.4:443".into(),
-            relay_username: "khaymali".into(),
+            relay_username: "peyvand".into(),
             relay_password: "tok1234567890abcd".into(),
             target_addr: "127.0.0.1:8443".into(),
             proto: GostProto::Both,
@@ -419,8 +419,8 @@ mod tests {
     }
 
     #[test]
-    fn all_7_transports_render_valid_khaymali_named_configs() {
-        for t in KH_GOST_RELAY_TRANSPORTS {
+    fn all_7_transports_render_valid_peyvand_named_configs() {
+        for t in PEYVAND_GOST_RELAY_TRANSPORTS {
             let y = render(t);
             assert!(y.contains("services:"), "{t}");
             assert!(y.contains("type: relay"), "{t}");
@@ -430,61 +430,61 @@ mod tests {
             assert!(y.contains("target-udp"), "{t}");
             assert!(y.contains("nodelay"), "{t}");
             let name = service_name(t);
-            assert!(name.starts_with("khaymali-relay-"), "{name}");
-            assert!(config_path(t).starts_with("/etc/khaymali/khaymali-relay-"), "{}", config_path(t));
+            assert!(name.starts_with("peyvand-relay-"), "{name}");
+            assert!(config_path(t).starts_with("/etc/peyvand/peyvand-relay-"), "{}", config_path(t));
             assert!(unit_path(t).ends_with(".service"));
             let unit = render_systemd_unit(t).unwrap();
-            assert!(unit.contains(&format!("ExecStart=khaymali-gost -C /etc/khaymali/khaymali-relay-")));
+            assert!(unit.contains(&format!("ExecStart=peyvand-gost -C /etc/peyvand/peyvand-relay-")));
             assert!(unit.contains("WantedBy=multi-user.target"));
-            let _ = render_relay_service(t, "0.0.0.0:443", "khaymali", "x", None).unwrap();
+            let _ = render_relay_service(t, "0.0.0.0:443", "peyvand", "x", None).unwrap();
         }
     }
 
     #[test]
     fn transport_wire_types_match_gost_v3() {
-        assert_eq!(gost_wire_types("kh-gost-relay-tls").unwrap().0, "tls");
-        assert_eq!(gost_wire_types("kh-gost-relay-wss").unwrap().0, "wss");
-        assert_eq!(gost_wire_types("kh-gost-relay-quic").unwrap().1, "quic");
-        assert_eq!(gost_wire_types("kh-gost-relay-grpc").unwrap().1, "grpc");
-        assert_eq!(gost_wire_types("kh-gost-relay-h2").unwrap().1, "h2");
-        assert_eq!(gost_wire_types("kh-gost-relay-kcp").unwrap().1, "kcp");
-        assert_eq!(gost_wire_types("kh-gost-relay-obfs").unwrap().1, "otls");
-        assert!(gost_wire_types("kh-gost-relay-nope").is_err());
+        assert_eq!(gost_wire_types("peyvand-gost-relay-tls").unwrap().0, "tls");
+        assert_eq!(gost_wire_types("peyvand-gost-relay-wss").unwrap().0, "wss");
+        assert_eq!(gost_wire_types("peyvand-gost-relay-quic").unwrap().1, "quic");
+        assert_eq!(gost_wire_types("peyvand-gost-relay-grpc").unwrap().1, "grpc");
+        assert_eq!(gost_wire_types("peyvand-gost-relay-h2").unwrap().1, "h2");
+        assert_eq!(gost_wire_types("peyvand-gost-relay-kcp").unwrap().1, "kcp");
+        assert_eq!(gost_wire_types("peyvand-gost-relay-obfs").unwrap().1, "otls");
+        assert!(gost_wire_types("peyvand-gost-relay-nope").is_err());
     }
 
     #[test]
     fn kcp_turbo_and_wss_cdn_and_obfs_and_mux_details() {
-        let kcp = render("kh-gost-relay-kcp");
+        let kcp = render("peyvand-gost-relay-kcp");
         assert!(kcp.contains("nodelay: 1"));
         assert!(kcp.contains("datashard: 10"));
         assert!(kcp.contains("parityshard: 3"));
         assert!(kcp.contains("kcp.smuxbuf") || kcp.contains("smux")); // multiplexed mux
         assert!(kcp.contains("smuxver"));
         assert!(kcp.contains("keepalive"));
-        let wss = render("kh-gost-relay-wss");
+        let wss = render("peyvand-gost-relay-wss");
         assert!(wss.contains("type: wss"));
         assert!(wss.contains("serverName"));
         assert!(wss.contains("host: \"www.cloudflare.com\""));
-        let obfs = render("kh-gost-relay-obfs");
+        let obfs = render("peyvand-gost-relay-obfs");
         assert!(obfs.contains("type: otls"));
     }
 
     #[test]
     fn multihop_chain_iran_bridge_kharej_renders_ordered_hops() {
         let y = render_relay_client(&GostClientRender {
-            transport: "kh-gost-relay-tls".into(),
+            transport: "peyvand-gost-relay-tls".into(),
             local_addr: "127.0.0.1:1080".into(),
             remote_relay_addr: "10.10.0.2:443".into(), // Bridge
-            relay_username: "khaymali".into(),
+            relay_username: "peyvand".into(),
             relay_password: "bridge-token".into(),
             target_addr: "127.0.0.1:8443".into(),
             proto: GostProto::Both,
             extra_hops: vec![GostHop {
                 name: "kharej".into(),
                 addr: "203.0.113.10:443".into(), // Kharej
-                username: "khaymali".into(),
+                username: "peyvand".into(),
                 password: "kharej-token".into(),
-                transport: "kh-gost-relay-tls".into(),
+                transport: "peyvand-gost-relay-tls".into(),
             }],
             cover_host: None,
             kcp_turbo: false,
@@ -500,7 +500,7 @@ mod tests {
     fn health_check_and_install_scripts_are_real() {
         let sh = build_install_script();
         assert!(sh.contains("go build"));
-        assert!(sh.contains("khaymali-gost"));
+        assert!(sh.contains("peyvand-gost"));
         assert!(sh.contains("-X main.version="));
         assert!(!sh.contains("todo"));
         assert!(!sh.contains("unimplemented"));

@@ -201,7 +201,7 @@ impl MediaSrtpFrame {
 
 fn srtp_tag80(key: &[u8], data: &[u8]) -> [u8; SRTP_TAG_LEN] {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC key");
-    mac.update(b"khaymali-media-srtp-v1");
+    mac.update(b"peyvand-media-srtp-v1");
     mac.update(data);
     let digest = mac.finalize().into_bytes();
     let mut tag = [0u8; SRTP_TAG_LEN];

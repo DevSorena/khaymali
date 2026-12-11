@@ -87,11 +87,11 @@ impl ProbeGuard {
         Self { enabled: true, cfg, map: HashMap::new(), dropped: 0, bans: 0 }
     }
 
-    /// Default config; `KHAYMALI_PROBE_GUARD=off|0|false` disables it (many clients behind one
+    /// Default config; `PEYVAND_PROBE_GUARD=off|0|false` disables it (many clients behind one
     /// CGNAT /24 plus a flooder in the same /24 is the case where an operator may prefer that).
     pub fn from_env() -> Self {
         let mut g = Self::default();
-        if let Ok(v) = std::env::var("KHAYMALI_PROBE_GUARD") {
+        if let Ok(v) = std::env::var("PEYVAND_PROBE_GUARD") {
             if matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no") {
                 g.enabled = false;
             }

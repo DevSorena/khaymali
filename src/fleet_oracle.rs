@@ -1,6 +1,6 @@
 //! Signed Ed25519 Cluster Threat Intelligence Oracle (`FleetPathOracle`) & Active Probe Mimicry.
 //!
-//! Two release-grade hostile-network defenses built on Khaymali's pure-Rust Ed25519 core:
+//! Two release-grade hostile-network defenses built on Peyvand's pure-Rust Ed25519 core:
 //!
 //! 1. **FleetPathOracle (Early-Warning Gossip):** When one Entry/Bridge node detects carrier
 //!    censorship or severe throttling on an operator/ISP, it signs a compact 96-byte advisory with

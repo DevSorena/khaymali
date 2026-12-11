@@ -13,7 +13,7 @@
 //! with time, so a carrier that failed recently drifts back to its default position within
 //! minutes to an hour instead of being buried for good.
 //!
-//! `KHAYMALI_TRANSPORT_RANK=off` restores the fixed order; `KHAYMALI_TRANSPORT_RANK_WINDOW=N`
+//! `PEYVAND_TRANSPORT_RANK=off` restores the fixed order; `PEYVAND_TRANSPORT_RANK_WINDOW=N`
 //! (default 20) sets the EWMA window.
 
 use crate::{predict, stats};
@@ -202,7 +202,7 @@ pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         !matches!(
-            std::env::var("KHAYMALI_TRANSPORT_RANK")
+            std::env::var("PEYVAND_TRANSPORT_RANK")
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase()
@@ -215,7 +215,7 @@ pub fn enabled() -> bool {
 fn global() -> &'static Mutex<Ranker> {
     static R: OnceLock<Mutex<Ranker>> = OnceLock::new();
     R.get_or_init(|| {
-        let w = std::env::var("KHAYMALI_TRANSPORT_RANK_WINDOW")
+        let w = std::env::var("PEYVAND_TRANSPORT_RANK_WINDOW")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
             .unwrap_or(20);

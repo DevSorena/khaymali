@@ -70,8 +70,8 @@ struct St {
 fn path_intel_active() -> bool {
     static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ACTIVE.get_or_init(|| {
-        // Default ON for best path selection; set KHAYMALI_PATH_INTEL=off to disable.
-        std::env::var("KHAYMALI_PATH_INTEL")
+        // Default ON for best path selection; set PEYVAND_PATH_INTEL=off to disable.
+        std::env::var("PEYVAND_PATH_INTEL")
             .map(|v| {
                 let v = v.to_ascii_lowercase();
                 !(v == "off" || v == "0" || v == "false" || v == "shadow")

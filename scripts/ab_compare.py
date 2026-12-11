@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A/B comparison of two stress_harsh.sh output dirs (e.g. shadow vs active).
 
-usage: python3 scripts/ab_compare.py /tmp/khaymali-shadow /tmp/khaymali-active [--json out.json]
+usage: python3 scripts/ab_compare.py /tmp/peyvand-shadow /tmp/peyvand-active [--json out.json]
 
 Aggregates all repetitions per profile x client-step (`<profile>-<step>-r<N>.json`; legacy
 `<profile>-<step>.json` also accepted) and reports the median ok%, p95, p99, goodput and the NLP
@@ -77,7 +77,7 @@ def main(argv):
         with open(argv[argv.index("--json") + 1], "w", encoding="utf-8") as fh:
             json.dump(rows, fh, indent=2)
     if clean_worse:
-        print("GATE: B is worse on the clean profile -> do NOT enable KHAYMALI_NLP_MODE=active.")
+        print("GATE: B is worse on the clean profile -> do NOT enable PEYVAND_NLP_MODE=active.")
         return 1
     print("GATE: clean profile not worse." + (" Review WORSE rows before enabling active mode." if worse else ""))
     return 0

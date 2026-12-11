@@ -1,6 +1,6 @@
 //! Minimal, dependency-free JSON value + Base64 codec (`src/hjson.rs`).
 //!
-//! Khaymali keeps a zero-extra-crate policy (`--locked` builds, small audit surface). The Khaymali
+//! Peyvand keeps a zero-extra-crate policy (`--locked` builds, small audit surface). The Peyvand
 //! port needs JSON for state files (`spoof.json`, `hubs.json`, `nodes.json`,
 //! `swap.json`) and for wire bundles (`BAGHER:`, `SPOOF1:`), and Base64 for those bundles.
 //! This module is intentionally strict: it rejects trailing garbage, unpaired surrogates,

@@ -1,15 +1,15 @@
 [Unit]
-Description=Khaymali Tunnel Bridge Relay
+Description=Peyvand Tunnel Entry Node
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/khaymali/bridge.env
-ExecStart=/usr/local/bin/khaymali bridge   --entry ${KHAYMALI_ENTRY}   --entry-pub ${KHAYMALI_ENTRY_PUB}   --exit ${KHAYMALI_EXIT}   --pool ${KHAYMALI_POOL:-16}   --metrics ${KHAYMALI_METRICS:-127.0.0.1:9111}   --control /run/khaymali/bridge.sock
-RuntimeDirectory=khaymali
+EnvironmentFile=/etc/peyvand/entry.env
+ExecStart=/usr/local/bin/peyvand entry   --socks ${PEYVAND_SOCKS:-127.0.0.1:1080}   --exit-pub ${PEYVAND_EXIT_PUB}   --exit ${PEYVAND_EXIT}   --pool ${PEYVAND_POOL:-16}   --metrics ${PEYVAND_METRICS:-127.0.0.1:9109}   --control /run/peyvand/entry.sock
+RuntimeDirectory=peyvand
 RuntimeDirectoryMode=0750
-StateDirectory=khaymali
+StateDirectory=peyvand
 StateDirectoryMode=0750
 Restart=on-failure
 RestartSec=3
@@ -30,7 +30,7 @@ MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 UMask=0077
 TimeoutStopSec=20
-ReadWritePaths=/var/lib/khaymali /run/khaymali
+ReadWritePaths=/var/lib/peyvand /run/peyvand
 
 [Install]
 WantedBy=multi-user.target

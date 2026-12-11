@@ -13,7 +13,7 @@
 //! loses to an untried one within a few handshakes; a working arm stays chosen. 5 % of choices are
 //! random so a changed filter is noticed.
 //!
-//! Pure logic; `KHAYMALI_FRAGMENT=off` still forces `Off` at the call site.
+//! Pure logic; `PEYVAND_FRAGMENT=off` still forces `Off` at the call site.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

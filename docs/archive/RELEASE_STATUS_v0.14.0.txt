@@ -1,4 +1,4 @@
-Khaymali v0.14.0 — Adaptive Network Intelligence Completion
+Peyvand v0.14.0 — Adaptive Network Intelligence Completion
 
 Source changes included:
 - calibrated degradation-risk prediction with holdout metrics and persisted calibrator

@@ -1,4 +1,4 @@
-# Khaymali v0.7.0 — Complete Release Notes
+# Peyvand v0.7.0 — Complete Release Notes
 
 ## Implemented Subsystems & Architectural Upgrades
 
@@ -22,6 +22,6 @@
    - Removed static XOR header masking, added strict header magic/bounds/AEAD tag validation (`ktun_proto.h`, `k_tcpmux.c`), and documented strict ciphertext-only boundaries.
 
 6. **CLI, Control Plane, Prometheus Metrics & Negative Security Gates:**
-   - Added `khaymali transports` and `khaymali verify-config` CLI commands (`src/main.rs`).
+   - Added `peyvand transports` and `peyvand verify-config` CLI commands (`src/main.rs`).
    - Added `sessions.status`, `transports.list`, and `l3.status` Control API RPCs (`src/control.rs`) and metrics (`src/stats.rs`).
    - Added negative & integration test gates #15–#17 in `tests/neg_security.rs`.

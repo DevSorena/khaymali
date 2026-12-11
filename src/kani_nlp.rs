@@ -3,7 +3,7 @@
 //! Strictly advisory/diagnostic, off the Data Plane hot path. Zero external dependencies.
 //!
 //! v4 upgrades:
-//! 1. 7th class `NetIntent::Unrelated` (balanced 112-sample EN/FA corpus incl. normal khaymali logs)
+//! 1. 7th class `NetIntent::Unrelated` (balanced 112-sample EN/FA corpus incl. normal peyvand logs)
 //!    + 2048 hashed buckets + exact 32-bit FNV known-network vocabulary filter + explicit `has_magic`
 //!    boolean (eliminates bucket-collision false positives on junk/unrelated logs).
 //! 2. Per-class risk-aware confidence/gap/streak thresholds + sqrt(N) length-normalized logits
@@ -40,7 +40,7 @@ pub const MIN_CONFIDENCE: f32 = 0.50;
 
 /// Log-level / plumbing words carrying no network intent.
 const STOP: &[&str] = &[
-    "warn", "warning", "error", "err", "info", "debug", "trace", "khaymali", "entry", "exit",
+    "warn", "warning", "error", "err", "info", "debug", "trace", "peyvand", "entry", "exit",
     "bridge", "retry", "the", "a", "an", "of", "to", "is", "are", "was", "were", "and", "or",
     "at", "in", "on", "by", "for", "with", "from", "os", "after", "very", "too", "that", "this",
     "در", "به", "از", "با", "برای", "که", "این", "آن", "همه", "چیز", "خیلی", "فقط", "ولی",
@@ -420,7 +420,7 @@ impl TinyNetNlp {
                 "dial timeout stage_dial refused",
                 "stage_dial io timeout no route",
             ],
-            // 6: Unrelated (general system/app logs + normal khaymali operational logs)
+            // 6: Unrelated (general system/app logs + normal peyvand operational logs)
             &[
                 "user logged in successfully session created admin dashboard",
                 "config reloaded systemd service started daemon ready",
@@ -1004,10 +1004,10 @@ impl TinyNetNlp {
         Self::from_artifact_bytes(&bytes)
     }
 
-    /// Load the active model from `KHAYMALI_NLP_MODEL_PATH` if configured and valid,
+    /// Load the active model from `PEYVAND_NLP_MODEL_PATH` if configured and valid,
     /// otherwise fall back safely to the immutable pretrained baseline.
     pub fn load_configured_or_pretrained() -> Self {
-        match std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
+        match std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
             Some(path) => match Self::load_artifact(&path) {
                 Ok(model) => model,
                 Err(err) => {
@@ -1297,7 +1297,7 @@ pub fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), St
     use std::io::Write;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos()).unwrap_or(0);
-    let tmp = path.with_extension(format!("khaymali-model-{}-{stamp}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("peyvand-model-{}-{stamp}.tmp", std::process::id()));
     #[cfg(unix)]
     let mut file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -1357,14 +1357,14 @@ impl NlpAdvisor {
 
     pub fn with_cooldown(cooldown: Duration) -> Self {
         let nlp = TinyNetNlp::load_configured_or_pretrained();
-        let candidate_model = match std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) {
+        let candidate_model = match std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) {
             Some(path) => match TinyNetNlp::load_artifact(&path) {
                 Ok(model) => Some(model),
                 Err(err) => { eprintln!("[nlp] candidate artifact load failed; candidate ignored: {err}"); None }
             },
             None => None,
         };
-        let candidate_learned: Vec<String> = std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH")
+        let candidate_learned: Vec<String> = std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH")
             .map(std::path::PathBuf::from)
             .and_then(|p| std::fs::read_to_string(p.with_extension("learned.txt")).ok())
             .map(|s| s.lines().filter(|l| !l.trim().is_empty()).take(4096).map(str::to_string).collect())
@@ -1422,8 +1422,8 @@ impl NlpAdvisor {
         self.candidate_model = None;
         self.candidate_learned.clear();
         self.previous_model = None;
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("previous.model")); }
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("previous.model")); }
         self.last = None;
         self.streak = 0;
         self.last_pred = None;
@@ -1434,7 +1434,7 @@ impl NlpAdvisor {
     /// Reset in-memory online learning and persist the baseline when an artifact path is configured.
     pub fn reset_online_learning_and_persist(&mut self) -> bool {
         self.reset_online_learning();
-        match std::env::var_os("KHAYMALI_NLP_MODEL_PATH") {
+        match std::env::var_os("PEYVAND_NLP_MODEL_PATH") {
             Some(path) => self.nlp.save_artifact_atomic(&std::path::PathBuf::from(path)).is_ok(),
             None => true,
         }
@@ -1443,7 +1443,7 @@ impl NlpAdvisor {
     /// Atomically replace the in-memory model from the configured artifact path.
     /// Pending feedback and temporal state are cleared so labels cannot cross model versions.
     pub fn reload_configured_model(&mut self) -> bool {
-        let Some(path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) else { return false; };
+        let Some(path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) else { return false; };
         let Ok(model) = TinyNetNlp::load_artifact(&path) else { return false; };
         let previous = std::mem::replace(&mut self.nlp, model);
         self.pending_feedback = None;
@@ -1474,7 +1474,7 @@ impl NlpAdvisor {
             self.nlp.decay_online_weights();
             // v0.15.1: no disk I/O here; gate() runs under the runtime lock on every event.
             // Serialize only; the runtime writes after releasing the lock.
-            if let Some(path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
+            if let Some(path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
                 if let Ok(bytes) = self.nlp.to_artifact_bytes() {
                     self.pending_writes.push(PendingWrite { path, bytes });
                 }
@@ -1539,8 +1539,8 @@ impl NlpAdvisor {
         let candidate = self.candidate_model.as_mut().expect("candidate initialized");
         let before = candidate.clone();
         if !candidate.train_online_verified(&text, intent, now) { return false; }
-        if let Some(candidate_path) = std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) {
-            if let Some(active_path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
+        if let Some(candidate_path) = std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) {
+            if let Some(active_path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
                 if candidate_path == active_path { *candidate = before; return false; }
             }
             // v0.15.1: serialize only; the runtime writes it outside its lock.
@@ -1568,7 +1568,7 @@ impl NlpAdvisor {
     pub fn discard_candidate(&mut self) {
         self.candidate_model = None;
         self.candidate_learned.clear();
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
     }
 
     /// Promote only after an independently labeled holdout demonstrates improvement without
@@ -1595,7 +1595,7 @@ impl NlpAdvisor {
         }
         if candidate_acc < base_acc + min_accuracy_gain_pp.max(0.0) { return CandidatePromotionDecision::NoImprovement; }
         let candidate = self.candidate_model.take().expect("candidate checked above");
-        if let Some(active_path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
+        if let Some(active_path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
             let backup = active_path.with_extension("previous.model");
             if self.nlp.save_artifact_atomic(&backup).is_err() || candidate.save_artifact_atomic(&active_path).is_err() {
                 self.candidate_model = Some(candidate);
@@ -1610,21 +1610,21 @@ impl NlpAdvisor {
         self.last_pred = None;
         self.last_action_at = None;
         self.last_decay_at = Instant::now();
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
         CandidatePromotionDecision::Promoted
     }
 
     pub fn rollback_promoted_model(&mut self) -> bool {
         let previous = if let Some(model) = self.previous_model.take() { Some(model) } else {
-            std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from)
+            std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from)
                 .and_then(|path| TinyNetNlp::load_artifact(&path.with_extension("previous.model")).ok())
         };
         let Some(previous) = previous else { return false; };
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
             if previous.save_artifact_atomic(&path).is_err() { self.previous_model = Some(previous); return false; }
         }
         self.nlp = previous;
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("previous.model")); }
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("previous.model")); }
         self.candidate_model = None;
         self.candidate_learned.clear();
         self.pending_feedback = None;
@@ -1633,7 +1633,7 @@ impl NlpAdvisor {
         self.last_pred = None;
         self.last_action_at = None;
         self.last_decay_at = Instant::now();
-        if let Some(path) = std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
+        if let Some(path) = std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").map(std::path::PathBuf::from) { let _ = std::fs::remove_file(path.with_extension("learned.txt")); let _ = std::fs::remove_file(path); }
         true
     }
 
@@ -1672,7 +1672,7 @@ impl Default for NlpAdvisor {
 mod tests {
     use super::*;
 
-    /// v0.15.1: NlpAdvisor reads KHAYMALI_NLP_* env vars; tests constructing one serialize here.
+    /// v0.15.1: NlpAdvisor reads PEYVAND_NLP_* env vars; tests constructing one serialize here.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     fn env_guard() -> std::sync::MutexGuard<'static, ()> {
         ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -1712,7 +1712,7 @@ mod tests {
     #[test]
     fn tdd_log_noise_and_persian_digits_do_not_change_verdict() {
         let nlp = TinyNetNlp::new_pretrained();
-        let noisy = "2026-11-26T10:11:12Z WARN khaymali::entry pid=4121 CONNECTION RESET BY PEER (retry 3/5) [fd=17]";
+        let noisy = "2026-11-26T10:11:12Z WARN peyvand::entry pid=4121 CONNECTION RESET BY PEER (retry 3/5) [fd=17]";
         assert_eq!(intent(&nlp, noisy), NetIntent::EarlyRst);
         assert_eq!(intent(&nlp, "فریز و توقف وسط دانلود ۱۶۳۸۴"), NetIntent::ByteFreeze);
     }
@@ -1840,7 +1840,7 @@ mod tests {
     #[test]
     fn model_artifact_atomic_file_roundtrip() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("khaymali-model-{}-{stamp}.bin", std::process::id()));
+        let path = std::env::temp_dir().join(format!("peyvand-model-{}-{stamp}.bin", std::process::id()));
         let model = TinyNetNlp::new_pretrained();
         model.save_artifact_atomic(&path).unwrap();
         let loaded = TinyNetNlp::load_artifact(&path).unwrap();
@@ -1896,7 +1896,7 @@ mod tests {
     fn advisor_reload_preserves_rollback_capability() {
         let _env = env_guard();
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let model_path = std::env::temp_dir().join(format!("khaymali-reload-{}-{stamp}.model", std::process::id()));
+        let model_path = std::env::temp_dir().join(format!("peyvand-reload-{}-{stamp}.model", std::process::id()));
         let mut updated = TinyNetNlp::new_pretrained();
         let _ = updated.train_online_verified("isp_edge_reload_token", NetIntent::PmtuDrop, Instant::now());
         updated.save_artifact_atomic(&model_path).unwrap();

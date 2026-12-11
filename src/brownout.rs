@@ -20,7 +20,7 @@
 //! Hysteresis: `Healthy -> Degraded` after 3 bad ticks in a row, `-> Strangled` after 6 ticks
 //! with two or more signals, back to `Degraded` after 4 ticks without two signals and to
 //! `Healthy` after 8 clean ticks. The autopilot only *reports* by default; acting on it
-//! (`KHAYMALI_AUTOPILOT_BROWNOUT=act`) is an explicit opt-in.
+//! (`PEYVAND_AUTOPILOT_BROWNOUT=act`) is an explicit opt-in.
 
 pub const DEMAND_UP_KBPS: f64 = 6.0;
 pub const DEMAND_STREAMS: i64 = 2;

@@ -12,9 +12,9 @@
 //! Use it where SBS-X's fixed `(K, M)` code is the wrong tool: 40-70 % random loss, deep fades, a
 //! return path that loses most acks, or no useful RTT estimate.
 //!
-//! Environment: `KHAYMALI_FNT_PPS` (send rate, packets/s, default 3000), `KHAYMALI_FNT_RTO_MS`
-//! (ack wait before a repair round, default 600), `KHAYMALI_FNT_K` (source symbols per generation,
-//! 1..=64, default 32), `KHAYMALI_FNT_PAD` (max random padding bytes, default 32).
+//! Environment: `PEYVAND_FNT_PPS` (send rate, packets/s, default 3000), `PEYVAND_FNT_RTO_MS`
+//! (ack wait before a repair round, default 600), `PEYVAND_FNT_K` (source symbols per generation,
+//! 1..=64, default 32), `PEYVAND_FNT_PAD` (max random padding bytes, default 32).
 
 use crate::fountain::{Ack, Receiver, Sender, KIND_ACK, KIND_DATA};
 use crate::sbsx::{flags, open_frame, seal_frame, SbsxHeader};
@@ -52,11 +52,11 @@ fn env_u64(name: &str, default: u64, lo: u64, hi: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// Direction key: `HMAC(secret, "khaymali/fnt/dir/v1" || label)`.
+/// Direction key: `HMAC(secret, "peyvand/fnt/dir/v1" || label)`.
 fn dir_key(key: &[u8], label: &[u8]) -> Vec<u8> {
     match <Hmac<Sha256> as Mac>::new_from_slice(key) {
         Ok(mut m) => {
-            m.update(b"khaymali/fnt/dir/v1");
+            m.update(b"peyvand/fnt/dir/v1");
             m.update(label);
             m.finalize().into_bytes().to_vec()
         }
@@ -102,10 +102,10 @@ fn spawn_session(
     let (mut app_r, mut app_w) = split(internal);
 
     tokio::spawn(async move {
-        let pps = env_u64("KHAYMALI_FNT_PPS", 3000, 50, 30_000) as f64;
-        let rto = env_u64("KHAYMALI_FNT_RTO_MS", 600, 40, 10_000);
-        let gen_syms = env_u64("KHAYMALI_FNT_K", 32, 1, 64) as usize;
-        let pad = env_u64("KHAYMALI_FNT_PAD", 32, 0, 128) as usize;
+        let pps = env_u64("PEYVAND_FNT_PPS", 3000, 50, 30_000) as f64;
+        let rto = env_u64("PEYVAND_FNT_RTO_MS", 600, 40, 10_000);
+        let gen_syms = env_u64("PEYVAND_FNT_K", 32, 1, 64) as usize;
+        let pad = env_u64("PEYVAND_FNT_PAD", 32, 0, 128) as usize;
 
         let mut tx = Sender::new(SYM_LEN, gen_syms, 12, rto);
         let mut rx = Receiver::new();

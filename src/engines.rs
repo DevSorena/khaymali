@@ -1,6 +1,6 @@
 //! Tunnel Engines (FRP & Backhaul), Setup Planner, and Auto Pool (`src/engines.rs`).
 //!
-//! Full Rust port of Khaymali's FRP/Backhaul engine management, `backhaulconf.go`,
+//! Full Rust port of Peyvand's FRP/Backhaul engine management, `backhaulconf.go`,
 //! `perf_frp.go`, `perf_backhaul.go`, `setup.go`, and `setup_autopool.go`:
 //!   * **FRP Manager (`frps`/`frpc`)**: generates TOML for `tcp`, `kcp`, `quic`, and `websocket`
 //!     transports, optional PROXY protocol (`v1`/`v2`), per-proxy bandwidth cap (MB/s), and TCP
@@ -46,7 +46,7 @@ impl Default for EnginePaths {
             backhaul_dir: "/etc/backhaul".into(),
             unit_dir: "/etc/systemd/system".into(),
             bin_dir: "/usr/local/bin".into(),
-            config_dir: "/etc/khaymali".into(),
+            config_dir: "/etc/peyvand".into(),
         }
     }
 }
@@ -183,7 +183,7 @@ impl FrpConfig {
         let conf_path = format!("{}/{role}{}.toml", paths.frp_dir, self.unit_suffix);
         let bin = format!("{}/{role}", paths.bin_dir);
         let body = format!(
-            "[Unit]\nDescription=Khaymali {role}{}\nAfter=network-online.target\nWants=network-online.target\n\n\
+            "[Unit]\nDescription=Peyvand {role}{}\nAfter=network-online.target\nWants=network-online.target\n\n\
 [Service]\nType=simple\nExecStart={bin} -c {conf_path}\nRestart=always\nRestartSec=2\nLimitNOFILE=65535\n\n\
 [Install]\nWantedBy=multi-user.target\n",
             self.unit_suffix
@@ -209,7 +209,7 @@ pub fn is_frp_advanced(t: &str) -> bool {
     FRP_ADVANCED.contains(&t)
 }
 
-/// FRP `transport.protocol` for an advanced Khaymali FRP method.
+/// FRP `transport.protocol` for an advanced Peyvand FRP method.
 fn frp_protocol(transport: &str) -> &'static str {
     match transport {
         "frp-quic" => "quic",
@@ -247,16 +247,16 @@ impl Default for FrpStealthOpts {
 }
 
 impl FrpStealthOpts {
-    /// Reads `KHAYMALI_FRP_SERVER_NAME`, `KHAYMALI_FRP_HOST_HEADER`, `KHAYMALI_FRP_CDN`,
-    /// `KHAYMALI_FRP_PROXY_PROTOCOL_V2`, `KHAYMALI_FRP_COMPRESSION`, `KHAYMALI_FRP_ENCRYPTION`.
+    /// Reads `PEYVAND_FRP_SERVER_NAME`, `PEYVAND_FRP_HOST_HEADER`, `PEYVAND_FRP_CDN`,
+    /// `PEYVAND_FRP_PROXY_PROTOCOL_V2`, `PEYVAND_FRP_COMPRESSION`, `PEYVAND_FRP_ENCRYPTION`.
     pub fn from_env() -> Self {
         let mut s = Self::default();
-        if let Ok(v) = std::env::var("KHAYMALI_FRP_SERVER_NAME") { if !v.is_empty() { s.server_name = v; } }
-        if let Ok(v) = std::env::var("KHAYMALI_FRP_HOST_HEADER") { if !v.is_empty() { s.host_header = v; } }
-        if let Ok(v) = std::env::var("KHAYMALI_FRP_CDN") { if !v.is_empty() { s.cdn_front = v; } }
-        if let Ok(v) = std::env::var("KHAYMALI_FRP_PROXY_PROTOCOL_V2") { s.proxy_protocol_v2 = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
-        if let Ok(v) = std::env::var("KHAYMALI_FRP_COMPRESSION") { s.compression = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
-        if let Ok(v) = std::env::var("KHAYMALI_FRP_ENCRYPTION") { s.encryption = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
+        if let Ok(v) = std::env::var("PEYVAND_FRP_SERVER_NAME") { if !v.is_empty() { s.server_name = v; } }
+        if let Ok(v) = std::env::var("PEYVAND_FRP_HOST_HEADER") { if !v.is_empty() { s.host_header = v; } }
+        if let Ok(v) = std::env::var("PEYVAND_FRP_CDN") { if !v.is_empty() { s.cdn_front = v; } }
+        if let Ok(v) = std::env::var("PEYVAND_FRP_PROXY_PROTOCOL_V2") { s.proxy_protocol_v2 = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
+        if let Ok(v) = std::env::var("PEYVAND_FRP_COMPRESSION") { s.compression = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
+        if let Ok(v) = std::env::var("PEYVAND_FRP_ENCRYPTION") { s.encryption = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"); }
         s
     }
 }
@@ -388,13 +388,13 @@ pub fn render_frp_advanced_frpc(fc: &FrpConfig, stealth: &FrpStealthOpts) -> Res
             s.push_str("transport.tls.enable = true\n");
             // Customizable SNI / WebSocket Host for CDN fronting + TLS camouflage.
             s.push_str(&format!("transport.tls.serverName = \"{}\"\n", stealth.server_name.replace('"', "")));
-            // FRP drives WebSocket `Host` from `transport.tls.serverName`; `x-khaymali-cdn`
+            // FRP drives WebSocket `Host` from `transport.tls.serverName`; `x-peyvand-cdn`
             // authority can be selected with `stealth.cdn_front` at deploy time.
             s.push_str(&format!("# customizable SNI/Host: {}\n# CDN authority: {}\n", stealth.server_name, stealth.cdn_front));
             s.push_str(&format!("# host_header: {}\n", stealth.host_header));
         }
         "frp-xtcp" => {
-            let stun = std::env::var("KHAYMALI_FRP_NAT_HOLE_STUN_SERVER").unwrap_or_else(|_| "stun.easyvoip.com:3478".into());
+            let stun = std::env::var("PEYVAND_FRP_NAT_HOLE_STUN_SERVER").unwrap_or_else(|_| "stun.easyvoip.com:3478".into());
             s.push_str(&format!("transport.natHoleStunServer = \"{}\"\n", stun.replace('"', "")));
         }
         "frp-kcp-turbo" => {
@@ -427,7 +427,7 @@ pub fn render_frp_health_check(transport: &str, host: &str, port: u16) -> String
     let short = transport.trim_start_matches("frp-").replace('_', "-");
     let mut s = String::new();
     let _ = writeln!(s, "#!/usr/bin/env bash");
-    let _ = writeln!(s, "# Khaymali FRP health check: {transport}");
+    let _ = writeln!(s, "# Peyvand FRP health check: {transport}");
     let _ = writeln!(s, "set -euo pipefail");
     let _ = writeln!(s, "HOST={host:?}; PORT={port}");
     match transport {
@@ -680,7 +680,7 @@ impl BackhaulConfig {
         Ok(s)
     }
 
-    /// Renders a companion UDP-transport Backhaul config for TCP-only transports (Khaymali `backhaul-udp-*`).
+    /// Renders a companion UDP-transport Backhaul config for TCP-only transports (Peyvand `backhaul-udp-*`).
     pub fn render_udp_companion_toml(&self, is_server: bool) -> Result<Option<String>> {
         if !self.accept_udp || self.transport == "udp" || self.udp_companion_port == 0 {
             return Ok(None);
@@ -708,7 +708,7 @@ impl BackhaulConfig {
         let conf_path = format!("{}/{base}{}.toml", paths.backhaul_dir, self.unit_suffix);
         let bin = format!("{}/backhaul", paths.bin_dir);
         let body = format!(
-            "[Unit]\nDescription=Khaymali {base}{}\nAfter=network-online.target\nWants=network-online.target\n\n\
+            "[Unit]\nDescription=Peyvand {base}{}\nAfter=network-online.target\nWants=network-online.target\n\n\
 [Service]\nType=simple\nExecStart={bin} -c {conf_path}\nRestart=always\nRestartSec=2\nLimitNOFILE=65535\n\n\
 [Install]\nWantedBy=multi-user.target\n",
             self.unit_suffix
@@ -717,7 +717,7 @@ impl BackhaulConfig {
     }
 }
 
-/// Updates `connection_pool = N` inside a Backhaul client TOML file cleanly (Khaymali `applyBackhaulPool`).
+/// Updates `connection_pool = N` inside a Backhaul client TOML file cleanly (Peyvand `applyBackhaulPool`).
 pub fn rewrite_backhaul_pool_toml(src: &str, new_pool: u32) -> Result<String> {
     if !(BH_POOL_MIN..=BH_POOL_MAX).contains(&new_pool) {
         bail!("connection_pool must be within {BH_POOL_MIN}..={BH_POOL_MAX}");
@@ -1030,7 +1030,7 @@ pub fn apply_setup(req: &SetupRequest, paths: &EnginePaths) -> Result<SetupOutpu
 }
 
 // ============================================================================
-// Auto Pool on Port Clash (Khaymali `setup_autopool.go`)
+// Auto Pool on Port Clash (Peyvand `setup_autopool.go`)
 // ============================================================================
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1080,7 +1080,7 @@ impl LbPool {
 }
 
 /// Synthesizes failover LB pools for every requested port already served by an existing
-/// tunnel and not yet covered by a pool (mirroring Khaymali's `autoPoolForClash`).
+/// tunnel and not yet covered by a pool (mirroring Peyvand's `autoPoolForClash`).
 pub fn auto_pool_for_clash(
     requested_ports: &[u16],
     existing_links: &[AutoPoolLink],
@@ -1282,7 +1282,7 @@ mod tests {
             let _ = (frps, frpc);
             let _ = (frps2, frpc2);
             let health = render_frp_health_check(t, "127.0.0.1", 443);
-            assert!(health.contains("Khaymali FRP health check"), "{t}");
+            assert!(health.contains("Peyvand FRP health check"), "{t}");
             assert!(health.contains("systemctl is-active"), "{t}");
             // CarrierChoice accepts frp:<advanced>
             let choice = crate::carrier_swap::CarrierChoice::parse(&format!("frp:{t}")).unwrap();
@@ -1325,10 +1325,10 @@ mod tests {
     }
 
         #[test]
-    fn khaymali_gost_relay_apply_renders_khaymali_named_units_and_configs() {
+    fn peyvand_gost_relay_apply_renders_peyvand_named_units_and_configs() {
         sysrun::set_dry_run(true);
         let _ = sysrun::take_log();
-        let tmp = std::env::temp_dir().join(format!("kh-gost-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("peyvand-gost-test-{}", std::process::id()));
         let paths = EnginePaths {
             frp_dir: tmp.join("frp").to_string_lossy().into(),
             backhaul_dir: tmp.join("backhaul").to_string_lossy().into(),
@@ -1336,16 +1336,16 @@ mod tests {
             bin_dir: tmp.join("bin").to_string_lossy().into(),
             config_dir: tmp.join("etc").to_string_lossy().into(),
         };
-        for t in KH_GOST_RELAY_TRANSPORTS {
-            let out = apply_khaymali_gost_relay(t, "0.0.0.0:443", "khaymali", "tok", &paths, true).unwrap();
-            let short = t.trim_start_matches("kh-gost-relay-");
-            assert_eq!(out.service_name, format!("khaymali-relay-{short}"));
-            assert_eq!(out.unit_name, format!("khaymali-relay-{short}.service"));
-            assert!(out.config_path.ends_with(&format!("khaymali-relay-{short}.yaml")), "{}", out.config_path);
-            let unit_body = std::fs::read_to_string(format!("{}/khaymali-relay-{short}.service", paths.unit_dir)).unwrap();
-            assert!(unit_body.contains(&format!("khaymali-gost -C {}/khaymali-relay-{short}.yaml", paths.config_dir)) || unit_body.contains("khaymali-gost -C"), "{unit_body}");
-            let conf_body = std::fs::read_to_string(format!("{}/khaymali-relay-{short}.yaml", paths.config_dir)).unwrap();
-            assert!(conf_body.contains("khaymali"), "{conf_body}");
+        for t in PEYVAND_GOST_RELAY_TRANSPORTS {
+            let out = apply_peyvand_gost_relay(t, "0.0.0.0:443", "peyvand", "tok", &paths, true).unwrap();
+            let short = t.trim_start_matches("peyvand-gost-relay-");
+            assert_eq!(out.service_name, format!("peyvand-relay-{short}"));
+            assert_eq!(out.unit_name, format!("peyvand-relay-{short}.service"));
+            assert!(out.config_path.ends_with(&format!("peyvand-relay-{short}.yaml")), "{}", out.config_path);
+            let unit_body = std::fs::read_to_string(format!("{}/peyvand-relay-{short}.service", paths.unit_dir)).unwrap();
+            assert!(unit_body.contains(&format!("peyvand-gost -C {}/peyvand-relay-{short}.yaml", paths.config_dir)) || unit_body.contains("peyvand-gost -C"), "{unit_body}");
+            let conf_body = std::fs::read_to_string(format!("{}/peyvand-relay-{short}.yaml", paths.config_dir)).unwrap();
+            assert!(conf_body.contains("peyvand"), "{conf_body}");
             assert!(!unit_body.to_lowercase().contains("gost.service"));
         }
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1355,50 +1355,50 @@ mod tests {
 
 
 // ============================================================================
-// Khaymali-Gost (rebranded go-gost/gost v3, MIT) - kh-gost-relay-* transports
+// Peyvand-Gost (rebranded go-gost/gost v3, MIT) - peyvand-gost-relay-* transports
 // ============================================================================
 
 pub use crate::gost_engine::{
-    build_install_script as khaymali_gost_build_install_script, config_path as khaymali_gost_config_path,
-    is_kh_gost_relay, render_relay_client as khaymali_gost_render_relay_client,
-    render_relay_service as khaymali_gost_render_relay_service,
-    render_systemd_unit as khaymali_gost_render_systemd_unit, service_name as khaymali_gost_service_name,
-    GostClientRender, GostHop, GostProto, KH_GOST_RELAY_TRANSPORTS,
+    build_install_script as peyvand_gost_build_install_script, config_path as peyvand_gost_config_path,
+    is_peyvand_gost_relay, render_relay_client as peyvand_gost_render_relay_client,
+    render_relay_service as peyvand_gost_render_relay_service,
+    render_systemd_unit as peyvand_gost_render_systemd_unit, service_name as peyvand_gost_service_name,
+    GostClientRender, GostHop, GostProto, PEYVAND_GOST_RELAY_TRANSPORTS,
 };
 
 #[derive(Clone, Debug)]
-pub struct KhaymaliGostOutput {
+pub struct PeyvandGostOutput {
     pub unit_name: String,
     pub config_path: String,
     pub service_name: String,
 }
 
-/// Renders + installs `khaymali-relay-<name>.service`, `/etc/khaymali/khaymali-relay-<name>.yaml`;
-/// `systemctl daemon-reload` + restart; verifies `khaymali-gost -V` health. Real generated
-/// artifacts, no placeholders. Binary `khaymali-gost`; logs `khaymali-relay-<name>`.
-pub fn apply_khaymali_gost_relay(
+/// Renders + installs `peyvand-relay-<name>.service`, `/etc/peyvand/peyvand-relay-<name>.yaml`;
+/// `systemctl daemon-reload` + restart; verifies `peyvand-gost -V` health. Real generated
+/// artifacts, no placeholders. Binary `peyvand-gost`; logs `peyvand-relay-<name>`.
+pub fn apply_peyvand_gost_relay(
     transport: &str,
     listen_addr: &str,
     username: &str,
     password: &str,
     paths: &EnginePaths,
     start: bool,
-) -> Result<KhaymaliGostOutput> {
-    if !is_kh_gost_relay(transport) {
-        bail!("unsupported kh-gost-relay transport '{transport}'");
+) -> Result<PeyvandGostOutput> {
+    if !is_peyvand_gost_relay(transport) {
+        bail!("unsupported peyvand-gost-relay transport '{transport}'");
     }
-    let svc_short = khaymali_gost_service_name(transport); // khaymali-relay-<name>
+    let svc_short = peyvand_gost_service_name(transport); // peyvand-relay-<name>
     let unit_name = format!("{svc_short}.service");
     let conf_path = format!("{}/{}.yaml", paths.config_dir.trim_end_matches('/'), svc_short);
     let unit_path = format!("{}/{}", paths.unit_dir.trim_end_matches('/'), unit_name);
 
-    let conf = khaymali_gost_render_relay_service(transport, listen_addr, username, password, Some(&svc_short))?;
-    let bin = format!("{}/{}", paths.bin_dir.trim_end_matches('/'), crate::gost_engine::KHAYMALI_GOST_BIN);
-    let mut unit = khaymali_gost_render_systemd_unit(transport)?;
+    let conf = peyvand_gost_render_relay_service(transport, listen_addr, username, password, Some(&svc_short))?;
+    let bin = format!("{}/{}", paths.bin_dir.trim_end_matches('/'), crate::gost_engine::PEYVAND_GOST_BIN);
+    let mut unit = peyvand_gost_render_systemd_unit(transport)?;
     // Re-point generated unit at caller-provided dirs + binary + service name.
     unit = unit.replace(crate::gost_engine::CONFIG_DIR, paths.config_dir.trim_end_matches('/'));
     unit = unit.replace(
-        &format!("ExecStart={} -C", crate::gost_engine::KHAYMALI_GOST_BIN),
+        &format!("ExecStart={} -C", crate::gost_engine::PEYVAND_GOST_BIN),
         &format!("ExecStart={bin} -C"),
     );
     debug_assert!(unit.contains(&format!("ExecStart={bin} -C {conf_path}")));
@@ -1413,7 +1413,7 @@ pub fn apply_khaymali_gost_relay(
     if start {
         let _ = sysrun::run(&crate::v!["systemctl", "restart", svc_short.as_str()]);
     }
-    Ok(KhaymaliGostOutput { unit_name, config_path: conf_path, service_name: svc_short })
+    Ok(PeyvandGostOutput { unit_name, config_path: conf_path, service_name: svc_short })
 }
 
 fn write_file_atomic_bytes(path: &str, data: &[u8]) -> Result<()> {

@@ -1,4 +1,4 @@
-# گزارش اصلاحات Khaymali v0.11.5
+# گزارش اصلاحات Peyvand v0.11.5
 
 ## اصلاحات انجام‌شده
 
@@ -14,8 +14,8 @@
 
 3. **حالت Shadow پیش‌فرض**
    - NLP به‌صورت پیش‌فرض فقط پیش‌بینی می‌کند.
-   - اعمال تنظیمات فقط با `KHAYMALI_NLP_MODE=active` فعال می‌شود.
-   - `KHAYMALI_NLP_MODE=off` پردازش NLP را خاموش می‌کند.
+   - اعمال تنظیمات فقط با `PEYVAND_NLP_MODE=active` فعال می‌شود.
+   - `PEYVAND_NLP_MODE=off` پردازش NLP را خاموش می‌کند.
 
 4. **اتصال Temporal Detection به Runtime**
    - رخدادهای واقعی `TransportEvent` به توکن‌های ثابت و محدود تبدیل و قبل از طبقه‌بندی وارد پنجره زمانی NLP می‌شوند.
@@ -23,7 +23,7 @@
 
 5. **یادگیری آنلاین محافظه‌کارانه‌تر**
    - یادگیری آنلاین به‌صورت پیش‌فرض خاموش است.
-   - فعال‌سازی آن نیازمند `KHAYMALI_NLP_ONLINE_LEARNING=1` است.
+   - فعال‌سازی آن نیازمند `PEYVAND_NLP_ONLINE_LEARNING=1` است.
    - علاوه بر این، Runtime باید سیگنال زنده و سالم و streak پایدار مشاهده کند.
    - این شرط‌ها تضمین‌کننده رابطه علت و معلولی نیستند؛ برای استفاده عملی باید baseline قبل از اقدام و پنجره مقایسه بعد از اقدام نیز ثبت شود.
 
@@ -67,13 +67,13 @@ bash scripts/verify_build_and_tests.sh
 برای ارزیابی Replay:
 
 ```bash
-python3 scripts/eval_nlp_replay.py target/release/khaymali /path/to/replay_dataset.jsonl
+python3 scripts/eval_nlp_replay.py target/release/peyvand /path/to/replay_dataset.jsonl
 ```
 
 برای اجرای تست harsh فقط روی سرویس‌های loopback خودتان:
 
 ```bash
-KHAYMALI_NLP_MODE=shadow bash tests/stress_harsh.sh target/release/khaymali
+PEYVAND_NLP_MODE=shadow bash tests/stress_harsh.sh target/release/peyvand
 ```
 
-ابتدا Shadow را بررسی کنید. فعال‌کردن تغییرات Runtime نیازمند ارزیابی مستقل و تنظیم صریح `KHAYMALI_NLP_MODE=active` است.
+ابتدا Shadow را بررسی کنید. فعال‌کردن تغییرات Runtime نیازمند ارزیابی مستقل و تنظیم صریح `PEYVAND_NLP_MODE=active` است.

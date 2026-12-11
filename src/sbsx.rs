@@ -137,7 +137,7 @@ impl SbsxProfile {
     }
 
     pub fn from_env() -> Self {
-        let raw = std::env::var("KHAYMALI_SBSX_PROFILE").unwrap_or_default();
+        let raw = std::env::var("PEYVAND_SBSX_PROFILE").unwrap_or_default();
         if raw.trim().is_empty() {
             let hinted = INTEL_HINT_PROFILE.load(Relaxed);
             if hinted <= 3 {
@@ -166,7 +166,7 @@ impl DispatchPolicy {
     }
 
     pub fn from_env(default_policy: Self) -> Self {
-        match std::env::var("KHAYMALI_SBSX_POLICY")
+        match std::env::var("PEYVAND_SBSX_POLICY")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase()
@@ -672,12 +672,12 @@ fn hmac_block(key: &[u8], domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 }
 
 fn derive_sid_mask(key: &[u8], salt: &[u8; 4]) -> [u8; 2] {
-    let d = hmac_block(key, b"khaymali/sbsx/sid/v1", &[salt]);
+    let d = hmac_block(key, b"peyvand/sbsx/sid/v1", &[salt]);
     [d[0], d[1]]
 }
 
 fn derive_meta_mask(key: &[u8], salt: &[u8; 4], sid: u16) -> [u8; 8] {
-    let d = hmac_block(key, b"khaymali/sbsx/meta/v1", &[salt, &sid.to_be_bytes()]);
+    let d = hmac_block(key, b"peyvand/sbsx/meta/v1", &[salt, &sid.to_be_bytes()]);
     let mut out = [0u8; 8];
     out.copy_from_slice(&d[..8]);
     out
@@ -687,7 +687,7 @@ fn derive_meta_mask(key: &[u8], salt: &[u8; 4], sid: u16) -> [u8; 8] {
 fn xor_keystream(key: &[u8], salt: &[u8; 4], sid: u16, burst_id: u32, shard_idx: u8, buf: &mut [u8]) {
     let seed = hmac_block(
         key,
-        b"khaymali/sbsx/enc/v1",
+        b"peyvand/sbsx/enc/v1",
         &[salt, &sid.to_be_bytes(), &burst_id.to_be_bytes(), &[shard_idx]],
     );
     let mut ctr: u32 = 0;
@@ -749,7 +749,7 @@ pub fn seal_frame(key: &[u8], hdr: &SbsxHeader, plaintext: &[u8], pad_max: usize
         &mut out[body_start..],
     );
 
-    let full_tag = hmac_block(key, b"khaymali/sbsx/mac/v1", &[&out]);
+    let full_tag = hmac_block(key, b"peyvand/sbsx/mac/v1", &[&out]);
     out.extend_from_slice(&full_tag[..SBSX_TAG_LEN]);
     out
 }
@@ -762,7 +762,7 @@ pub fn open_frame(key: &[u8], raw: &[u8]) -> Option<(SbsxHeader, Vec<u8>)> {
     let body_end = raw.len() - SBSX_TAG_LEN;
     let wire_body = &raw[..body_end];
     let wire_tag = &raw[body_end..];
-    let expected = hmac_block(key, b"khaymali/sbsx/mac/v1", &[wire_body]);
+    let expected = hmac_block(key, b"peyvand/sbsx/mac/v1", &[wire_body]);
     if !ct_eq(wire_tag, &expected[..SBSX_TAG_LEN]) {
         return None;
     }
@@ -811,7 +811,7 @@ const SBSX_CLOAK_PREFIX_LEN: usize = 12;
 
 fn sbsx_cloak_enabled() -> bool {
     matches!(
-        std::env::var("KHAYMALI_SBSX_CLOAK")
+        std::env::var("PEYVAND_SBSX_CLOAK")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase()
@@ -821,7 +821,7 @@ fn sbsx_cloak_enabled() -> bool {
 }
 
 /// `seal_frame` followed by MORPH size shaping and optional `entropy_guard` printable cover
-/// prefix (`KHAYMALI_SBSX_CLOAK=on`) to exempt first-flight datagrams from entropy firewalls.
+/// prefix (`PEYVAND_SBSX_CLOAK=on`) to exempt first-flight datagrams from entropy firewalls.
 pub fn seal_wire(key: &[u8], hdr: &SbsxHeader, plaintext: &[u8], pad_max: usize) -> Vec<u8> {
     let morphed = crate::morph::wrap_frame(key, seal_frame(key, hdr, plaintext, pad_max));
     if sbsx_cloak_enabled() {
@@ -837,7 +837,7 @@ pub fn seal_wire(key: &[u8], hdr: &SbsxHeader, plaintext: &[u8], pad_max: usize)
 static LAST_OPEN_WAS_MORPH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `open_frame` that also understands MORPH datagrams. Both forms are always accepted, whatever
-/// this side's own `KHAYMALI_MORPH` is, so either side can be upgraded or switched on first; only
+/// this side's own `PEYVAND_MORPH` is, so either side can be upgraded or switched on first; only
 /// the order of the two attempts follows what worked last (a heuristic, never a correctness issue).
 /// Per-session `open_wire` variant avoiding global hint contention on multi-client Exits
 /// where some peers enable MORPH and others send plain SBS-X frames.
@@ -901,7 +901,7 @@ pub fn seal_rf_frame(
     }
     let salt2 = rand_bytes::<2>();
     let salt4 = [salt2[0], salt2[1], 0xA5, 0x5A];
-    let mask = hmac_block(key, b"khaymali/sbsx/rf/v1", &[&salt2]);
+    let mask = hmac_block(key, b"peyvand/sbsx/rf/v1", &[&salt2]);
 
     let mut out = Vec::with_capacity(SBSX_RF_HDR_LEN + plaintext.len() + SBSX_RF_TAG_LEN);
     out.extend_from_slice(&salt2);
@@ -927,7 +927,7 @@ pub fn seal_rf_frame(
         shard_idx,
         &mut out[body_start..],
     );
-    let tag = hmac_block(key, b"khaymali/sbsx/rfmac/v1", &[&out]);
+    let tag = hmac_block(key, b"peyvand/sbsx/rfmac/v1", &[&out]);
     out.extend_from_slice(&tag[..SBSX_RF_TAG_LEN]);
     Ok(out)
 }
@@ -937,13 +937,13 @@ pub fn open_rf_frame(key: &[u8], raw: &[u8]) -> Option<(u8, u16, u8, u8, u8, u8,
         return None;
     }
     let body_end = raw.len() - SBSX_RF_TAG_LEN;
-    let expected = hmac_block(key, b"khaymali/sbsx/rfmac/v1", &[&raw[..body_end]]);
+    let expected = hmac_block(key, b"peyvand/sbsx/rfmac/v1", &[&raw[..body_end]]);
     if !ct_eq(&raw[body_end..], &expected[..SBSX_RF_TAG_LEN]) {
         return None;
     }
     let salt2: [u8; 2] = raw[0..2].try_into().ok()?;
     let salt4 = [salt2[0], salt2[1], 0xA5, 0x5A];
-    let mask = hmac_block(key, b"khaymali/sbsx/rf/v1", &[&salt2]);
+    let mask = hmac_block(key, b"peyvand/sbsx/rf/v1", &[&salt2]);
     let mut h = [0u8; 6];
     for i in 0..6 {
         h[i] = raw[2 + i] ^ mask[i];
@@ -1099,7 +1099,7 @@ impl RadioPaceController {
             },
         };
         s.policy = DispatchPolicy::from_env(s.policy);
-        if let Ok(v) = std::env::var("KHAYMALI_SBSX_JUNK") {
+        if let Ok(v) = std::env::var("PEYVAND_SBSX_JUNK") {
             if let Ok(n) = v.trim().parse::<u8>() {
                 s.junk_preflight = n.min(12);
             }

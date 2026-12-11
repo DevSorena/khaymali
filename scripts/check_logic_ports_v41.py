@@ -34,7 +34,7 @@ def hmac_sha256(key: bytes, msg: bytes) -> bytes:
 
 
 def master_from_secret(secret: bytes) -> bytes:
-    return hmac_sha256(b"khaymali/sarab/kdf/v1", secret)
+    return hmac_sha256(b"peyvand/sarab/kdf/v1", secret)
 
 
 def epoch_of(unix_secs: int) -> int:
@@ -42,7 +42,7 @@ def epoch_of(unix_secs: int) -> int:
 
 
 def derive_token(master: bytes, session_id: int, direction: int, epoch: int) -> bytes:
-    msg = b"khaymali/sarab/epoch/v1" + session_id.to_bytes(8, "big") + bytes([direction]) + epoch.to_bytes(8, "big")
+    msg = b"peyvand/sarab/epoch/v1" + session_id.to_bytes(8, "big") + bytes([direction]) + epoch.to_bytes(8, "big")
     return hmac_sha256(master, msg)[:TOKEN_LEN]
 
 
@@ -51,14 +51,14 @@ def cover_cid_shared(master: bytes, epoch: int) -> bytes:
 
 
 def derive_stream_key(master: bytes, direction: int, epoch: int) -> bytes:
-    msg = b"khaymali/sarab/stream/v1" + bytes([direction]) + epoch.to_bytes(8, "big")
+    msg = b"peyvand/sarab/stream/v1" + bytes([direction]) + epoch.to_bytes(8, "big")
     return hmac_sha256(master, msg)
 
 
 def xor_stream(key: bytes, nonce: bytes, buf: bytearray) -> None:
     off, ctr = 0, 0
     while off < len(buf):
-        blk = hmac_sha256(key, b"khaymali/sarab/ks/v1" + nonce + ctr.to_bytes(4, "big"))
+        blk = hmac_sha256(key, b"peyvand/sarab/ks/v1" + nonce + ctr.to_bytes(4, "big"))
         take = min(len(buf) - off, 32)
         for i in range(take):
             buf[off + i] ^= blk[i]
@@ -67,7 +67,7 @@ def xor_stream(key: bytes, nonce: bytes, buf: bytearray) -> None:
 
 
 def sarab_mac(key: bytes, cid: bytes, nonce: bytes, body_ct: bytes) -> bytes:
-    return hmac_sha256(key, b"khaymali/sarab/mac/v1" + cid + nonce + body_ct)[:TAG_LEN]
+    return hmac_sha256(key, b"peyvand/sarab/mac/v1" + cid + nonce + body_ct)[:TAG_LEN]
 
 
 def poly_wrap(mode: str, cid: bytes, payload: bytes) -> bytes:

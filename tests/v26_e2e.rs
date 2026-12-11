@@ -1,19 +1,19 @@
-//! End-to-End Integration Tests for Khaymali v0.26 (SBS-X, Variable Chaff, Ed25519 Bootstrap,
+//! End-to-End Integration Tests for Peyvand v0.26 (SBS-X, Variable Chaff, Ed25519 Bootstrap,
 //! IPv6 DNS Resolver, LRU Transport Rank + Grafana Export, Predict Synergy, Stealth Idle Mux,
 //! and Contextual Bandit Intelligence).
 
-use khaymali::bootstrap;
-use khaymali::camo::{chaff_gap_with_cap, chaff_idle_cap, Padding};
-use khaymali::ed25519;
-use khaymali::intelligence::{CarrierBandit, NetworkIntelligence, NetworkMode, NetworkSample};
-use khaymali::predict;
-use khaymali::sbsx::{
+use peyvand::bootstrap;
+use peyvand::camo::{chaff_gap_with_cap, chaff_idle_cap, Padding};
+use peyvand::ed25519;
+use peyvand::intelligence::{CarrierBandit, NetworkIntelligence, NetworkMode, NetworkSample};
+use peyvand::predict;
+use peyvand::sbsx::{
     self, CauchyRsCodec, RadioPaceController, SbsxCarrierListener, SbsxProfile,
 };
-use khaymali::stats;
-use khaymali::stealth;
-use khaymali::transport_engine::TransportRegistry;
-use khaymali::transport_rank::{Kind as TKind, Ranker};
+use peyvand::stats;
+use peyvand::stealth;
+use peyvand::transport_engine::TransportRegistry;
+use peyvand::transport_rank::{Kind as TKind, Ranker};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -51,7 +51,7 @@ async fn e2e_bootstrap_ed25519_kb2_file_channel_and_ipv6_resolver() {
 
     let (seed, pk) = bootstrap::keygen_ed25519();
     assert_eq!(ed25519::public_key(&seed), pk);
-    let now = khaymali::util::now_unix();
+    let now = peyvand::util::now_unix();
     let old_exits = vec!["tcp://198.51.100.1:443".to_string()];
     let new_exits = vec![
         "sbsx://203.0.113.10:4443+203.0.113.11:4443".to_string(),
@@ -61,7 +61,7 @@ async fn e2e_bootstrap_ed25519_kb2_file_channel_and_ipv6_resolver() {
     let new_line = bootstrap::sign_ed25519(&seed, now - 10, &new_exits).unwrap();
     let forged = bootstrap::sign_ed25519(&pk, now, &vec!["tcp://6.6.6.6:443".into()]).unwrap();
 
-    let tmp = std::env::temp_dir().join(format!("khaymali-v26-boot-{}.txt", now));
+    let tmp = std::env::temp_dir().join(format!("peyvand-v26-boot-{}.txt", now));
     std::fs::write(&tmp, format!("noise\n{old_line}\n{forged}\n{new_line}\n")).unwrap();
     let chan = format!("file:{}", tmp.display());
     let bundle = bootstrap::discover(&pk, &[chan], 0).await.unwrap();
@@ -156,7 +156,7 @@ fn e2e_intelligence_bandit_cusum_and_sbsx_hints_closed_loop() {
 
 #[tokio::test]
 async fn e2e_sbsx_dual_carrier_loopback_transfer() {
-    let key = b"khaymali-v26-e2e-sbsx-key-32byte".to_vec();
+    let key = b"peyvand-v26-e2e-sbsx-key-32byte".to_vec();
     let s1 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let a1 = s1.local_addr().unwrap();
     drop(s1);

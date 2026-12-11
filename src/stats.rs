@@ -14,7 +14,7 @@ pub const MAX_ERR_LOGS_PER_SEC: u32 = 10;
 
 static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-/// Records process start for `khaymali_uptime_seconds`. Idempotent; call once early in `main`.
+/// Records process start for `peyvand_uptime_seconds`. Idempotent; call once early in `main`.
 pub fn init_process_start() {
     let _ = PROCESS_START.set(std::time::Instant::now());
 }
@@ -210,7 +210,7 @@ pub fn render(exits: Option<&Exits>) -> String {
     // `# TYPE` metadata lets Prometheus/Grafana apply rate() to counters correctly (`*_total`).
     let mut line = |name: &str, v: i64| {
         let kind = if name.ends_with("_total") { "counter" } else { "gauge" };
-        s.push_str(&format!("# TYPE khaymali_{name} {kind}\nkhaymali_{name} {v}\n"));
+        s.push_str(&format!("# TYPE peyvand_{name} {kind}\npeyvand_{name} {v}\n"));
     };
     line("uptime_seconds", uptime_secs() as i64);
     line("tunnel_up", TUNNEL_UP.load(Relaxed));
@@ -327,25 +327,25 @@ pub fn render(exits: Option<&Exits>) -> String {
     for (carrier, score_t, ok_pm) in rank_rows {
         if score_t >= 0 {
             s.push_str(&format!(
-                "khaymali_transport_rank_score{{carrier=\"{carrier}\"}} {:.1}\n",
+                "peyvand_transport_rank_score{{carrier=\"{carrier}\"}} {:.1}\n",
                 score_t as f64 / 10.0
             ));
         }
         if ok_pm >= 0 {
             s.push_str(&format!(
-                "khaymali_transport_rank_ok_ratio{{carrier=\"{carrier}\"}} {:.3}\n",
+                "peyvand_transport_rank_ok_ratio{{carrier=\"{carrier}\"}} {:.3}\n",
                 ok_pm as f64 / 1000.0
             ));
         }
     }
     s.push_str(&format!(
-        "# TYPE khaymali_build_info gauge\nkhaymali_build_info{{version=\"{}\"}} 1\n",
+        "# TYPE peyvand_build_info gauge\npeyvand_build_info{{version=\"{}\"}} 1\n",
         env!("CARGO_PKG_VERSION")
     ));
     if let Some(e) = exits {
         for x in e.snapshot() {
             s.push_str(&format!(
-                "khaymali_exit_up{{addr=\"{}\"}} {}\nkhaymali_exit_selectable{{addr=\"{}\"}} {}\nkhaymali_exit_rtt_ms{{addr=\"{}\"}} {:.1}\nkhaymali_exit_jitter_ms{{addr=\"{}\"}} {:.1}\nkhaymali_exit_timeout_failures{{addr=\"{}\"}} {}\nkhaymali_exit_reset_failures{{addr=\"{}\"}} {}\nkhaymali_exit_stalls{{addr=\"{}\"}} {}\nkhaymali_exit_cusum{{addr=\"{}\"}} {:.1}\n",
+                "peyvand_exit_up{{addr=\"{}\"}} {}\npeyvand_exit_selectable{{addr=\"{}\"}} {}\npeyvand_exit_rtt_ms{{addr=\"{}\"}} {:.1}\npeyvand_exit_jitter_ms{{addr=\"{}\"}} {:.1}\npeyvand_exit_timeout_failures{{addr=\"{}\"}} {}\npeyvand_exit_reset_failures{{addr=\"{}\"}} {}\npeyvand_exit_stalls{{addr=\"{}\"}} {}\npeyvand_exit_cusum{{addr=\"{}\"}} {:.1}\n",
                 x.addr, x.up as u8, x.addr, x.selectable as u8, x.addr, x.ewma_ms, x.addr, x.jitter_ms, x.addr, x.timeout_fails, x.addr, x.reset_fails, x.addr, x.stalls, x.addr, x.cusum
             ));
         }
@@ -422,11 +422,11 @@ mod metrics_format_tests {
     fn scalar_metrics_carry_prometheus_types() {
         init_process_start();
         let out = render(None);
-        assert!(out.contains("# TYPE khaymali_streams_total counter\nkhaymali_streams_total "));
-        assert!(out.contains("# TYPE khaymali_streams_active gauge\nkhaymali_streams_active "));
-        assert!(out.contains("khaymali_uptime_seconds "));
-        assert!(out.contains("khaymali_build_info{version=\""));
+        assert!(out.contains("# TYPE peyvand_streams_total counter\npeyvand_streams_total "));
+        assert!(out.contains("# TYPE peyvand_streams_active gauge\npeyvand_streams_active "));
+        assert!(out.contains("peyvand_uptime_seconds "));
+        assert!(out.contains("peyvand_build_info{version=\""));
         // every non-comment line must still start with the metric name (script compatibility)
-        assert!(out.lines().all(|l| l.starts_with("khaymali_") || l.starts_with("# TYPE ")));
+        assert!(out.lines().all(|l| l.starts_with("peyvand_") || l.starts_with("# TYPE ")));
     }
 }

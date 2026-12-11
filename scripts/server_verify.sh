@@ -3,7 +3,7 @@
 #
 #   sudo bash scripts/server_verify.sh                     # full run (~30-60 min)
 #   sudo bash scripts/server_verify.sh --quick             # skip the long stress/A-B parts (~10 min)
-#   sudo bash scripts/server_verify.sh --bin target/release/khaymali --skip-build
+#   sudo bash scripts/server_verify.sh --bin target/release/peyvand --skip-build
 #   sudo TG_TOKEN=123:ABC TG_CHAT=-100123 bash scripts/server_verify.sh     # + real Telegram delivery
 #
 # Options : --quick  --skip-build  --bin PATH  --out DIR  --repeats N  --help
@@ -30,7 +30,7 @@ while (( $# )); do
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
-OUT="${OUT:-/tmp/khaymali-server-verify-$(date +%Y%m%d-%H%M%S)}"
+OUT="${OUT:-/tmp/peyvand-server-verify-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$OUT/logs" || { echo "cannot create $OUT" >&2; exit 2; }
 REPORT="$OUT/server_verify_report.txt"
 : > "$REPORT"
@@ -71,7 +71,7 @@ skip() { rec SKIP "$1" "$2"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 IS_ROOT=0; [ "$(id -u)" -eq 0 ] && IS_ROOT=1
 
-say "=== Khaymali server verification  $(date -u +%FT%TZ) ==="
+say "=== Peyvand server verification  $(date -u +%FT%TZ) ==="
 say "host: $(uname -srm)   cpu cores: $(nproc 2>/dev/null || echo ?)   root: $([ $IS_ROOT = 1 ] && echo yes || echo NO)"
 say "out : $OUT"
 [ "$(nproc 2>/dev/null || echo 1)" -ge 2 ] || say "NOTE: this host has 1 core; the multi-core stress claim is NOT verified by this run."
@@ -82,10 +82,10 @@ say "--- 0. preflight"
 MISSING=""
 for t in curl python3 awk; do have "$t" || MISSING="$MISSING $t"; done
 if [ -n "$MISSING" ]; then rec FAIL preflight-tools "missing:$MISSING"; else rec PASS preflight-tools; fi
-if ! have cc && ! have gcc && [ "$SKIP_BUILD" = 0 ] && [ -z "${KHAYMALI_NO_CARGO:-}" ]; then
+if ! have cc && ! have gcc && [ "$SKIP_BUILD" = 0 ] && [ -z "${PEYVAND_NO_CARGO:-}" ]; then
   rec FAIL preflight-compiler "no C compiler/linker (cc) in PATH"
   say ""; say "Aborting: install the build tools first:  apt update && apt install -y build-essential pkg-config"
-  say "(or build elsewhere and run:  bash $0 --skip-build --bin /path/to/khaymali)"
+  say "(or build elsewhere and run:  bash $0 --skip-build --bin /path/to/peyvand)"
   exit 1
 fi
 rec PASS preflight-compiler
@@ -105,7 +105,7 @@ PY
 )"
 BUSY="${BUSY:+ $BUSY}"
 if [ -n "$BUSY" ] && [ "${FORCE:-0}" != 1 ]; then
-  rec FAIL preflight-ports "ports in use:$BUSY (a live Khaymali/other service?). Stop it or FORCE=1."
+  rec FAIL preflight-ports "ports in use:$BUSY (a live Peyvand/other service?). Stop it or FORCE=1."
   say ""; say "Aborting: the tests bind fixed loopback ports. Free them, or run with FORCE=1."
   exit 1
 fi
@@ -115,11 +115,11 @@ say ""; say "--- 1. build and unit tests"
 if [ -n "$BIN" ]; then
   BIN="$(readlink -f "$BIN")"
 elif [ "$SKIP_BUILD" = 1 ]; then
-  BIN="$ROOT/target/release/khaymali"
+  BIN="$ROOT/target/release/peyvand"
 else
-  BIN="$ROOT/target/release/khaymali"
+  BIN="$ROOT/target/release/peyvand"
 fi
-if [ "$SKIP_BUILD" = 0 ] && [ -z "${KHAYMALI_NO_CARGO:-}" ]; then
+if [ "$SKIP_BUILD" = 0 ] && [ -z "${PEYVAND_NO_CARGO:-}" ]; then
   if have cargo; then
     rec PASS toolchain "$(rustc --version 2>/dev/null) (project pins 1.85.0 via rust-toolchain.toml)"
     step cargo-test 3600 cargo test --release --locked
@@ -138,7 +138,7 @@ fi
 rec PASS binary "$BIN ($("$BIN" version 2>/dev/null | head -n1))"
 
 say ""; say "--- 2. tooling and loopback end-to-end"
-for f in install.sh scripts/*.sh tests/*.sh scripts/khaymali-manager; do
+for f in install.sh scripts/*.sh tests/*.sh scripts/peyvand-manager; do
   bash -n "$f" 2>>"$OUT/logs/syntax.log" || BADSH="${BADSH:-} $f"
 done
 [ -z "${BADSH:-}" ] && rec PASS shell-syntax || rec FAIL shell-syntax "$BADSH"
@@ -151,7 +151,7 @@ step latency-e2e 900 bash tests/latency_e2e.sh "$BIN"
 step protocol-matrix 900 bash tests/protocol_matrix.sh "$BIN"
 step pool-e2e 600 bash tests/pool_e2e.sh "$BIN"
 step autopilot-e2e 600 bash tests/autopilot_e2e.sh "$BIN"
-step suite-e2e 600 bash tests/khaymali_suite_e2e.sh "$BIN"
+step suite-e2e 600 bash tests/peyvand_suite_e2e.sh "$BIN"
 bash tests/integration.sh "$BIN" >"$OUT/logs/integration.log" 2>&1
 BAD=$(grep -E "^  FAIL:" "$OUT/logs/integration.log" | grep -vc "plain-HTTP probe" || true)
 if [ "${BAD:-0}" = 0 ]; then rec PASS integration "($(grep -c '^  PASS' "$OUT/logs/integration.log") checks)"; else rec FAIL integration "$BAD unexpected failure(s)  log: $OUT/logs/integration.log"; fi
@@ -214,7 +214,7 @@ def csum(b):
     return ~s & 0xffff
 rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); rx.bind(("127.0.0.1", 0)); rx.settimeout(3)
 port = rx.getsockname()[1]
-payload = b"khaymali-spoof"
+payload = b"peyvand-spoof"
 udp = struct.pack("!HHHH", 40000, port, 8 + len(payload), 0) + payload
 src, dst = socket.inet_aton("127.0.0.5"), socket.inet_aton("127.0.0.1")
 ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0x1234, 0, 64, socket.IPPROTO_UDP, 0, src, dst)
@@ -228,8 +228,8 @@ sys.exit(0 if data == payload and addr[0] == "127.0.0.5" else 1)
 PY
   if have systemd-analyze; then
     SD="$OUT/units"; mkdir -p "$SD"
-    for u in deploy/systemd/*.service; do sed "s|/usr/local/bin/khaymali|$BIN|g" "$u" > "$SD/$(basename "$u")"; done
-    step systemd-units 120 systemd-analyze verify "$SD"/khaymali-entry.service "$SD"/khaymali-exit.service "$SD"/khaymali-bridge.service
+    for u in deploy/systemd/*.service; do sed "s|/usr/local/bin/peyvand|$BIN|g" "$u" > "$SD/$(basename "$u")"; done
+    step systemd-units 120 systemd-analyze verify "$SD"/peyvand-entry.service "$SD"/peyvand-exit.service "$SD"/peyvand-bridge.service
   else skip systemd-units "systemd-analyze missing"; fi
   if have systemctl && [ -d /run/systemd/system ]; then rec PASS systemd-running; else skip systemd-running "no systemd PID 1 (container?)"; fi
 else
@@ -240,7 +240,7 @@ say ""; say "--- 4. Telegram (real Bot API)"
 if [ -n "${TG_TOKEN:-}" ] && [ -n "${TG_CHAT:-}" ]; then
   export TG_TOKEN TG_CHAT
   step tg-getme 60 bash -c 'set -o pipefail; printf "url = \"https://api.telegram.org/bot%s/getMe\"\n" "$TG_TOKEN" | curl -sS --max-time 20 -K - | grep -q "\"ok\":true"'
-  step tg-send 60 bash -c 'set -o pipefail; printf "url = \"https://api.telegram.org/bot%s/sendMessage\"\n" "$TG_TOKEN" | curl -sS --max-time 20 -K - --data-urlencode "chat_id=$TG_CHAT" --data-urlencode "text=khaymali server_verify OK $(hostname) $(date -u +%FT%TZ)" | grep -q "\"ok\":true"'
+  step tg-send 60 bash -c 'set -o pipefail; printf "url = \"https://api.telegram.org/bot%s/sendMessage\"\n" "$TG_TOKEN" | curl -sS --max-time 20 -K - --data-urlencode "chat_id=$TG_CHAT" --data-urlencode "text=peyvand server_verify OK $(hostname) $(date -u +%FT%TZ)" | grep -q "\"ok\":true"'
 else
   skip tg-getme "set TG_TOKEN and TG_CHAT to test real delivery"
   skip tg-send  "set TG_TOKEN and TG_CHAT to test real delivery"
@@ -254,8 +254,8 @@ else
   step stress-clean 3600 env OUT="$OUT/stress-clean" POOL=16 bash tests/stress.sh "$BIN" 300
   if [ $IS_ROOT = 1 ] && have tc; then step stress-netem 7200 env NETEM=1 OUT="$OUT/stress-netem" POOL=16 bash tests/stress.sh "$BIN" 300
   else skip stress-netem "needs root + tc"; fi
-  step stress-harsh-shadow 14400 env OUT="$OUT/shadow" POOL=48 REPEATS="$REPEATS" KHAYMALI_STEPS="$STRESS_STEPS" KHAYMALI_NLP_MODE=shadow bash tests/stress_harsh.sh "$BIN"
-  step stress-harsh-active 14400 env OUT="$OUT/active" POOL=48 REPEATS="$REPEATS" KHAYMALI_STEPS="$STRESS_STEPS" KHAYMALI_NLP_MODE=active bash tests/stress_harsh.sh "$BIN"
+  step stress-harsh-shadow 14400 env OUT="$OUT/shadow" POOL=48 REPEATS="$REPEATS" PEYVAND_STEPS="$STRESS_STEPS" PEYVAND_NLP_MODE=shadow bash tests/stress_harsh.sh "$BIN"
+  step stress-harsh-active 14400 env OUT="$OUT/active" POOL=48 REPEATS="$REPEATS" PEYVAND_STEPS="$STRESS_STEPS" PEYVAND_NLP_MODE=active bash tests/stress_harsh.sh "$BIN"
   step ab-compare 120 python3 scripts/ab_compare.py "$OUT/shadow" "$OUT/active" --json "$OUT/ab.json"
   if [ -s "$OUT/active/replay_dataset.jsonl" ]; then
     step nlp-replay 600 python3 scripts/eval_nlp_replay.py "$BIN" "$OUT/active/replay_dataset.jsonl"

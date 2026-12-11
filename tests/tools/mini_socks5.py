@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tiny SOCKS5 (no auth, CONNECT only) used by tests/scripts_selftest.sh as a stand-in for the
-Khaymali Entry, so the load generator and impairment proxy can be tested without the binary.
+Peyvand Entry, so the load generator and impairment proxy can be tested without the binary.
 usage: mini_socks5.py HOST:PORT"""
 import asyncio, socket, struct, sys
 

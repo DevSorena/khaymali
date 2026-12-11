@@ -1,14 +1,14 @@
 //! Spoof Tunnel Carrier (`spoof://WG_PEER_IP:PORT`, `src/spoof_carrier.rs`).
 //!
-//! Full Rust port of Khaymali's `spoof.go` and `spoof_tester.go`, plus a native raw-socket
+//! Full Rust port of Peyvand's `spoof.go` and `spoof_tester.go`, plus a native raw-socket
 //! IPv4 spoof engine (`RawSpoofEngine`) built on `socket2` with RFC 1071 checksums:
 //!   * Full `spoof.json` state persistence, reserved-port protection (SSH/excluded ports/recv_port),
 //!     `config.json`, `spoof-ips.txt`, `wg-spoof.conf` (MTU 1280, Keepalive 25, PostUp/PostDown),
-//!     idempotent `inet khaymali_spoof` nftables rules with bidirectional MSS clamping, UFW hooks,
+//!     idempotent `inet peyvand_spoof` nftables rules with bidirectional MSS clamping, UFW hooks,
 //!     and WireGuard handshake freshness check (< 3 min).
-//!   * Bidirectional Khaymali `spf1_<raw-url-b64(JSON)>` bundle format (with automatic send/recv
+//!   * Bidirectional Peyvand `spf1_<raw-url-b64(JSON)>` bundle format (with automatic send/recv
 //!     transport mirroring and X25519 public-key derivation), while preserving backward
-//!     compatibility with Khaymali's legacy `SPOOF1:` key-value bundle format.
+//!     compatibility with Peyvand's legacy `SPOOF1:` key-value bundle format.
 //!   * Managed `SpoofTester` runner and output parser (`IP recv/sent loss%`).
 //!   * Native `RawSpoofEngine` using `socket2` (`IP_HDRINCL`) for forging IPv4 UDP/TCP/ICMP
 //!     packets and bridging them with the local WireGuard loopback port.
@@ -36,7 +36,7 @@ pub const DEFAULT_WG_MTU: u16 = 1280;
 pub const SPOOF_LOCAL_WG_IP: &str = "10.20.0.1";
 pub const SPOOF_REMOTE_WG_IP: &str = "10.20.0.2";
 pub const SPOOF_IFACE: &str = "wg-spoof";
-pub const SPOOF_NFT_TABLE: &str = "khaymali_spoof";
+pub const SPOOF_NFT_TABLE: &str = "peyvand_spoof";
 pub const SPOOF_CORE_SVC: &str = "spoof-core";
 pub const SPOOF_HANDSHAKE_FRESH_SECS: u64 = 180;
 
@@ -111,7 +111,7 @@ pub struct SpoofPaths {
 impl Default for SpoofPaths {
     fn default() -> Self {
         Self {
-            config_dir: "/etc/khaymali".into(),
+            config_dir: "/etc/peyvand".into(),
             spoof_dir: "/etc/spoof".into(),
             wg_conf_dir: "/etc/wireguard".into(),
             unit_dir: "/etc/systemd/system".into(),
@@ -325,7 +325,7 @@ impl SpoofConfig {
         Ok(())
     }
 
-    /// Renders Khaymali-compatible `spoof run -c` JSON (`config.json`).
+    /// Renders Peyvand-compatible `spoof run -c` JSON (`config.json`).
     pub fn render_spoof_core_json(&self) -> String {
         self.render_spoof_core_json_with_ip_file("/etc/spoof/spoof-ips.txt")
     }
@@ -390,7 +390,7 @@ impl SpoofConfig {
         b
     }
 
-    /// Khaymali idempotent `forward.nft` with DNAT, masquerade, and bidirectional MSS clamping.
+    /// Peyvand idempotent `forward.nft` with DNAT, masquerade, and bidirectional MSS clamping.
     pub fn render_forward_nft(&self) -> String {
         if !self.forwarding() {
             return String::new();
@@ -426,8 +426,8 @@ table inet {t} {{\n\
         )
     }
 
-    /// Generates Khaymali's canonical `spf1_<raw-url-b64(JSON)>` bundle on the Iran (local) server.
-    pub fn make_khaymali_bundle(&mut self) -> Result<String> {
+    /// Generates Peyvand's canonical `spf1_<raw-url-b64(JSON)>` bundle on the Iran (local) server.
+    pub fn make_peyvand_bundle(&mut self) -> Result<String> {
         if self.role != SpoofRole::Local {
             bail!("the spf1_ bundle is generated on the Iran (local) server");
         }
@@ -459,7 +459,7 @@ table inet {t} {{\n\
         Ok(format!("spf1_{}", hjson::b64url_encode(raw.as_bytes())))
     }
 
-    /// Imports either Khaymali `spf1_...` or legacy Khaymali `SPOOF1:...` into a Remote config,
+    /// Imports either Peyvand `spf1_...` or legacy Peyvand `SPOOF1:...` into a Remote config,
     /// mirroring send/recv transports and preserving this server's own `spoof_ips`.
     pub fn import_bundle(bundle: &str, prev: &SpoofConfig) -> Result<SpoofConfig> {
         let b = bundle.trim();
@@ -552,7 +552,7 @@ table inet {t} {{\n\
         bail!("unrecognized spoof bundle (expected spf1_... or SPOOF1:...)");
     }
 
-    /// Legacy Khaymali `SPOOF1:` bundle encoder (retained for v0.18 CLI & E2E compatibility).
+    /// Legacy Peyvand `SPOOF1:` bundle encoder (retained for v0.18 CLI & E2E compatibility).
     pub fn encode_remote_bundle(&self, remote_wg_priv: &str) -> String {
         let payload = format!(
             "ip={}&lp={}&rp={}&sp={}&st={}&rt={}&wgp={}&wgrpub={}&wgl={}&wgr={}&wglp={}&ips={}",
@@ -705,7 +705,7 @@ table inet {t} {{\n\
     }
 }
 
-/// Runtime health status matching Khaymali's `spoofHealth`.
+/// Runtime health status matching Peyvand's `spoofHealth`.
 #[derive(Clone, Debug, Default)]
 pub struct SpoofHealth {
     pub core_active: bool,
@@ -720,7 +720,7 @@ pub fn apply_spoof(cfg: &SpoofConfig, paths: &SpoofPaths, use_native_core: bool)
     cfg.ready()?;
     if !use_native_core && !sysrun::is_dry_run() && !std::path::Path::new(&paths.spoof_bin).is_file() {
         bail!(
-            "spoof binary '{}' not installed (pass --native to run Khaymali's built-in raw-socket core)",
+            "spoof binary '{}' not installed (pass --native to run Peyvand's built-in raw-socket core)",
             paths.spoof_bin
         );
     }
@@ -745,7 +745,7 @@ pub fn apply_spoof(cfg: &SpoofConfig, paths: &SpoofPaths, use_native_core: bool)
     // 3. Install spoof-core systemd unit
     let exec_cmd = if use_native_core {
         format!(
-            "/usr/local/bin/khaymali spoof run-native --config {}",
+            "/usr/local/bin/peyvand spoof run-native --config {}",
             paths.core_config_path()
         )
     } else {
@@ -885,7 +885,7 @@ pub fn parse_port_spec(spec: &str) -> Result<Vec<u16>> {
 }
 
 // ============================================================================
-// SpoofTester (Khaymali `spoof_tester.go`)
+// SpoofTester (Peyvand `spoof_tester.go`)
 // ============================================================================
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1529,7 +1529,7 @@ mod tests {
     }
 
     #[test]
-    fn spoof_khaymali_spf1_bundle_and_legacy_roundtrip() {
+    fn spoof_peyvand_spf1_bundle_and_legacy_roundtrip() {
         let mut cfg = SpoofConfig::new_default(
             SpoofRole::Local,
             "198.51.100.10".into(),
@@ -1541,7 +1541,7 @@ mod tests {
         cfg.set_forward_ports("443, 8443-8444", &[8080]).unwrap();
         assert!(cfg.set_forward_ports("22", &[8080]).is_err());
 
-        let spf1 = cfg.make_khaymali_bundle().unwrap();
+        let spf1 = cfg.make_peyvand_bundle().unwrap();
         assert!(spf1.starts_with("spf1_"));
         assert!(cfg.render_wg_conf().contains("MTU = 1280"));
         assert!(cfg.render_wg_conf().contains("PersistentKeepalive = 25"));
@@ -1578,7 +1578,7 @@ mod tests {
         let mut cfg = SpoofConfig::new_default(SpoofRole::Local, "198.51.100.1".into(), "203.0.113.2".into());
         cfg.spoof_ips = vec!["1.1.1.1".into()];
         cfg.forward_ports = vec![443];
-        let _ = cfg.make_khaymali_bundle().unwrap();
+        let _ = cfg.make_peyvand_bundle().unwrap();
         let paths = SpoofPaths::default();
         let msg = apply_spoof(&cfg, &paths, true).unwrap();
         assert!(msg.contains("Spoof tunnel is up"));

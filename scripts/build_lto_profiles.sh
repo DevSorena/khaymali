@@ -5,7 +5,7 @@
 # Usage: bash scripts/build_lto_profiles.sh [OUT_DIR]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${1:-/tmp/khaymali-lto}"
+OUT="${1:-/tmp/peyvand-lto}"
 mkdir -p "$OUT"
 cd "$ROOT"
 CSV="$OUT/lto_report.csv"
@@ -16,9 +16,9 @@ for p in release release-thin release-nolto; do
   cargo build --locked --profile "$p"
   end=$(date +%s)
   # the built-in `release` profile writes to target/release, custom profiles to target/<name>
-  bin="target/$p/khaymali"
+  bin="target/$p/peyvand"
   [ -x "$bin" ] || { echo "binary not found: $bin" >&2; exit 1; }
-  cp "$bin" "$OUT/khaymali-$p"
-  echo "$p,$((end - start)),$(stat -c %s "$OUT/khaymali-$p")" | tee -a "$CSV"
+  cp "$bin" "$OUT/peyvand-$p"
+  echo "$p,$((end - start)),$(stat -c %s "$OUT/peyvand-$p")" | tee -a "$CSV"
 done
 echo "binaries and $CSV are in $OUT"

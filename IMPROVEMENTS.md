@@ -1,4 +1,4 @@
-# Khaymali v0.22.7 — Optimized Final Package
+# Peyvand v0.22.7 — Optimized Final Package
 
 **Date:** 2026-11-28  
 **Merged:** security hardening of session resume + packaging improvements
@@ -110,37 +110,37 @@ integrations/linux-tunnel-manager/
 - Persistence / restore logic
 - Holy Tunnel (encrypted UDP TUN)
 
-### Value added to Khaymali
-- Easy side-by-side benchmarking of kernel tunnels vs Khaymali carriers
+### Value added to Peyvand
+- Easy side-by-side benchmarking of kernel tunnels vs Peyvand carriers
 - Simple interactive management for users who want classic GRE/IPIP/VXLAN/WireGuard
 - Holy Tunnel available as a lightweight external UDP carrier option
 - Shared operational patterns (systemd persistence, routing helpers)
 
 ### Recommended next steps for deeper integration
-1. Make `khaymali-manager` able to launch LTM menu
+1. Make `peyvand-manager` able to launch LTM menu
 2. Register Holy as an external carrier type in Pool/Autopilot
 3. Unify configuration format where it makes sense
-4. Port the best ideas from LTM's benchmark ranking into Khaymali's PathTest / doctor
+4. Port the best ideas from LTM's benchmark ranking into Peyvand's PathTest / doctor
 
 
 ## 2026-11-28 — Full rebrand & integration of previous project
 
 - Integrated the older **Linux Tunnel Manager** project under `integrations/linux-tunnel-manager/`
 - Completely removed every occurrence of the name "Holy" / "Holy Tunnel"
-- Rebranded the Go UDP tunnel core to **Khaymali Light**
-- Manager files renamed (`khaymali_light.py`, etc.)
-- Documentation updated so everything is presented under the **khaymali-manager** umbrella
-- No external branding left; the whole stack is now Khaymali-native
+- Rebranded the Go UDP tunnel core to **Peyvand Light**
+- Manager files renamed (`peyvand_light.py`, etc.)
+- Documentation updated so everything is presented under the **peyvand-manager** umbrella
+- No external branding left; the whole stack is now Peyvand-native
 
 
 ## Final polish (2026-11-28 evening)
 
 - Fixed all broken Python imports and illegal identifiers after rebrand
 - All critical Python modules now pass `py_compile`
-- Created `khaymali-manager-companion` launcher
-- Paths standardized under `/opt/khaymali-manager` and `/etc/khaymali-manager`
-- Khaymali Light binary/service fully renamed and cleaned
-- Ready for practical use alongside main Khaymali
+- Created `peyvand-manager-companion` launcher
+- Paths standardized under `/opt/peyvand-manager` and `/etc/peyvand-manager`
+- Peyvand Light binary/service fully renamed and cleaned
+- Ready for practical use alongside main Peyvand
 
 
 

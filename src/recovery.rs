@@ -365,12 +365,12 @@ fn flush_pending_writes(writes: Vec<crate::kani_nlp::PendingWrite>) {
 #[cfg(test)]
 static TEST_FORCE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `KHAYMALI_NLP_MODE` (active | shadow | off); defaults to shadow until explicitly enabled.
+/// `PEYVAND_NLP_MODE` (active | shadow | off); defaults to shadow until explicitly enabled.
 fn nlp_mode() -> &'static str {
     #[cfg(test)]
     if TEST_FORCE_ACTIVE.load(Relaxed) { return "active"; }
     static MODE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    MODE.get_or_init(|| match std::env::var("KHAYMALI_NLP_MODE").as_deref() {
+    MODE.get_or_init(|| match std::env::var("PEYVAND_NLP_MODE").as_deref() {
         Ok("off") | Ok("0") => "off",
         Ok("active") => "active",
         _ => "shadow",
@@ -379,7 +379,7 @@ fn nlp_mode() -> &'static str {
 
 fn nlp_online_learning_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("KHAYMALI_NLP_ONLINE_LEARNING")
+    *ENABLED.get_or_init(|| std::env::var("PEYVAND_NLP_ONLINE_LEARNING")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false))
 }

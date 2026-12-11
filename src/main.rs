@@ -1,11 +1,11 @@
-use khaymali::{
+use peyvand::{
     alerts, autopilot, backup, bootstrap, brain, bridge, covert_pulse, entropy_guard, mirage_edge, siphon, spectral_shape, world_oracle, camo, carrier_swap, cluster_lb, cluster_mesh, dial_route,
     engines, entry, exit, fleet, forward, harsh_nlp, kani_nlp, l3, l3_wraps, link, ltm, node_cluster,
     ops_suite, pathtest, pool, rescue, revpath, setup_bundle, spoof_carrier, sshfwd, stats, sysrun,
     tgbot, transport, transport_engine, util, xray_engine,
 };
-use khaymali::intelligence::{simulate_packet_twin, AdaptiveExperimentManager, CalibrationExample, DigitalTwinConfig, HardResourceBudget, NetworkSample, RiskCalibrator, TwinScenario};
-use khaymali::kani_nlp::{CandidatePromotionDecision, NetIntent, NlpAdvisor};
+use peyvand::intelligence::{simulate_packet_twin, AdaptiveExperimentManager, CalibrationExample, DigitalTwinConfig, HardResourceBudget, NetworkSample, RiskCalibrator, TwinScenario};
+use peyvand::kani_nlp::{CandidatePromotionDecision, NetIntent, NlpAdvisor};
 
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
@@ -56,8 +56,8 @@ impl Args {
     fn key(&self) -> Result<Vec<u8>> {
         let h = self
             .get("key")
-            .or_else(|| std::env::var("KHAYMALI_KEY").ok())
-            .context("missing --key or KHAYMALI_KEY")?;
+            .or_else(|| std::env::var("PEYVAND_KEY").ok())
+            .context("missing --key or PEYVAND_KEY")?;
         let k = unhex(&h)?;
         if k.len() != 32 {
             bail!("private key must be 32 bytes (64 hex chars)");
@@ -77,12 +77,12 @@ impl Args {
             .collect()
     }
     fn camo(&self, client: bool) -> Result<Option<camo::CamoCfg>> {
-        let Some(h) = self.get("camo-secret").or_else(|| std::env::var("KHAYMALI_CAMO_SECRET").ok()) else {
+        let Some(h) = self.get("camo-secret").or_else(|| std::env::var("PEYVAND_CAMO_SECRET").ok()) else {
             return Ok(None);
         };
         let secret = unhex(&h)?;
         if secret.len() < 16 {
-            bail!("--camo-secret must be at least 16 bytes of hex (generate one with `khaymali secret`)");
+            bail!("--camo-secret must be at least 16 bytes of hex (generate one with `peyvand secret`)");
         }
         let sni = if client { self.req("camo-sni")? } else { self.get("camo-sni").unwrap_or_default() };
         let pad_max = self.num("camo-pad", 48);
@@ -93,7 +93,7 @@ impl Args {
     }
 }
 
-/// Compact self-contained `khaymali://` Join Code URI.
+/// Compact self-contained `peyvand://` Join Code URI.
 pub fn encode_join_code(
     endpoint: &str,
     exit_pub_hex: &str,
@@ -116,14 +116,14 @@ pub fn encode_join_code(
     if !forwards.is_empty() {
         params.push(format!("fwd={forwards}"));
     }
-    format!("khaymali://v1?{}", params.join("&"))
+    format!("peyvand://v1?{}", params.join("&"))
 }
 
 pub fn decode_join_code(code: &str) -> Result<HashMap<String, String>> {
     let body = code
         .trim()
-        .strip_prefix("khaymali://v1?")
-        .context("invalid join code (expected 'khaymali://v1?...')")?;
+        .strip_prefix("peyvand://v1?")
+        .context("invalid join code (expected 'peyvand://v1?...')")?;
     let mut out = HashMap::new();
     for pair in body.split('&').filter(|s| !s.is_empty()) {
         let (k, v) = pair.split_once('=').context("malformed join code parameter")?;
@@ -153,84 +153,84 @@ async fn send_control_rpc(sock_path: &str, payload: &str) -> Result<String> {
 
 fn usage() {
     eprintln!(
-        "khaymali {ver}  (Khaymali Pure Tunneling Suite)
+        "peyvand {ver}  (Peyvand Pure Tunneling Suite)
 
-  khaymali ui | menu                    live dashboard (TUI) | setup & management menu
-  khaymali keygen                       new static keypair + 12-char check code + SHA-256 fingerprint
-  khaymali secret                       new random camouflage secret
-  khaymali bootstrap-sign KEY EXITS     sign an exit list for day-zero discovery (DNS TXT / http / file)
-  khaymali bootstrap-fetch [--key HEX] [--channels dns:NAME,http://H/P,file:/F] [--out FILE]
-  khaymali tunnels | ltm                classic tunnels + Khaymali Light (interactive)
-  khaymali tunnels-restore              restore persisted classic tunnels (boot)
-  khaymali tunnels-clean                remove temporary tunnel interfaces
-  khaymali tunnels-qos --dev IFACE         apply QoS (cake/fq_codel/htb) on tunnel iface
-  khaymali light [--config PATH]        run Khaymali Light data plane
-  khaymali check-code <HEX_PUBKEY>      print UI tag, 12-char check code & full SHA-256 fingerprint
-  khaymali join-code --endpoint HOST:PORT --exit-pub PUB [--transport auto|sbsx|udp|ktunnel|camo|tcp]
+  peyvand ui | menu                    live dashboard (TUI) | setup & management menu
+  peyvand keygen                       new static keypair + 12-char check code + SHA-256 fingerprint
+  peyvand secret                       new random camouflage secret
+  peyvand bootstrap-sign KEY EXITS     sign an exit list for day-zero discovery (DNS TXT / http / file)
+  peyvand bootstrap-fetch [--key HEX] [--channels dns:NAME,http://H/P,file:/F] [--out FILE]
+  peyvand tunnels | ltm                classic tunnels + Peyvand Light (interactive)
+  peyvand tunnels-restore              restore persisted classic tunnels (boot)
+  peyvand tunnels-clean                remove temporary tunnel interfaces
+  peyvand tunnels-qos --dev IFACE         apply QoS (cake/fq_codel/htb) on tunnel iface
+  peyvand light [--config PATH]        run Peyvand Light data plane
+  peyvand check-code <HEX_PUBKEY>      print UI tag, 12-char check code & full SHA-256 fingerprint
+  peyvand join-code --endpoint HOST:PORT --exit-pub PUB [--transport auto|sbsx|udp|ktunnel|camo|tcp]
                      [--camo-sni NAME[,NAME2,...]] [--camo-secret HEX] [--forward 443,2052]
-  khaymali parse-join <JOIN_CODE>       decode a khaymali://v1?... join code into CLI flags
-  khaymali status [--control SOCK]      query live status from running service control socket
-  khaymali brief [--control SOCK]       live brief: intelligence + autopilot + paths (after setup)
-  khaymali forward add|ls|rm ...        manage live port forwards on running Entry
-  khaymali tgbot --token T --admin CHAT_ID   Telegram control bot (admin chats only)
-  khaymali backup run|list|verify|restore     encrypted config backups (--pass-file, --dir, --keep)
-  khaymali pool status|drain|undrain|failback   multi-Exit pool control on running Entry
-  khaymali autopilot [--state FILE]     show Autopilot history
-  khaymali omega | apex [--state FILE]  Mirage Wave v0.41.0 full Brain telemetry
-  khaymali vanguard [status|regime] [--state FILE]
+  peyvand parse-join <JOIN_CODE>       decode a peyvand://v1?... join code into CLI flags
+  peyvand status [--control SOCK]      query live status from running service control socket
+  peyvand brief [--control SOCK]       live brief: intelligence + autopilot + paths (after setup)
+  peyvand forward add|ls|rm ...        manage live port forwards on running Entry
+  peyvand tgbot --token T --admin CHAT_ID   Telegram control bot (admin chats only)
+  peyvand backup run|list|verify|restore     encrypted config backups (--pass-file, --dir, --keep)
+  peyvand pool status|drain|undrain|failback   multi-Exit pool control on running Entry
+  peyvand autopilot [--state FILE]     show Autopilot history
+  peyvand omega | apex [--state FILE]  Mirage Wave v0.41.0 full Brain telemetry
+  peyvand vanguard [status|regime] [--state FILE]
                                         Vanguard Regime FSM & 6D Contextual Learner (v0.40)
-  khaymali flight-report [--limit N]    Autopilot Flight-Recorder Blackbox log
-  khaymali chrono-slot [--epoch N]      derive current Chrono-Hop port/SNI/profile slot
-  khaymali mirage status|add <URI>      manage Mirage-Edge (masque:// | media://) endpoints
-  khaymali spectral status|set <PROF>   configure Spectral-Shape anti-ML traffic mimicry
-  khaymali playbook status|force|clear-tabu  control Playbook Arbitrator & Tabu sandbox
-  khaymali siphon status|zone|add ...   configure Siphon DNS Resolver Striping pool
-  khaymali ghost-plan [RANGE]           inspect Ghost-TCP post-handshake desync plan
-  khaymali pulse-test [OP] [TEXT]       verify Covert-Pulse (<96B) control-plane frame
-  khaymali sentinel [status|reset-breakers] [--state FILE]
+  peyvand flight-report [--limit N]    Autopilot Flight-Recorder Blackbox log
+  peyvand chrono-slot [--epoch N]      derive current Chrono-Hop port/SNI/profile slot
+  peyvand mirage status|add <URI>      manage Mirage-Edge (masque:// | media://) endpoints
+  peyvand spectral status|set <PROF>   configure Spectral-Shape anti-ML traffic mimicry
+  peyvand playbook status|force|clear-tabu  control Playbook Arbitrator & Tabu sandbox
+  peyvand siphon status|zone|add ...   configure Siphon DNS Resolver Striping pool
+  peyvand ghost-plan [RANGE]           inspect Ghost-TCP post-handshake desync plan
+  peyvand pulse-test [OP] [TEXT]       verify Covert-Pulse (<96B) control-plane frame
+  peyvand sentinel [status|reset-breakers] [--state FILE]
                                         Burn-Clock / Thrash-Guard / Brownout Sentinel (v0.39)
-  khaymali entropy-check [--hex H | --file F]
+  peyvand entropy-check [--hex H | --file F]
                                         lint a first flight against the fully-encrypted-traffic heuristic
-  khaymali pathtest serve|run ...       end-to-end multi-carrier path test & benchmark (pt1_...)
-  khaymali revpath check|fix ...        6-layer Reverse-Path Doctor & safe auto-fix
-  khaymali carrier wrap|mtu|pair|swap|swap-bundle|swap-foreign-serve
+  peyvand pathtest serve|run ...       end-to-end multi-carrier path test & benchmark (pt1_...)
+  peyvand revpath check|fix ...        6-layer Reverse-Path Doctor & safe auto-fix
+  peyvand carrier wrap|mtu|pair|swap|swap-bundle|swap-foreign-serve
                                         GRE wraps (direct|wss|6to4|4in6), MTU keeper, /30 pair, live swap
-  khaymali dial status|set <MODE>       smart dial route (auto|gre|public) on running Entry
-  khaymali health [--control SOCK]      3-layer tunnel health check (service+session+data)
-  khaymali rescue check|egress ...      one-way block detector & Telegram/Cloudflare Egress SOCKS5 bridge
-  khaymali spoof gen|parse|import|apply|stop|status|run-native|tester
+  peyvand dial status|set <MODE>       smart dial route (auto|gre|public) on running Entry
+  peyvand health [--control SOCK]      3-layer tunnel health check (service+session+data)
+  peyvand rescue check|egress ...      one-way block detector & Telegram/Cloudflare Egress SOCKS5 bridge
+  peyvand spoof gen|parse|import|apply|stop|status|run-native|tester
                                         Spoof+WireGuard & native raw-socket spoof carrier
-  khaymali bundle parse|make-frp|make-backhaul|make-gre-backhaul
+  peyvand bundle parse|make-frp|make-backhaul|make-gre-backhaul
                                         hsh1_ / bh1_ / gh1_ tunnel setup bundles
-  khaymali setup iran|foreign|from-bundle ... [--plan]
+  peyvand setup iran|foreign|from-bundle ... [--plan]
                                         transactional FRP / Backhaul / GRE+Backhaul tunnel setup
-  khaymali sshfwd gen|apply|lock-key    SSH port-forward engine & restricted authorized_keys lock
-  khaymali xray keygen|gen ...          Xray REALITY/VLESS keygen, server/Iran-bridge JSON & URI
-  khaymali mesh hub-fwd|join-code|serve|add|remove
+  peyvand sshfwd gen|apply|lock-key    SSH port-forward engine & restricted authorized_keys lock
+  peyvand xray keygen|gen ...          Xray REALITY/VLESS keygen, server/Iran-bridge JSON & URI
+  peyvand mesh hub-fwd|join-code|serve|add|remove
                                         Iran-to-Iran Hub Mesh (/_hc) & DNS failover
-  khaymali lb nft|serve ...             multi-mode Cluster Load Balancer (failover|balance|sticky|latency|least)
-  khaymali node probe|fleet ...         tunnel node RTT probing & fleet registry
-  khaymali ops doctor|tune [--apply]    kernel sysctl BBR/FQ/MTU tuning & tunnel readiness doctor
-  khaymali harsh-nlp eval|status|mode   Harsh-Network Micro-NLP (shadow/active, auto-rollback, 180s lockout)
-  khaymali up | down [role]             start or stop systemd khaymali services
-  khaymali doctor                       local host/clock/artifact/loopback readiness check
-  khaymali diagnose <SYMPTOM_TEXT>      offline KANI TinyNetNlp symptom classifier (--stdin | --stdin-combined)
-  khaymali intelligence-lab [OPTIONS]   offline deterministic packet/queue digital twin
-  khaymali calibrate-risk <TR> <HO> <O> fit Platt risk calibrator artifact
-  khaymali promote-nlp-candidate <HO>   evaluate & promote staged NLP candidate artifact
-  khaymali transports                   list registered carriers & capabilities
-  khaymali verify-config <FILE> <KEY>   verify SignedConfig HMAC & anti-rollback revision
+  peyvand lb nft|serve ...             multi-mode Cluster Load Balancer (failover|balance|sticky|latency|least)
+  peyvand node probe|fleet ...         tunnel node RTT probing & fleet registry
+  peyvand ops doctor|tune [--apply]    kernel sysctl BBR/FQ/MTU tuning & tunnel readiness doctor
+  peyvand harsh-nlp eval|status|mode   Harsh-Network Micro-NLP (shadow/active, auto-rollback, 180s lockout)
+  peyvand up | down [role]             start or stop systemd peyvand services
+  peyvand doctor                       local host/clock/artifact/loopback readiness check
+  peyvand diagnose <SYMPTOM_TEXT>      offline KANI TinyNetNlp symptom classifier (--stdin | --stdin-combined)
+  peyvand intelligence-lab [OPTIONS]   offline deterministic packet/queue digital twin
+  peyvand calibrate-risk <TR> <HO> <O> fit Platt risk calibrator artifact
+  peyvand promote-nlp-candidate <HO>   evaluate & promote staged NLP candidate artifact
+  peyvand transports                   list registered carriers & capabilities
+  peyvand verify-config <FILE> <KEY>   verify SignedConfig HMAC & anti-rollback revision
 
-  khaymali exit   --listen ADDR [--udp-listen ADDR] [--sbsx-listen ADDR] [--ktunnel-listen ADDR]
+  peyvand exit   --listen ADDR [--udp-listen ADDR] [--sbsx-listen ADDR] [--ktunnel-listen ADDR]
                   [--ws-listen ADDR] [--wss-listen ADDR]
                   [--reverse-entry HOST:PORT [--reverse-pool N]]
                   --key HEX --allow ENTRY_PUB [--allow ...] [--allow-private]
                   [--tun IFNAME [--tun-cidr 10.200.0.1/30]]
                   [--camo-secret HEX --camo-fallback HOST:PORT [--camo-pad N]]
-                  [--metrics ADDR] [--control /run/khaymali/exit.sock]
+                  [--metrics ADDR] [--control /run/peyvand/exit.sock]
 
-  khaymali entry  --key HEX --exit-pub EXIT_PUB [--socks ADDR] [--pool N] [--max-age SECS]
-                  [--listen-exit ADDR] [--tun khaymali0]
+  peyvand entry  --key HEX --exit-pub EXIT_PUB [--socks ADDR] [--pool N] [--max-age SECS]
+                  [--listen-exit ADDR] [--tun peyvand0]
                   [--mux-carriers N] [--no-mux] [--no-session-resume] [--pool-max N] [--no-adapt] [--adapt-state FILE|off]
                   [--bridge-listen ADDR --allow-bridge BRIDGE_PUB [--allow-bridge ...] [--require-channel-binding]]
                   [--exit HOST:PORT|auto://|sbsx://|udp://|ktunnel://|ws://|wss://|ssh://|spoof://...[;w=N;p=N;max=N;standby;drain] [--exit ...]]
@@ -240,19 +240,19 @@ fn usage() {
                   [--alert-webhook URL] [--alert-telegram BOT_TOKEN:CHAT_ID] [--alert-proxy socks5h://127.0.0.1:1088]
                   [--egress-bridge 127.0.0.1:1088] [--dial-mode auto|gre|public --dial-gre-addr IP:PORT --dial-public-addr IP:PORT]
                   [--camo-secret HEX --camo-sni NAME [--camo-pad N]]
-                  [--forward 443,2052|SPEC [--forward ...]] [--metrics ADDR] [--control /run/khaymali/entry.sock]
+                  [--forward 443,2052|SPEC [--forward ...]] [--metrics ADDR] [--control /run/peyvand/entry.sock]
 
-  khaymali bridge --key HEX --entry HOST:PORT --entry-pub ENTRY_PUB --exit HOST:PORT [--exit ...]
+  peyvand bridge --key HEX --entry HOST:PORT --entry-pub ENTRY_PUB --exit HOST:PORT [--exit ...]
                   [--pool N] [--no-adapt] [--adapt-state FILE|off] [--camo-secret HEX --camo-sni NAME [--camo-pad N]]
-                  [--metrics ADDR] [--control /run/khaymali/bridge.sock]
+                  [--metrics ADDR] [--control /run/peyvand/bridge.sock]
 
-  khaymali tun    --key HEX --exit-pub EXIT_PUB --exit HOST:PORT|auto://HOST:PORT|udp://HOST:PORT
-                  [--tun khaymali0] [--cidr 10.200.0.2/30] [--peer-ip 10.200.0.1]
+  peyvand tun    --key HEX --exit-pub EXIT_PUB --exit HOST:PORT|auto://HOST:PORT|udp://HOST:PORT
+                  [--tun peyvand0] [--cidr 10.200.0.2/30] [--peer-ip 10.200.0.1]
                   [--mode tun|gre|ipip] [--mtu 1380] [--route CIDR [--route ...]] [--allow-private]
                   [--camo-secret HEX --camo-sni NAME [--camo-pad N]]
 
-  Secrets via env: KHAYMALI_KEY, KHAYMALI_CAMO_SECRET, KHAYMALI_NLP_MODE (shadow|active|off).
-  Specification: docs/SPEC.md | Tunneling Suite: docs/KHAYMALI_TUNNELING_SUITE.md",
+  Secrets via env: PEYVAND_KEY, PEYVAND_CAMO_SECRET, PEYVAND_NLP_MODE (shadow|active|off).
+  Specification: docs/SPEC.md | Tunneling Suite: docs/PEYVAND_TUNNELING_SUITE.md",
         ver = env!("CARGO_PKG_VERSION")
     );
 }
@@ -261,16 +261,16 @@ fn adapt_state_path(a: &Args, role: &str) -> Option<String> {
     match a.get("adapt-state") {
         Some(p) if p == "off" => None,
         Some(p) => Some(p),
-        None => std::path::Path::new("/var/lib/khaymali")
+        None => std::path::Path::new("/var/lib/peyvand")
             .is_dir()
-            .then(|| format!("/var/lib/khaymali/{role}-adapt.state")),
+            .then(|| format!("/var/lib/peyvand/{role}-adapt.state")),
     }
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     stats::init_process_start();
-    // `khaymali status | head`, `... | grep -q`: when the reader closes early, Rust's `println!`
+    // `peyvand status | head`, `... | grep -q`: when the reader closes early, Rust's `println!`
     // panics with "Broken pipe" and prints a backtrace. A closed pipe on the main thread is not an
     // error worth a panic, so leave quietly (worker-thread panics keep the default handler).
     let default_hook = std::panic::take_hook();
@@ -294,8 +294,8 @@ async fn main() -> Result<()> {
     let a = Args::parse(&argv[1..]);
     match cmd.as_str() {
         "ui" | "tui" | "menu" | "dashboard" => {
-            // `khaymali ui` -> live dashboard, `khaymali menu` -> khaymali-manager or built-in v0.38 Control Center
-            let tool = if cmd == "menu" { "khaymali-manager" } else { "khaymali-tui" };
+            // `peyvand ui` -> live dashboard, `peyvand menu` -> peyvand-manager or built-in v0.38 Control Center
+            let tool = if cmd == "menu" { "peyvand-manager" } else { "peyvand-tui" };
             let rest: Vec<String> = argv[1..].to_vec();
             let st = std::process::Command::new(tool).args(&rest).status();
             match st {
@@ -303,7 +303,7 @@ async fn main() -> Result<()> {
                 Err(_) if cmd == "menu" => {
                     ltm::run_control_center()?;
                 }
-                Err(e) => bail!("{tool} not found ({e}); run `khaymali menu` for built-in v0.38 Control Center or reinstall with install.sh"),
+                Err(e) => bail!("{tool} not found ({e}); run `peyvand menu` for built-in v0.38 Control Center or reinstall with install.sh"),
             }
         }
         "keygen" => {
@@ -339,12 +339,12 @@ sha256:     {}",
             ltm::auto_cleanup(true);
         }
         "light" => {
-            let cfg_path = a.get("config").unwrap_or_else(|| ltm::config::KMLIGHT_CONFIG.to_string());
-            let cfg = ltm::kmlight::KmLightConfig::load(std::path::Path::new(&cfg_path))?;
-            ltm::kmlight::Link::run(cfg)?;
+            let cfg_path = a.get("config").unwrap_or_else(|| ltm::config::PEYVAND_LIGHT_CONFIG.to_string());
+            let cfg = ltm::peyvand_light::PeyvandLightConfig::load(std::path::Path::new(&cfg_path))?;
+            ltm::peyvand_light::Link::run(cfg)?;
         }
         "tunnels-qos" | "ltm-qos" => {
-            let dev = a.get("dev").unwrap_or_else(|| "kmlight0".into());
+            let dev = a.get("dev").unwrap_or_else(|| "peyvand_light0".into());
             if a.flag("status") {
                 ltm::qos::status(&dev);
             } else if a.flag("clear") {
@@ -382,7 +382,7 @@ sha256:     {}",
                 let target = a
                     .get("target")
                     .or_else(|| a.get("peer"))
-                    .context("usage: khaymali tunnels-bench --target <IP> [--bind IP] [--duration N] [--port N]")?;
+                    .context("usage: peyvand tunnels-bench --target <IP> [--bind IP] [--duration N] [--port N]")?;
                 let bind = a.get("bind");
                 let proto = a.get("proto").unwrap_or_else(|| "manual".into());
                 let r = ltm::benchmark::run_client_bench(
@@ -398,7 +398,7 @@ sha256:     {}",
             }
         }
         "check-code" => {
-            let h = argv.get(1).context("usage: khaymali check-code <HEX_PUBKEY>")?;
+            let h = argv.get(1).context("usage: peyvand check-code <HEX_PUBKEY>")?;
             let raw = unhex(h)?;
             println!(
                 "ui-tag:     {}
@@ -419,7 +419,7 @@ sha256:     {}",
             println!("{}", encode_join_code(&ep, &pk, &tr, &sni, &sec, &fwd));
         }
         "parse-join" => {
-            let code = argv.get(1).context("usage: khaymali parse-join <khaymali://v1?...>")?;
+            let code = argv.get(1).context("usage: peyvand parse-join <peyvand://v1?...>")?;
             let m = decode_join_code(code)?;
             let ep = m.get("ep").unwrap();
             let pk = m.get("pk").unwrap();
@@ -458,7 +458,7 @@ sha256:     {}",
         "status" => {
             #[cfg(unix)]
             {
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".to_string());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".to_string());
                 let resp = send_control_rpc(&sock, "{\"method\":\"status\"}").await?;
                 print!("{resp}");
             }
@@ -468,7 +468,7 @@ sha256:     {}",
         "brief" | "live" => {
             #[cfg(unix)]
             {
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".to_string());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".to_string());
                 let resp = send_control_rpc(&sock, "{\"method\":\"brief\"}").await?;
                 print!("{resp}");
             }
@@ -479,16 +479,16 @@ sha256:     {}",
             #[cfg(unix)]
             {
                 let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("ls");
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".to_string());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".to_string());
                 match sub {
                     "add" => {
-                        let spec = argv.get(2).context("usage: khaymali forward add <SPEC>")?;
+                        let spec = argv.get(2).context("usage: peyvand forward add <SPEC>")?;
                         let rpc = format!("{{\"method\":\"forwards.add\",\"spec\":\"{}\"}}", spec.replace('"', "\\\""));
                         let resp = send_control_rpc(&sock, &rpc).await?;
                         print!("{resp}");
                     }
                     "rm" | "remove" | "del" => {
-                        let port = argv.get(2).context("usage: khaymali forward rm <PORT>")?;
+                        let port = argv.get(2).context("usage: peyvand forward rm <PORT>")?;
                         let rpc = format!("{{\"method\":\"forwards.remove\",\"port\":\"{}\"}}", port.replace('"', "\\\""));
                         let resp = send_control_rpc(&sock, &rpc).await?;
                         print!("{resp}");
@@ -497,27 +497,27 @@ sha256:     {}",
                         let resp = send_control_rpc(&sock, "{\"method\":\"forwards.list\"}").await?;
                         print!("{resp}");
                     }
-                    _ => bail!("usage: khaymali forward add <SPEC> | ls | rm <PORT>"),
+                    _ => bail!("usage: peyvand forward add <SPEC> | ls | rm <PORT>"),
                 }
             }
             #[cfg(not(unix))]
             bail!("forward CLI requires Unix domain sockets");
         }
         "autopilot" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             print!("{}", autopilot::status_text(&path));
         }
         "apex" | "omega" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             print!("{}", brain::omega_status_text(Some(&path)));
         }
         "flight-report" | "flight" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             let limit = a.num("limit", 40);
             print!("{}", brain::flight_report_text(Some(&path), limit));
         }
         "chrono-slot" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let now = util::now_unix();
             if let Some(ep_s) = a.get("epoch") {
@@ -538,7 +538,7 @@ sha256:     {}",
             );
         }
         "vanguard" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let st = brain::with_vanguard(|v| v.status());
             println!("{st}");
@@ -546,11 +546,11 @@ sha256:     {}",
             println!("recommended order: {prio}");
         }
         "sentinel" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let now = util::now_unix();
             if argv.get(1).map(|s| s.as_str()) == Some("reset-breakers") {
-                brain::with_thrash(|t| *t = khaymali::thrash_guard::ThrashGuard::new());
+                brain::with_thrash(|t| *t = peyvand::thrash_guard::ThrashGuard::new());
                 brain::with_flight(|f| f.record(now, "cli", "reset_breakers", "all carrier breakers closed"));
                 brain::save_now();
                 println!("all carrier circuit breakers reset");
@@ -580,12 +580,12 @@ sha256:     {}",
             }
         }
         "mirage" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
             match sub {
                 "add" => {
-                    let uri = argv.get(2).context("usage: khaymali mirage add <masque://...|media://...>")?;
+                    let uri = argv.get(2).context("usage: peyvand mirage add <masque://...|media://...>")?;
                     let added = brain::with_mirage(|m| m.add_uri(uri));
                     if added {
                         brain::save_now();
@@ -609,12 +609,12 @@ sha256:     {}",
             }
         }
         "spectral" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
             match sub {
                 "set" => {
-                    let prof_s = argv.get(2).context("usage: khaymali spectral set <web_h2|hls_video|webrtc_voice|api_telemetry> [max_chaff_pct]")?;
+                    let prof_s = argv.get(2).context("usage: peyvand spectral set <web_h2|hls_video|webrtc_voice|api_telemetry> [max_chaff_pct]")?;
                     let prof = spectral_shape::TrafficMimicProfile::parse(prof_s);
                     let cap = argv.get(3).and_then(|s| s.parse::<u8>().ok());
                     brain::with_spectral(|s| {
@@ -632,13 +632,13 @@ sha256:     {}",
             }
         }
         "playbook" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let now = util::now_unix();
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
             match sub {
                 "force" => {
-                    let name = argv.get(2).context("usage: khaymali playbook force <balanced|dpi_stealth|mirage|media|chrono|siphon|fnt>")?;
+                    let name = argv.get(2).context("usage: peyvand playbook force <balanced|dpi_stealth|mirage|media|chrono|siphon|fnt>")?;
                     let res = brain::with_arbitrator(|ar| ar.force_playbook(name));
                     match res {
                         Some(pb) => {
@@ -662,7 +662,7 @@ sha256:     {}",
             }
         }
         "world" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let now = util::now_unix();
             if argv.get(1).map(|s| s.as_str()) == Some("set") {
@@ -677,7 +677,7 @@ sha256:     {}",
         }
         "pulse-test" => {
             let op_s = argv.get(1).map(|s| s.as_str()).unwrap_or("heartbeat");
-            let msg = argv.get(2).map(|s| s.as_str()).unwrap_or("khaymali-v0.38");
+            let msg = argv.get(2).map(|s| s.as_str()).unwrap_or("peyvand-v0.38");
             let op = covert_pulse::PulseOp::parse(op_s);
             let now = util::now_unix();
             let mut eng = covert_pulse::PulseEngine::new();
@@ -694,7 +694,7 @@ sha256:     {}",
             );
         }
         "siphon" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
             let now_ms = util::now_unix().saturating_mul(1000);
@@ -705,7 +705,7 @@ sha256:     {}",
                         brain::save_now();
                         println!("siphon zone set to {z}");
                     } else {
-                        bail!("usage: khaymali siphon zone <domain>");
+                        bail!("usage: peyvand siphon zone <domain>");
                     }
                 }
                 "add" => {
@@ -726,7 +726,7 @@ sha256:     {}",
                             println!("resolver already exists or pool full");
                         }
                     } else {
-                        bail!("usage: khaymali siphon add <ip:53> [TXT|AAAA|HTTPS] [qps]");
+                        bail!("usage: peyvand siphon add <ip:53> [TXT|AAAA|HTTPS] [qps]");
                     }
                 }
                 _ => {
@@ -736,7 +736,7 @@ sha256:     {}",
             }
         }
         "ghost-plan" => {
-            let path = a.get("state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
+            let path = a.get("state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
             brain::init(Some(&path));
             let range = argv.get(1).map(|s| s.as_str()).unwrap_or("default");
             if let Some(plan) = brain::with_ghost(|g| g.plan_for(range, true, true)) {
@@ -755,15 +755,15 @@ sha256:     {}",
             #[cfg(unix)]
             {
                 let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".to_string());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".to_string());
                 let rpc = match sub {
                     "status" | "ls" => "{\"method\":\"pool.status\"}".to_string(),
                     "drain" | "undrain" => {
-                        let addr = argv.get(2).context("usage: khaymali pool drain|undrain <EXIT_ADDR>")?;
+                        let addr = argv.get(2).context("usage: peyvand pool drain|undrain <EXIT_ADDR>")?;
                         format!("{{\"method\":\"pool.{sub}\",\"addr\":\"{}\"}}", addr.replace('"', ""))
                     }
                     "failback" => "{\"method\":\"pool.failback\"}".to_string(),
-                    _ => bail!("usage: khaymali pool status | drain <ADDR> | undrain <ADDR> | failback"),
+                    _ => bail!("usage: peyvand pool status | drain <ADDR> | undrain <ADDR> | failback"),
                 };
                 print!("{}", send_control_rpc(&sock, &rpc).await?);
             }
@@ -783,16 +783,16 @@ sha256:     {}",
                     pathtest::serve(host, host6, base_port, ssh_port, sni, minutes).await?;
                 }
                 "run" => {
-                    let code = argv.get(2).context("usage: khaymali pathtest run <pt1_CODE>")?;
+                    let code = argv.get(2).context("usage: peyvand pathtest run <pt1_CODE>")?;
                     let results = pathtest::run_client(code).await?;
                     print!("{}", pathtest::format_table(&results));
                 }
-                _ => bail!("usage: khaymali pathtest serve --host IP [--host6 IP6] [--base-port 24000] | run <pt1_CODE>"),
+                _ => bail!("usage: peyvand pathtest serve --host IP [--host6 IP6] [--base-port 24000] | run <pt1_CODE>"),
             }
         }
         "revpath" => {
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("check");
-            let iface = a.get("iface").unwrap_or_else(|| "khaymali0".into());
+            let iface = a.get("iface").unwrap_or_else(|| "peyvand0".into());
             let local_inner = a.get("local-inner").unwrap_or_default();
             let peer_inner = a.get("peer-inner").unwrap_or_default();
             let peer_pub = a.get("peer-pub").unwrap_or_default();
@@ -827,7 +827,7 @@ sha256:     {}",
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("help");
             match sub {
                 "wrap" => {
-                    let kind = argv.get(2).context("usage: khaymali carrier wrap direct|wss|6to4|4in6 --iface IF --local-inner IP --peer-inner IP ...")?;
+                    let kind = argv.get(2).context("usage: peyvand carrier wrap direct|wss|6to4|4in6 --iface IF --local-inner IP --peer-inner IP ...")?;
                     let iface = a.get("iface").unwrap_or_else(|| "gre-tunnel".into());
                     let inner_local: Ipv4Addr = a.req("local-inner")?.parse().context("invalid --local-inner")?;
                     let inner_remote: Ipv4Addr = a.req("peer-inner")?.parse().context("invalid --peer-inner")?;
@@ -869,7 +869,7 @@ sha256:     {}",
                     let keeper = l3_wraps::PathMtuKeeper::new(state, l3_wraps::MTU_DIRECT_GRE);
                     match argv.get(2).map(|s| s.as_str()) {
                         Some("set") => {
-                            let val: u16 = argv.get(3).context("usage: khaymali carrier mtu set <1280..1420>")?.parse()?;
+                            let val: u16 = argv.get(3).context("usage: peyvand carrier mtu set <1280..1420>")?.parse()?;
                             let saved = keeper.set(val)?;
                             println!("mtu={saved} mss={}", keeper.mss_clamp_value());
                         }
@@ -896,8 +896,8 @@ foreign_inner: {b_ip}/30");
                 "swap" => {
                     #[cfg(unix)]
                     {
-                        let target = argv.get(2).context("usage: khaymali carrier swap <EXIT_ADDR|auto>")?;
-                        let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
+                        let target = argv.get(2).context("usage: peyvand carrier swap <EXIT_ADDR|auto>")?;
+                        let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".into());
                         let rpc = format!("{{\"method\":\"carrier.swap\",\"addr\":\"{}\"}}", target.replace('"', ""));
                         print!("{}", send_control_rpc(&sock, &rpc).await?);
                     }
@@ -967,21 +967,21 @@ foreign_inner: {b_ip}/30");
                     println!("ForeignSwapAgent listening on {bind}");
                     agent.serve_listener(listener).await?;
                 }
-                _ => bail!("usage: khaymali carrier wrap|mtu|pair|swap|swap-bundle|swap-foreign-serve ..."),
+                _ => bail!("usage: peyvand carrier wrap|mtu|pair|swap|swap-bundle|swap-foreign-serve ..."),
             }
         }
         "dial" => {
             #[cfg(unix)]
             {
                 let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("status");
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".into());
                 let rpc = match sub {
                     "status" => "{\"method\":\"dial.status\"}".to_string(),
                     "set" => {
-                        let m = argv.get(2).context("usage: khaymali dial set auto|gre|public")?;
+                        let m = argv.get(2).context("usage: peyvand dial set auto|gre|public")?;
                         format!("{{\"method\":\"dial.set\",\"mode\":\"{}\"}}", m.replace('"', ""))
                     }
-                    _ => bail!("usage: khaymali dial status | set auto|gre|public"),
+                    _ => bail!("usage: peyvand dial status | set auto|gre|public"),
                 };
                 print!("{}", send_control_rpc(&sock, &rpc).await?);
             }
@@ -991,7 +991,7 @@ foreign_inner: {b_ip}/30");
         "health" => {
             #[cfg(unix)]
             {
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".into());
                 print!("{}", send_control_rpc(&sock, "{\"method\":\"health.three_layer\"}").await?);
                 print!("{}", send_control_rpc(&sock, "{\"method\":\"carriers.summary\"}").await?);
             }
@@ -1015,7 +1015,7 @@ foreign_inner: {b_ip}/30");
                     let extra = a.all("allow-host");
                     rescue::serve_egress_bridge(bind, socks, extra).await?;
                 }
-                _ => bail!("usage: khaymali rescue check --peer IP [--port 443] | egress [--bind 127.0.0.1:1088 --socks 127.0.0.1:1080]"),
+                _ => bail!("usage: peyvand rescue check --peer IP [--port 443] | egress [--bind 127.0.0.1:1088 --socks 127.0.0.1:1080]"),
             }
         }
         "spoof" => {
@@ -1046,7 +1046,7 @@ foreign_inner: {b_ip}/30");
                         println!("=== /etc/spoof/forward.nft ===\n{nft}");
                     }
                     if cfg.role == spoof_carrier::SpoofRole::Local {
-                        println!("=== Khaymali Bundle (spf1_) ===\n{}", cfg.make_khaymali_bundle()?);
+                        println!("=== Peyvand Bundle (spf1_) ===\n{}", cfg.make_peyvand_bundle()?);
                     }
                     println!("=== Remote Bundle ===\n{}", cfg.encode_remote_bundle(&cfg.wg_peer_priv));
                     if a.flag("save") {
@@ -1055,7 +1055,7 @@ foreign_inner: {b_ip}/30");
                     }
                 }
                 "parse" => {
-                    let b = argv.get(2).context("usage: khaymali spoof parse <spf1_...|SPOOF1:...>")?;
+                    let b = argv.get(2).context("usage: peyvand spoof parse <spf1_...|SPOOF1:...>")?;
                     let m = spoof_carrier::SpoofConfig::decode_remote_bundle(b)?;
                     let mut keys: Vec<_> = m.keys().collect();
                     keys.sort();
@@ -1064,7 +1064,7 @@ foreign_inner: {b_ip}/30");
                     }
                 }
                 "import" => {
-                    let b = argv.get(2).context("usage: khaymali spoof import <spf1_...|SPOOF1:...> [--spoof-ips IP1,IP2]")?;
+                    let b = argv.get(2).context("usage: peyvand spoof import <spf1_...|SPOOF1:...> [--spoof-ips IP1,IP2]")?;
                     let mut prev = spoof_carrier::SpoofConfig::load_state(&paths)?
                         .unwrap_or_else(|| spoof_carrier::SpoofConfig::new_default(spoof_carrier::SpoofRole::Remote, String::new(), String::new()));
                     if let Some(ips) = a.get("spoof-ips") {
@@ -1077,7 +1077,7 @@ foreign_inner: {b_ip}/30");
                 }
                 "apply" => {
                     let cfg = spoof_carrier::SpoofConfig::load_state(&paths)?
-                        .context("no spoof.json state found (run `khaymali spoof gen --save` or `spoof import` first)")?;
+                        .context("no spoof.json state found (run `peyvand spoof gen --save` or `spoof import` first)")?;
                     let msg = spoof_carrier::apply_spoof(&cfg, &paths, a.flag("native"))?;
                     println!("{msg}");
                     if sysrun::is_dry_run() {
@@ -1121,12 +1121,12 @@ foreign_inner: {b_ip}/30");
                         println!("{} {}/{} {:.1}%", r.ip, r.received, r.sent, r.loss_pct);
                     }
                 }
-                _ => bail!("usage: khaymali spoof gen|parse|import|apply|stop|status|run-native|tester ..."),
+                _ => bail!("usage: peyvand spoof gen|parse|import|apply|stop|status|run-native|tester ..."),
             }
         }
         "mesh" => {
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("hub-fwd");
-            let state_path = a.get("state").unwrap_or_else(|| "/etc/khaymali/hubs.json".into());
+            let state_path = a.get("state").unwrap_or_else(|| "/etc/peyvand/hubs.json".into());
             match sub {
                 "hub-fwd" => {
                     let port = a.num("port", 443) as u16;
@@ -1158,7 +1158,7 @@ foreign_inner: {b_ip}/30");
                 }
                 "serve" => {
                     let cfg = cluster_mesh::ClusterMeshConfig::load(&state_path)?
-                        .context("no hubs.json state found (run `khaymali mesh join-code` first)")?;
+                        .context("no hubs.json state found (run `peyvand mesh join-code` first)")?;
                     let bind = a.get("bind").unwrap_or_else(|| format!("0.0.0.0:{}", cfg.listen_port));
                     let node = cluster_mesh::MeshNode::new(cfg, Some(state_path));
                     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -1173,15 +1173,15 @@ foreign_inner: {b_ip}/30");
                     node.serve_listener(listener).await?;
                 }
                 "add" => {
-                    let code = argv.get(2).context("usage: khaymali mesh add <hc1_...> --state hubs.json")?;
+                    let code = argv.get(2).context("usage: peyvand mesh add <hc1_...> --state hubs.json")?;
                     let cfg = cluster_mesh::ClusterMeshConfig::load(&state_path)?
-                        .context("no local hubs.json state found (run `khaymali mesh join-code` first)")?;
+                        .context("no local hubs.json state found (run `peyvand mesh join-code` first)")?;
                     let node = cluster_mesh::MeshNode::new(cfg, Some(state_path));
                     let peer = node.add_hub(code).await?;
                     println!("Linked hub {} ({}) at {}", peer.name, peer.id, peer.url);
                 }
                 "remove" => {
-                    let id = argv.get(2).context("usage: khaymali mesh remove <HUB_ID>")?;
+                    let id = argv.get(2).context("usage: peyvand mesh remove <HUB_ID>")?;
                     let cfg = cluster_mesh::ClusterMeshConfig::load(&state_path)?
                         .context("no hubs.json state found")?;
                     let node = cluster_mesh::MeshNode::new(cfg, Some(state_path));
@@ -1191,14 +1191,14 @@ foreign_inner: {b_ip}/30");
                         bail!("hub '{id}' not found");
                     }
                 }
-                _ => bail!("usage: khaymali mesh hub-fwd|join-code|serve|add|remove ..."),
+                _ => bail!("usage: peyvand mesh hub-fwd|join-code|serve|add|remove ..."),
             }
         }
         "bundle" => {
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("parse");
             match sub {
                 "parse" => {
-                    let raw = argv.get(2).context("usage: khaymali bundle parse <hsh1_...|bh1_...|gh1_...>")?;
+                    let raw = argv.get(2).context("usage: peyvand bundle parse <hsh1_...|bh1_...|gh1_...>")?;
                     let b = setup_bundle::parse_bundle(raw)?;
                     println!(
                         "engine={} transport={} udp={} udp_port={} iran_pub={} ctrl_port={} iran_gre={} foreign_gre={} token={} ports={:?} raw_ports={:?} fou_ports={:?}",
@@ -1259,7 +1259,7 @@ foreign_inner: {b_ip}/30");
                         )
                     );
                 }
-                _ => bail!("usage: khaymali bundle parse|make-frp|make-backhaul|make-gre-backhaul ..."),
+                _ => bail!("usage: peyvand bundle parse|make-frp|make-backhaul|make-gre-backhaul ..."),
             }
         }
         "setup" => {
@@ -1307,7 +1307,7 @@ foreign_inner: {b_ip}/30");
                     }
                 }
                 "from-bundle" => {
-                    let raw = argv.get(2).context("usage: khaymali setup from-bundle <hsh1_...|bh1_...|gh1_...> [--ports ...] [--plan]")?;
+                    let raw = argv.get(2).context("usage: peyvand setup from-bundle <hsh1_...|bh1_...|gh1_...> [--ports ...] [--plan]")?;
                     let b = setup_bundle::parse_bundle(raw)?;
                     let extra = a.get("ports");
                     let req = engines::SetupRequest::from_bundle(&b, extra.as_deref());
@@ -1319,7 +1319,7 @@ foreign_inner: {b_ip}/30");
                         }
                     }
                 }
-                _ => bail!("usage: khaymali setup iran|foreign|from-bundle ... [--plan]"),
+                _ => bail!("usage: peyvand setup iran|foreign|from-bundle ... [--plan]"),
             }
         }
         "lb" => {
@@ -1356,12 +1356,12 @@ foreign_inner: {b_ip}/30");
                     println!("Cluster TCP LB listening on {bind} (mode={})", mode.as_str());
                     pool.serve_tcp(listener).await?;
                 }
-                _ => bail!("usage: khaymali lb nft --port 443 --proto tcp|udp|both --backend IP:PORT | serve --bind 0.0.0.0:443 --mode failover|balance|sticky|latency|least --backend IP:PORT"),
+                _ => bail!("usage: peyvand lb nft --port 443 --proto tcp|udp|both --backend IP:PORT | serve --bind 0.0.0.0:443 --mode failover|balance|sticky|latency|least --backend IP:PORT"),
             }
         }
         "node" => {
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("probe");
-            let fleet_path = a.get("fleet").unwrap_or_else(|| "/etc/khaymali/nodes.json".into());
+            let fleet_path = a.get("fleet").unwrap_or_else(|| "/etc/peyvand/nodes.json".into());
             match sub {
                 "probe" => {
                     let addr = a.req("addr")?;
@@ -1376,7 +1376,7 @@ foreign_inner: {b_ip}/30");
                         println!("{} ({}) addr={} online={} rtt_ms={:.1}", n.id, n.role, n.addr, n.online, n.rtt_ms);
                     }
                 }
-                _ => bail!("usage: khaymali node probe --addr IP:PORT | fleet [--fleet /etc/khaymali/nodes.json]"),
+                _ => bail!("usage: peyvand node probe --addr IP:PORT | fleet [--fleet /etc/peyvand/nodes.json]"),
             }
         }
         "sshfwd" => {
@@ -1392,14 +1392,14 @@ foreign_inner: {b_ip}/30");
                         remote_host: a.req("remote")?,
                         ssh_port: a.num("ssh-port", 22) as u16,
                         ssh_user: a.get("user").unwrap_or_else(|| "root".into()),
-                        key_path: a.get("key-file").unwrap_or_else(|| "/etc/khaymali/sshfwd_ed25519".into()),
+                        key_path: a.get("key-file").unwrap_or_else(|| "/etc/peyvand/sshfwd_ed25519".into()),
                         frp_port: a.num("frp-port", 7000) as u16,
                         ports: setup_bundle::parse_numeric_ports(&a.get("ports").unwrap_or_else(|| "443".into())),
                         compression: a.flag("compress"),
                     };
                     if sub == "apply" {
                         sshfwd::apply_sshfwd(&cfg, "/etc/systemd/system")?;
-                        println!("Applied khaymali-sshfwd.service");
+                        println!("Applied peyvand-sshfwd.service");
                     } else {
                         println!("{}", cfg.render_service_unit()?);
                     }
@@ -1411,7 +1411,7 @@ foreign_inner: {b_ip}/30");
                     let ports = setup_bundle::parse_numeric_ports(&a.get("ports").unwrap_or_default());
                     println!("{}", sshfwd::format_authorized_key_line(&pk, &mode, frp_port, &ports)?);
                 }
-                _ => bail!("usage: khaymali sshfwd gen|apply --remote IP --ports 443 | lock-key --pubkey '...'"),
+                _ => bail!("usage: peyvand sshfwd gen|apply --remote IP --ports 443 | lock-key --pubkey '...'"),
             }
         }
         "xray" => {
@@ -1442,10 +1442,10 @@ foreign_inner: {b_ip}/30");
                         println!("{}", link.render_iran_bridge_json()?);
                     } else {
                         println!("{}", link.render_server_json()?);
-                        println!("\n# Client VLESS URI:\n{}", link.vless_uri(&link.remote_host, "khaymali"));
+                        println!("\n# Client VLESS URI:\n{}", link.vless_uri(&link.remote_host, "peyvand"));
                     }
                 }
-                _ => bail!("usage: khaymali xray keygen | gen --preset reality-vision|reality-grpc|reality-xhttp|ws-tls|kcp-noise [--side foreign|iran]"),
+                _ => bail!("usage: peyvand xray keygen | gen --preset reality-vision|reality-grpc|reality-xhttp|ws-tls|kcp-noise [--side foreign|iran]"),
             }
         }
         "ops" => {
@@ -1461,7 +1461,7 @@ foreign_inner: {b_ip}/30");
                 "tune" => {
                     let perf = ops_suite::PerfConfig::default();
                     if a.flag("apply") {
-                        let n = perf.apply("/etc/sysctl.d/99-khaymali.conf")?;
+                        let n = perf.apply("/etc/sysctl.d/99-peyvand.conf")?;
                         println!("Applied {n} sysctl performance parameters.");
                         if sysrun::is_dry_run() {
                             for l in sysrun::take_log() {
@@ -1472,7 +1472,7 @@ foreign_inner: {b_ip}/30");
                         println!("{}", perf.render_sysctl_conf());
                     }
                 }
-                _ => bail!("usage: khaymali ops doctor | tune [--apply] [--plan]"),
+                _ => bail!("usage: peyvand ops doctor | tune [--apply] [--plan]"),
             }
         }
         "tgbot" => {
@@ -1480,13 +1480,13 @@ foreign_inner: {b_ip}/30");
             {
                 let token = a
                     .get("token")
-                    .or_else(|| std::env::var("KHAYMALI_TG_TOKEN").ok())
-                    .or_else(|| std::env::var("KHAYMALI_TGBOT_TOKEN").ok())
-                    .context("--token BOT_TOKEN (or KHAYMALI_TG_TOKEN / KHAYMALI_TGBOT_TOKEN) is required")?;
+                    .or_else(|| std::env::var("PEYVAND_TG_TOKEN").ok())
+                    .or_else(|| std::env::var("PEYVAND_TGBOT_TOKEN").ok())
+                    .context("--token BOT_TOKEN (or PEYVAND_TG_TOKEN / PEYVAND_TGBOT_TOKEN) is required")?;
                 let admins: Vec<i64> = a
                     .get("admin")
-                    .or_else(|| std::env::var("KHAYMALI_TG_ADMIN").ok())
-                    .or_else(|| std::env::var("KHAYMALI_TGBOT_ADMIN").ok())
+                    .or_else(|| std::env::var("PEYVAND_TG_ADMIN").ok())
+                    .or_else(|| std::env::var("PEYVAND_TGBOT_ADMIN").ok())
                     .context("--admin CHAT_ID[,CHAT_ID] is required (only these chats are answered)")?
                     .split(',')
                     .filter_map(|x| x.trim().parse().ok())
@@ -1496,12 +1496,12 @@ foreign_inner: {b_ip}/30");
                 }
                 let proxy = a
                     .get("proxy")
-                    .or_else(|| std::env::var("KHAYMALI_TG_PROXY").ok())
-                    .or_else(|| std::env::var("KHAYMALI_ALERT_PROXY").ok())
+                    .or_else(|| std::env::var("PEYVAND_TG_PROXY").ok())
+                    .or_else(|| std::env::var("PEYVAND_ALERT_PROXY").ok())
                     .filter(|s| !s.trim().is_empty());
-                let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
-                let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into());
-                let bdir = a.get("dir").unwrap_or_else(|| "/var/backups/khaymali".into());
+                let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".into());
+                let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into());
+                let bdir = a.get("dir").unwrap_or_else(|| "/var/backups/peyvand".into());
                 tgbot::run_with_proxy(token, admins, proxy, move |cmd| {
                     let (sock, ap_state, bdir) = (sock.clone(), ap_state.clone(), bdir.clone());
                     async move {
@@ -1519,7 +1519,7 @@ foreign_inner: {b_ip}/30");
                             Cmd::Censor => tgbot::format_censor(&rpc("{\"method\":\"censor.status\"}".into()).await),
                             Cmd::Intel => {
                                 let raw = rpc("{\"method\":\"intel.brief\"}".into()).await;
-                                khaymali::hjson::Json::parse(raw.trim())
+                                peyvand::hjson::Json::parse(raw.trim())
                                     .ok()
                                     .map(|j| j.str_of("brief"))
                                     .filter(|b| !b.is_empty())
@@ -1545,12 +1545,12 @@ foreign_inner: {b_ip}/30");
         }
         "backup" => {
             let sub = argv.get(1).map(|s| s.as_str()).unwrap_or("list");
-            let dir = a.get("dir").unwrap_or_else(|| "/var/backups/khaymali".into());
+            let dir = a.get("dir").unwrap_or_else(|| "/var/backups/peyvand".into());
             let pass = || -> Result<String> {
                 if let Some(f) = a.get("pass-file") {
                     return Ok(std::fs::read_to_string(&f).with_context(|| format!("reading {f}"))?.trim().to_string());
                 }
-                std::env::var("KHAYMALI_BACKUP_PASS").context("give --pass-file FILE or set KHAYMALI_BACKUP_PASS")
+                std::env::var("PEYVAND_BACKUP_PASS").context("give --pass-file FILE or set PEYVAND_BACKUP_PASS")
             };
             match sub {
                 "run" => {
@@ -1567,18 +1567,18 @@ foreign_inner: {b_ip}/30");
                     }
                 }
                 "verify" => {
-                    let f = argv.get(2).context("usage: khaymali backup verify <FILE>")?;
+                    let f = argv.get(2).context("usage: peyvand backup verify <FILE>")?;
                     let blob = std::fs::read(f)?;
                     let names = backup::verify_archive(&backup::open(&pass()?, &blob, backup::PBKDF2_ROUNDS)?)?;
                     println!("OK: {} entries, all paths safe", names.len());
                 }
                 "restore" => {
-                    let f = argv.get(2).context("usage: khaymali backup restore <FILE> --to DIR")?;
+                    let f = argv.get(2).context("usage: peyvand backup restore <FILE> --to DIR")?;
                     let to = a.get("to").context("--to DIR is required (restore never writes over / directly)")?;
                     let names = backup::restore(f, &pass()?, &to, backup::PBKDF2_ROUNDS)?;
                     println!("restored {} entries under {to}", names.len());
                 }
-                _ => bail!("usage: khaymali backup run|list|verify <FILE>|restore <FILE> --to DIR [--dir D] [--pass-file F]"),
+                _ => bail!("usage: peyvand backup run|list|verify <FILE>|restore <FILE> --to DIR [--dir D] [--pass-file F]"),
             }
         }
         "harsh-nlp" => {
@@ -1605,7 +1605,7 @@ foreign_inner: {b_ip}/30");
                 "status" => {
                     #[cfg(unix)]
                     {
-                        let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
+                        let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".into());
                         print!("{}", send_control_rpc(&sock, "{\"method\":\"harsh_nlp.status\"}").await?);
                     }
                     #[cfg(not(unix))]
@@ -1614,20 +1614,20 @@ foreign_inner: {b_ip}/30");
                 "mode" => {
                     #[cfg(unix)]
                     {
-                        let m = argv.get(2).context("usage: khaymali harsh-nlp mode shadow|active [--control SOCK]")?;
-                        let sock = a.get("control").unwrap_or_else(|| "/run/khaymali/entry.sock".into());
+                        let m = argv.get(2).context("usage: peyvand harsh-nlp mode shadow|active [--control SOCK]")?;
+                        let sock = a.get("control").unwrap_or_else(|| "/run/peyvand/entry.sock".into());
                         let rpc = format!("{{\"method\":\"harsh_nlp.mode\",\"mode\":\"{}\"}}", m.replace('"', ""));
                         print!("{}", send_control_rpc(&sock, &rpc).await?);
                     }
                     #[cfg(not(unix))]
                     bail!("harsh-nlp mode requires Unix domain sockets");
                 }
-                _ => bail!("usage: khaymali harsh-nlp eval [--mode shadow|active] [--rtt MS] [--loss PCT] [--jitter MS] [--log TEXT] | status | mode shadow|active"),
+                _ => bail!("usage: peyvand harsh-nlp eval [--mode shadow|active] [--rtt MS] [--loss PCT] [--jitter MS] [--log TEXT] | status | mode shadow|active"),
             }
         }
         "up" | "down" => {
             let action = if cmd == "up" { "start" } else { "stop" };
-            let target = argv.get(1).map(|r| format!("khaymali-{r}")).unwrap_or_else(|| "khaymali-entry".to_string());
+            let target = argv.get(1).map(|r| format!("peyvand-{r}")).unwrap_or_else(|| "peyvand-entry".to_string());
             let st = std::process::Command::new("systemctl")
                 .args([action, &target])
                 .status()
@@ -1686,10 +1686,10 @@ action:     {}",
             );
         }
         "promote-nlp-candidate" => {
-            if std::env::var_os("KHAYMALI_NLP_MODEL_PATH").is_none() || std::env::var_os("KHAYMALI_NLP_CANDIDATE_PATH").is_none() {
-                bail!("set both KHAYMALI_NLP_MODEL_PATH and KHAYMALI_NLP_CANDIDATE_PATH before promotion");
+            if std::env::var_os("PEYVAND_NLP_MODEL_PATH").is_none() || std::env::var_os("PEYVAND_NLP_CANDIDATE_PATH").is_none() {
+                bail!("set both PEYVAND_NLP_MODEL_PATH and PEYVAND_NLP_CANDIDATE_PATH before promotion");
             }
-            let holdout_path = argv.get(1).context("usage: khaymali promote-nlp-candidate <HOLDOUT.tsv> [--min-samples N]")?;
+            let holdout_path = argv.get(1).context("usage: peyvand promote-nlp-candidate <HOLDOUT.tsv> [--min-samples N]")?;
             let text = std::fs::read_to_string(holdout_path).with_context(|| format!("read {holdout_path}"))?;
             let mut holdout = Vec::new();
             for (line_no, line) in text.lines().enumerate() {
@@ -1718,7 +1718,7 @@ action:     {}",
             if decision != CandidatePromotionDecision::Promoted { bail!("candidate was not promoted; active model unchanged"); }
         }
         "calibrate-risk" => {
-            let train_path = argv.get(1).context("usage: khaymali calibrate-risk <TRAIN.tsv> <HOLDOUT.tsv> <OUTPUT.model>")?;
+            let train_path = argv.get(1).context("usage: peyvand calibrate-risk <TRAIN.tsv> <HOLDOUT.tsv> <OUTPUT.model>")?;
             let holdout_path = argv.get(2).context("missing HOLDOUT.tsv")?;
             let output_path = argv.get(3).context("missing OUTPUT.model")?;
             let parse_examples = |path: &str| -> Result<Vec<CalibrationExample>> {
@@ -1753,7 +1753,7 @@ action:     {}",
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let clock_ok = now_unix >= 1_700_000_000;
-            println!("version:    khaymali {}", env!("CARGO_PKG_VERSION"));
+            println!("version:    peyvand {}", env!("CARGO_PKG_VERSION"));
             println!("clock_utc:  {} ({})", now_unix, if clock_ok { "OK" } else { warnings += 1; "WARN: clock behind 2023 (anti-replay may fail)" });
             let loopback_ok = std::net::TcpListener::bind("127.0.0.1:0").is_ok();
             println!("loopback:   {}", if loopback_ok { "OK (127.0.0.1 bindable)" } else { warnings += 1; "WARN: cannot bind 127.0.0.1:0" });
@@ -1768,18 +1768,18 @@ action:     {}",
                     }
                 }
             }
-            let nlp_mode_env = std::env::var("KHAYMALI_NLP_MODE").unwrap_or_else(|_| "shadow (default)".into());
-            let path_intel_env = std::env::var("KHAYMALI_PATH_INTEL").unwrap_or_else(|_| "shadow (default)".into());
+            let nlp_mode_env = std::env::var("PEYVAND_NLP_MODE").unwrap_or_else(|_| "shadow (default)".into());
+            let path_intel_env = std::env::var("PEYVAND_PATH_INTEL").unwrap_or_else(|_| "shadow (default)".into());
             println!("nlp_mode:   {nlp_mode_env}");
             println!("path_intel: {path_intel_env}");
-            match std::env::var_os("KHAYMALI_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
+            match std::env::var_os("PEYVAND_NLP_MODEL_PATH").map(std::path::PathBuf::from) {
                 Some(p) => match kani_nlp::TinyNetNlp::load_artifact(&p) {
                     Ok(m) => println!("nlp_model:  OK ({}, online_updates={})", p.display(), m.online_updates_total()),
                     Err(e) => { warnings += 1; println!("nlp_model:  WARN ({}: {e})", p.display()); }
                 },
-                None => println!("nlp_model:  builtin pretrained v4.2 (KHAYMALI_NLP_MODEL_PATH unset)"),
+                None => println!("nlp_model:  builtin pretrained v4.2 (PEYVAND_NLP_MODEL_PATH unset)"),
             }
-            match std::env::var_os("KHAYMALI_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) {
+            match std::env::var_os("PEYVAND_RISK_CALIBRATOR_PATH").map(std::path::PathBuf::from) {
                 Some(p) => match RiskCalibrator::load_artifact(&p) {
                     Ok(c) => println!("calibrator: OK ({}, samples={})", p.display(), c.samples()),
                     Err(e) => { warnings += 1; println!("calibrator: WARN ({}: {e})", p.display()); }
@@ -1848,10 +1848,10 @@ action:     {}",
         "fec-bench" => {
             let t0 = std::time::Instant::now();
             let payload: Vec<u8> = (0..(32 * 256)).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
-            let mut rng = khaymali::baran::SplitMix(0xB4A4_2026);
-            let enc_b = khaymali::baran::Encoder::new(1, &payload, 256)?;
-            let mut dec_b = khaymali::baran::Decoder::new(1, payload.len(), 256)?;
-            let budget = khaymali::baran::packets_to_send(enc_b.k(), 0.30, 0.99);
+            let mut rng = peyvand::baran::SplitMix(0xB4A4_2026);
+            let enc_b = peyvand::baran::Encoder::new(1, &payload, 256)?;
+            let mut dec_b = peyvand::baran::Decoder::new(1, payload.len(), 256)?;
+            let budget = peyvand::baran::packets_to_send(enc_b.k(), 0.30, 0.99);
             for seq in 0..budget as u32 {
                 if rng.unit() >= 0.30 {
                     let _ = dec_b.push(seq, &enc_b.symbol(seq))?;
@@ -1862,9 +1862,9 @@ action:     {}",
             let b_us = t0.elapsed().as_micros();
 
             let t1 = std::time::Instant::now();
-            let mut rng2 = khaymali::baran::SplitMix(0xF017_2026);
-            let enc_f = khaymali::fountain::GenEncoder::new(1, &payload, 256).context("fountain enc")?;
-            let mut dec_f = khaymali::fountain::GenDecoder::new(enc_f.k(), 256, payload.len() as u32);
+            let mut rng2 = peyvand::baran::SplitMix(0xF017_2026);
+            let enc_f = peyvand::fountain::GenEncoder::new(1, &payload, 256).context("fountain enc")?;
+            let mut dec_f = peyvand::fountain::GenDecoder::new(enc_f.k(), 256, payload.len() as u32);
             for idx in 0..90u32 {
                 if rng2.unit() >= 0.30 {
                     let _ = dec_f.push(1, idx, &enc_f.symbol(idx));
@@ -1875,8 +1875,8 @@ action:     {}",
             let f_us = t1.elapsed().as_micros();
 
             let t2 = std::time::Instant::now();
-            let mut enc_k = khaymali::kavir::KavirEncoder::new(256, 24, 2)?;
-            let mut dec_k = khaymali::kavir::KavirDecoder::new(256);
+            let mut enc_k = peyvand::kavir::KavirEncoder::new(256, 24, 2)?;
+            let mut dec_k = peyvand::kavir::KavirDecoder::new(256);
             let mut rec_k = 0usize;
             for i in 0..16u64 {
                 let msg = format!("kavir-bench-pkt-{i:02}").into_bytes();
@@ -1894,33 +1894,33 @@ action:     {}",
 
             let t3 = std::time::Instant::now();
             let s_key = b"bench-simorgh-key";
-            let tf = khaymali::simorgh::TeleportSyncFrame::new([0x42; 16], 3, 9999, 0xFFFF, 1, 0);
-            let tp_ok = khaymali::simorgh::TeleportSyncFrame::open(s_key, &tf.seal(s_key)) == Some(tf);
-            let shaper = khaymali::simorgh::EntropyBudgetShaper::new(6.2, 128);
+            let tf = peyvand::simorgh::TeleportSyncFrame::new([0x42; 16], 3, 9999, 0xFFFF, 1, 0);
+            let tp_ok = peyvand::simorgh::TeleportSyncFrame::open(s_key, &tf.seal(s_key)) == Some(tf);
+            let shaper = peyvand::simorgh::EntropyBudgetShaper::new(6.2, 128);
             let shaped = shaper.shape(&payload[..256], 0xABCD);
             let sh_ok = shaper.unshape(&shaped) == Some(&payload[..256]);
             let s_ok = tp_ok && sh_ok;
             let s_us = t3.elapsed().as_micros();
 
             let t4 = std::time::Instant::now();
-            let (sk, pk) = khaymali::ed25519::keygen();
+            let (sk, pk) = peyvand::ed25519::keygen();
             let now_ts = util::now_unix();
-            let wire = khaymali::fleet_oracle::FleetAdvisory::sign_wire(&sk, now_ts, 350, 210, 88, "udp");
-            let mut oracle = khaymali::fleet_oracle::FleetPathOracle::new(vec![pk]);
+            let wire = peyvand::fleet_oracle::FleetAdvisory::sign_wire(&sk, now_ts, 350, 210, 88, "udp");
+            let mut oracle = peyvand::fleet_oracle::FleetPathOracle::new(vec![pk]);
             let o_ok = oracle.ingest_wire(&wire, now_ts).is_some()
                 && oracle.is_carrier_under_attack("udp", 1, 80.0, now_ts);
             let o_us = t4.elapsed().as_micros();
 
             let t5 = std::time::Instant::now();
-            let mp = khaymali::morph::derive_profile(s_key, 7, khaymali::morph::Family::Quic);
-            let m_ok = khaymali::morph::self_check(s_key, &mp);
+            let mp = peyvand::morph::derive_profile(s_key, 7, peyvand::morph::Family::Quic);
+            let m_ok = peyvand::morph::self_check(s_key, &mp);
             let m_us = t5.elapsed().as_micros();
 
             let t6 = std::time::Instant::now();
-            let chirp = khaymali::radio_wave::ChirpCodec::new(s_key);
+            let chirp = peyvand::radio_wave::ChirpCodec::new(s_key);
             let cs = chirp.spread(1, 4, b"blackout-radio-chirp-payload-v37")?;
             let c_ok = chirp.despread_one(&cs[3]).is_some_and(|(_, _, p)| p == b"blackout-radio-chirp-payload-v37");
-            let bc = khaymali::radio_wave::BeaconDnsCodec::new(s_key, "kh.test")?;
+            let bc = peyvand::radio_wave::BeaconDnsCodec::new(s_key, "kh.test")?;
             let bq = bc.encode_qname(9, b"sos-dns-53")?;
             let bc_ok = bc.decode_qname(&bq).is_some_and(|(sq, p)| sq == 9 && p == b"sos-dns-53");
             let rw_ok = c_ok && bc_ok;
@@ -1939,13 +1939,13 @@ action:     {}",
         }
         "tactical" => {
             let mode = match stats::INTELLIGENCE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
-                1 => khaymali::intelligence::NetworkMode::Watch,
-                2 => khaymali::intelligence::NetworkMode::Degraded,
-                3 => khaymali::intelligence::NetworkMode::Critical,
-                _ => khaymali::intelligence::NetworkMode::Normal,
+                1 => peyvand::intelligence::NetworkMode::Watch,
+                2 => peyvand::intelligence::NetworkMode::Degraded,
+                3 => peyvand::intelligence::NetworkMode::Critical,
+                _ => peyvand::intelligence::NetworkMode::Normal,
             };
             let loss_pct = stats::UDP_LOSS_PER_MILLE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 10.0;
-            let adv = khaymali::intelligence::TacticalAdvice::compute_full(mode, loss_pct, 0, false, false, false);
+            let adv = peyvand::intelligence::TacticalAdvice::compute_full(mode, loss_pct, 0, false, false, false);
             let top = transport_engine::TransportRegistry::global().select_top_n_dialable(5);
             let top_s: Vec<&'static str> = top.into_iter().map(|c| c.as_str()).collect();
             println!(
@@ -1962,47 +1962,46 @@ action:     {}",
                 "server" | "listen" => {
                     let bind = a.get("bind").unwrap_or_else(|| "0.0.0.0".to_string());
                     let ip = a.get("ip").unwrap_or_else(|| "127.0.0.1".to_string());
-                    let port: u16 = a.num("port", khaymali::pair_test::DEFAULT_PAIR_PORT as usize) as u16;
+                    let port: u16 = a.num("port", peyvand::pair_test::DEFAULT_PAIR_PORT as usize) as u16;
                     let role = a.get("role").unwrap_or_else(|| "exit".to_string());
                     let wait_secs: u64 = a.num("wait", 600) as u64;
-                    let _ = khaymali::pair_test::run_pair_server(
+                    let _ = peyvand::pair_test::run_pair_server(
                         &bind, &ip, port, &role, Duration::from_secs(wait_secs.clamp(15, 3600)), true,
                     ).await?;
                 }
                 "client" | "join" => {
                     let uri = argv.get(2).cloned().or_else(|| a.get("uri"))
-                        .context("usage: khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\"")?;
-                    let link = khaymali::pair_test::PairLink::parse(&uri)?;
-                    let mode = khaymali::pair_test::PairTestMode::parse(
+                        .context("usage: peyvand pair-test client \"peyvand-pair://<TOKEN>@<HOST>:<PORT>?role=exit\"")?;
+                    let link = peyvand::pair_test::PairLink::parse(&uri)?;
+                    let mode = peyvand::pair_test::PairTestMode::parse(
                         &a.get("mode").unwrap_or_else(|| "full".to_string()),
                     );
                     let ssh_port = a.num("ssh-port", 22) as u16;
                     let dns_zone = a.get("dns-zone").unwrap_or_else(|| "kh.test".to_string());
-                    let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/khaymali-pair-best.env".to_string());
-                    let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/khaymali-pair-last.txt".to_string());
-                    let opts = khaymali::pair_test::PairClientOpts {
+                    let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/peyvand-pair-best.env".to_string());
+                    let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/peyvand-pair-last.txt".to_string());
+                    let opts = peyvand::pair_test::PairClientOpts {
                         mode,
                         ssh_port,
                         dns_zone,
                         live_progress: !a.flag("quiet"),
                         seed_intelligence: true,
                     };
-                    let n_proto = if mode == khaymali::pair_test::PairTestMode::Wartime { 11 } else { 23 };
                     println!(
-                        "[pair-test] Testing {} protocols (mode={}) against {}:{} (TCP + 4 UDP ports)...",
-                        n_proto, mode.as_str(), link.host, link.base_port
+                        "[pair-test] Testing full registered matrix (mode={}) against {}:{} (TCP + 4 UDP ports + relay checks)...",
+                        mode.as_str(), link.host, link.base_port
                     );
-                    let report = khaymali::pair_test::run_pair_client_with_opts(
+                    let report = peyvand::pair_test::run_pair_client_with_opts(
                         &link, &opts, Some(&out_env), Some(&out_txt),
                     ).await?;
-                    let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".to_string());
+                    let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".to_string());
                     report.persist_intelligence(Some(&ap_state));
                     println!("{}", report.format_table());
                 }
                 _ => {
                     println!("Usage:");
-                    println!("  khaymali pair-test server --ip <PUBLIC_IP> [--port 29440] [--role exit|entry] [--wait 600]");
-                    println!("  khaymali pair-test client \"khpair://<TOKEN>@<HOST>:<PORT>?role=exit\" [--mode full|quick|wartime] [--ssh-port 22] [--out-env PATH]");
+                    println!("  peyvand pair-test server --ip <PUBLIC_IP> [--port 29440] [--role exit|entry] [--wait 600]");
+                    println!("  peyvand pair-test client \"peyvand-pair://<TOKEN>@<HOST>:<PORT>?role=exit\" [--mode full|quick|wartime] [--ssh-port 22] [--out-env PATH]");
                 }
             }
         }
@@ -2012,14 +2011,14 @@ action:     {}",
             let camo = a.camo(true)?;
             let candidates = a.all("candidate");
             if candidates.is_empty() {
-                bail!("usage: khaymali auto-probe --key HEX --exit-pub PUB [--camo-secret HEX --camo-sni SNI] --candidate URI [--candidate URI ...]");
+                bail!("usage: peyvand auto-probe --key HEX --exit-pub PUB [--camo-secret HEX --camo-sni SNI] --candidate URI [--candidate URI ...]");
             }
             let rounds = a.num("rounds", 2).clamp(1, 5);
             let timeout_secs = a.num("timeout", 6).clamp(2, 20) as u64;
-            let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".to_string());
-            let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/khaymali-auto-probe.env".to_string());
-            let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/khaymali-auto-probe.txt".to_string());
-            let cfg = khaymali::pair_test::AutoProbeCfg {
+            let ap_state = a.get("ap-state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".to_string());
+            let out_env = a.get("out-env").unwrap_or_else(|| "/tmp/peyvand-auto-probe.env".to_string());
+            let out_txt = a.get("out-txt").unwrap_or_else(|| "/tmp/peyvand-auto-probe.txt".to_string());
+            let cfg = peyvand::pair_test::AutoProbeCfg {
                 key,
                 exit_pub,
                 camo,
@@ -2028,7 +2027,7 @@ action:     {}",
                 connect_timeout: Duration::from_secs(timeout_secs),
                 live_progress: !a.flag("quiet"),
             };
-            let report = khaymali::pair_test::run_auto_probe(
+            let report = peyvand::pair_test::run_auto_probe(
                 &cfg,
                 Some(&ap_state),
                 Some(&out_env),
@@ -2037,7 +2036,7 @@ action:     {}",
             println!("{}", report.format_table());
         }
         "verify-config" => {
-            let path = argv.get(1).context("usage: khaymali verify-config <FILE> <HEX_KEY> [MIN_REV]")?;
+            let path = argv.get(1).context("usage: peyvand verify-config <FILE> <HEX_KEY> [MIN_REV]")?;
             let key_hex = argv.get(2).context("missing <HEX_KEY>")?;
             let min_rev: u64 = argv.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
             let key = unhex(key_hex)?;
@@ -2057,14 +2056,14 @@ action:     {}",
             // Supports both asymmetric Ed25519 (`--ed25519 <SEED_HEX> <EXITS>`) and legacy HMAC (`<KEY_HEX> <EXITS>`).
             if a.flag("ed25519") || argv.get(1).map(|s| s.as_str()) == Some("--ed25519") {
                 let offset = if argv.get(1).map(|s| s.as_str()) == Some("--ed25519") { 2 } else { 1 };
-                let seed_hex = argv.get(offset).context("usage: khaymali bootstrap-sign --ed25519 <SEED_HEX> <EXIT[,EXIT...]>")?;
+                let seed_hex = argv.get(offset).context("usage: peyvand bootstrap-sign --ed25519 <SEED_HEX> <EXIT[,EXIT...]>")?;
                 let list = argv.get(offset + 1).context("missing <EXIT[,EXIT...]>")?;
                 let seed_v = unhex(seed_hex)?;
                 let seed: [u8; 32] = seed_v.try_into().map_err(|_| anyhow::anyhow!("ed25519 seed must be 32 bytes (64 hex chars)"))?;
                 let exits: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                 println!("{}", bootstrap::sign_ed25519(&seed, util::now_unix(), &exits)?);
             } else {
-                let key_hex = argv.get(1).context("usage: khaymali bootstrap-sign [--ed25519] <HEX_KEY> <EXIT[,EXIT...]>")?;
+                let key_hex = argv.get(1).context("usage: peyvand bootstrap-sign [--ed25519] <HEX_KEY> <EXIT[,EXIT...]>")?;
                 let list = argv.get(2).context("missing <EXIT[,EXIT...]>")?;
                 let key = unhex(key_hex)?;
                 let exits: Vec<String> = list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -2075,14 +2074,14 @@ action:     {}",
             // Client side, day zero: no exit works yet, so ask independent channels for an authenticated list.
             let key = match a.get("pubkey").or_else(|| a.get("key")) {
                 Some(h) => unhex(&h)?,
-                None => bootstrap::key_from_env().context("pass --pubkey HEX / --key HEX or set KHAYMALI_BOOTSTRAP_PUBKEY / KHAYMALI_BOOTSTRAP_KEY")?,
+                None => bootstrap::key_from_env().context("pass --pubkey HEX / --key HEX or set PEYVAND_BOOTSTRAP_PUBKEY / PEYVAND_BOOTSTRAP_KEY")?,
             };
             let channels: Vec<String> = match a.get("channels") {
                 Some(c) => c.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                 None => bootstrap::channels_from_env(),
             };
             if channels.is_empty() {
-                bail!("no channels: --channels dns:NAME[@RESOLVER],http://HOST/PATH,file:/PATH (or KHAYMALI_BOOTSTRAP_CHANNELS)");
+                bail!("no channels: --channels dns:NAME[@RESOLVER],http://HOST/PATH,file:/PATH (or PEYVAND_BOOTSTRAP_CHANNELS)");
             }
             let b = bootstrap::discover(&key, &channels, 0).await?;
             if let Some(out) = a.get("out") {
@@ -2093,8 +2092,8 @@ action:     {}",
             }
         }
                 "frp-render" => {
-            // `khaymali frp-render <frp-*> [--server-addr A] [--listen-addr A] [--token T] [--port N]`
-            let transport = argv.get(1).cloned().ok_or_else(|| anyhow::anyhow!("usage: khaymali frp-render <frp-*>"))?;
+            // `peyvand frp-render <frp-*> [--server-addr A] [--listen-addr A] [--token T] [--port N]`
+            let transport = argv.get(1).cloned().ok_or_else(|| anyhow::anyhow!("usage: peyvand frp-render <frp-*>"))?;
             if !engines::is_frp_advanced(&transport) {
                 bail!("unknown advanced FRP transport '{transport}'; expected {:?}", engines::FRP_ADVANCED);
             }
@@ -2113,33 +2112,33 @@ action:     {}",
             println!("=== frpc.toml ===");
             println!("{}", fc.render_frpc_toml()?);
         }
-        "kh-gost-relay" => {
-            // `khaymali kh-gost-relay <transport> [--listen ADDR] [--username U] [--password P] [--render] [--apply]`
+        "peyvand-gost-relay" => {
+            // `peyvand peyvand-gost-relay <transport> [--listen ADDR] [--username U] [--password P] [--render] [--apply]`
             let transport = argv
                 .get(1)
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: khaymali kh-gost-relay <kh-gost-relay-*> [--listen ADDR] [--username U] [--password P] [--render] [--apply]"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: peyvand peyvand-gost-relay <peyvand-gost-relay-*> [--listen ADDR] [--username U] [--password P] [--render] [--apply]"))?;
             let listen = a.get("listen").unwrap_or_else(|| "0.0.0.0:443".into());
-            let username = a.get("username").or_else(|| a.get("user")).unwrap_or_else(|| "khaymali".into());
+            let username = a.get("username").or_else(|| a.get("user")).unwrap_or_else(|| "peyvand".into());
             let password = match a.get("password").or_else(|| a.get("token")) {
                 Some(p) if !p.is_empty() => p,
                 _ => hex(&util::rand_bytes::<16>()),
             };
-            if !engines::is_kh_gost_relay(&transport) {
-                bail!("unknown kh-gost-relay transport '{transport}'; expected one of {:?}", engines::KH_GOST_RELAY_TRANSPORTS);
+            if !engines::is_peyvand_gost_relay(&transport) {
+                bail!("unknown peyvand-gost-relay transport '{transport}'; expected one of {:?}", engines::PEYVAND_GOST_RELAY_TRANSPORTS);
             }
-            let rendered_service = khaymali::gost_engine::render_relay_service(&transport, &listen, &username, &password, None)?;
-            let rendered_unit = khaymali::gost_engine::render_systemd_unit(&transport)?;
+            let rendered_service = peyvand::gost_engine::render_relay_service(&transport, &listen, &username, &password, None)?;
+            let rendered_unit = peyvand::gost_engine::render_systemd_unit(&transport)?;
             if a.flag("render") || !a.flag("apply") {
-                println!("# service config: {}", khaymali::gost_engine::config_path(&transport));
+                println!("# service config: {}", peyvand::gost_engine::config_path(&transport));
                 println!("{rendered_service}");
-                println!("# systemd unit: khaymali-relay-{}.service", khaymali::gost_engine::short_name(&transport));
+                println!("# systemd unit: peyvand-relay-{}.service", peyvand::gost_engine::short_name(&transport));
                 println!("{rendered_unit}");
                 println!("# generated auth username: {username}");
                 println!("# generated auth token:   {password}");
             }
             if a.flag("apply") {
-                let out = engines::apply_khaymali_gost_relay(
+                let out = engines::apply_peyvand_gost_relay(
                     &transport,
                     &listen,
                     &username,
@@ -2150,7 +2149,7 @@ action:     {}",
                 println!("installed {} at {}", out.service_name, out.config_path);
             }
         }
-        "version" | "--version" => println!("khaymali {}", env!("CARGO_PKG_VERSION")),
+        "version" | "--version" => println!("peyvand {}", env!("CARGO_PKG_VERSION")),
         "exit" => {
             let allowed = a.pubkeys("allow")?;
             if allowed.is_empty() {
@@ -2219,12 +2218,12 @@ action:     {}",
                 pool::PoolPolicy::default()
             };
             let alert_cfg = alerts::AlertCfg {
-                webhook: a.get("alert-webhook").or_else(|| std::env::var("KHAYMALI_ALERT_WEBHOOK").ok()),
-                telegram: match a.get("alert-telegram").or_else(|| std::env::var("KHAYMALI_ALERT_TELEGRAM").ok()) {
+                webhook: a.get("alert-webhook").or_else(|| std::env::var("PEYVAND_ALERT_WEBHOOK").ok()),
+                telegram: match a.get("alert-telegram").or_else(|| std::env::var("PEYVAND_ALERT_TELEGRAM").ok()) {
                     Some(t) => Some(alerts::AlertCfg::parse_telegram(&t).context("--alert-telegram must be BOT_TOKEN:CHAT_ID")?),
                     None => None,
                 },
-                proxy: a.get("alert-proxy").or_else(|| std::env::var("KHAYMALI_ALERT_PROXY").ok()),
+                proxy: a.get("alert-proxy").or_else(|| std::env::var("PEYVAND_ALERT_PROXY").ok()),
             };
             let dial_router = if let (Some(g_addr), Some(p_addr)) = (a.get("dial-gre-addr"), a.get("dial-public-addr")) {
                 let dm = dial_route::DialMode::parse(&a.get("dial-mode").unwrap_or_else(|| "auto".into()))?;
@@ -2265,7 +2264,7 @@ action:     {}",
                     // Strongest default: full autopilot when 2+ exits, unless --no-autopilot.
                     // Single exit or alerts-only → monitor_only so operator still gets signals.
                     let multi_exit = a.all("exit").len() >= 2;
-                    let want_ap = a.flag("autopilot") || (multi_exit && !a.flag("no-autopilot"));
+                    let want_ap = a.flag("autopilot") || a.flag("ap-monitor-only") || (multi_exit && !a.flag("no-autopilot"));
                     if want_ap {
                         let quiet = match a.get("ap-quiet") {
                             Some(q) => {
@@ -2286,7 +2285,7 @@ action:     {}",
                             quiet,
                             allowed: a.get("ap-carriers").map(|c| c.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
                             tz_offset_min: util::detect_tz_offset_min(),
-                            monitor_only: false,
+                            monitor_only: a.flag("ap-monitor-only"),
                             ..Default::default()
                         })
                     } else if alerts_on {
@@ -2295,7 +2294,7 @@ action:     {}",
                         None
                     }
                 },
-                autopilot_state: Some(a.get("ap-state").unwrap_or_else(|| "/var/lib/khaymali/autopilot.state".into())).filter(|p| p != "off"),
+                autopilot_state: Some(a.get("ap-state").unwrap_or_else(|| "/var/lib/peyvand/autopilot.state".into())).filter(|p| p != "off"),
                 alerts: alert_cfg,
                 egress_bridge: a.get("egress-bridge"),
                 dial_router,
@@ -2337,7 +2336,7 @@ action:     {}",
                 .context("invalid --peer-ip")?;
             let gre_key = a.get("gre-key").and_then(|s| s.parse::<u32>().ok());
             let tun_cfg = l3::TunConfig {
-                if_name: a.get("tun").unwrap_or_else(|| "khaymali0".to_string()),
+                if_name: a.get("tun").unwrap_or_else(|| "peyvand0".to_string()),
                 mode,
                 local_cidr: a.get("cidr").unwrap_or_else(|| "10.200.0.2/30".to_string()),
                 peer_ip,

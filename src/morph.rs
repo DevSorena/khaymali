@@ -9,7 +9,7 @@
 //!   derived from the shared key, the epoch and the chosen *family* (`quic`, `video`, `web`):
 //!   every family starts from the anchor sizes typical for that kind of traffic and adds a
 //!   secret-derived jitter, so two deployments never share the same grid and the grid drifts
-//!   every epoch (default 10 minutes, `KHAYMALI_MORPH_EPOCH_SECS`).
+//!   every epoch (default 10 minutes, `PEYVAND_MORPH_EPOCH_SECS`).
 //! * **Unilateral.** Padding is appended and a 2-byte masked length trailer says where the real
 //!   frame ends. The receiver needs no knowledge of the grid, family or epoch, so there is no
 //!   negotiation and no clock-sync requirement. The receiver of the new code accepts both plain
@@ -26,7 +26,7 @@
 //! distributions in ScrambleSuit/obfs4, protocol mimicry in Marionette); nothing here is a
 //! guarantee against a censor.
 //!
-//! `KHAYMALI_MORPH=off|quic|video|web|auto` (default `off`; `on` = `auto`).
+//! `PEYVAND_MORPH=off|quic|video|web|auto` (default `off`; `on` = `auto`).
 
 use crate::util::{fill_random, now_unix, rand_bytes};
 use hmac::{Hmac, Mac};
@@ -114,7 +114,7 @@ pub struct Profile {
 
 fn prf(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac accepts any key length");
-    m.update(b"khaymali/morph/v1");
+    m.update(b"peyvand/morph/v1");
     for p in parts {
         m.update(p);
     }
@@ -226,7 +226,7 @@ pub fn parse_mode(v: &str) -> Mode {
 
 pub fn mode() -> Mode {
     static M: OnceLock<Mode> = OnceLock::new();
-    *M.get_or_init(|| parse_mode(&std::env::var("KHAYMALI_MORPH").unwrap_or_default()))
+    *M.get_or_init(|| parse_mode(&std::env::var("PEYVAND_MORPH").unwrap_or_default()))
 }
 
 pub fn enabled() -> bool {
@@ -242,7 +242,7 @@ fn instance_salt() -> u64 {
 fn epoch_secs() -> u64 {
     static E: OnceLock<u64> = OnceLock::new();
     *E.get_or_init(|| {
-        std::env::var("KHAYMALI_MORPH_EPOCH_SECS")
+        std::env::var("PEYVAND_MORPH_EPOCH_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_EPOCH_SECS)

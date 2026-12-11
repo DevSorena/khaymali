@@ -4,7 +4,7 @@
 //!   1. ping inner peer → RTT / loss
 //!   2. iperf3 -c peer -J  → bits/s  (or pure-TCP flood if iperf3 missing)
 //!
-//! Server side: `khaymali tunnels-bench --server` listens with iperf3 -s (or TCP sink).
+//! Server side: `peyvand tunnels-bench --server` listens with iperf3 -s (or TCP sink).
 
 use crate::sysrun;
 use anyhow::{bail, Context, Result};

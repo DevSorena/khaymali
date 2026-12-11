@@ -123,7 +123,7 @@ impl CovertPulse {
 
 fn pulse_mac(key: &[u8], data: &[u8]) -> [u8; PULSE_TAG_LEN] {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC key");
-    mac.update(b"khaymali-covert-pulse-v1");
+    mac.update(b"peyvand-covert-pulse-v1");
     mac.update(data);
     let digest = mac.finalize().into_bytes();
     let mut tag = [0u8; PULSE_TAG_LEN];
@@ -151,7 +151,7 @@ impl Default for PulseEngine {
 impl PulseEngine {
     pub fn new() -> Self {
         Self {
-            key: *b"khaymali-v038-covert-pulse-key!!",
+            key: *b"peyvand-v038-covert-pulse-key!!!",
             next_seq: 1,
             last_rx_epoch: 0,
             last_rx_seq: 0,

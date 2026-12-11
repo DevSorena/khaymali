@@ -3,7 +3,7 @@
 # Checks down/recovered detection, the history file and the webhook alerts.
 # (The carrier switch itself is covered by the deterministic Rust tests in src/autopilot.rs.)
 set -u
-B=${1:-$(dirname "$0")/../target/release/khaymali}; B=$(readlink -f "$B")
+B=${1:-$(dirname "$0")/../target/release/peyvand}; B=$(readlink -f "$B")
 T=$(mktemp -d); cd "$T" || exit 1
 PIDS=""; PASS=0; FAIL=0
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$T"; }; trap cleanup EXIT

@@ -1,6 +1,6 @@
 //! Smart Dial Route State Machine (`auto | gre | public`, `src/dial_route.rs`).
 //!
-//! Ported from Khaymali's `dial.go` & `khaymali.sh dial`.
+//! Ported from Peyvand's `dial.go` & `peyvand.sh dial`.
 
 use anyhow::{bail, Result};
 use std::sync::Mutex;

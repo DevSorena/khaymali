@@ -52,7 +52,7 @@ const MAX_VERIFY_SECS: u64 = 120;
 /// answers cancels the rest of the cooldown. Catches the short internet windows of a hostile
 /// network that the exponential backoff (up to 6 h) would otherwise sleep through.
 pub const CANARY_EVERY_SECS: u64 = 60;
-/// With `KHAYMALI_AUTOPILOT_SPARE=1`, every carrier is probed this often while the tunnel is up,
+/// With `PEYVAND_AUTOPILOT_SPARE=1`, every carrier is probed this often while the tunnel is up,
 /// so a failover can start from a carrier that was verified moments ago.
 pub const SPARE_CHECK_SECS: u64 = 300;
 /// A spare verification stays valid for this long.
@@ -62,7 +62,7 @@ const SPARE_BONUS: i64 = 1500;
 /// Self-healed outages remembered (newest last).
 const MAX_HEALS: usize = 32;
 /// v0.39: a tunnel that stays `Strangled` (up, but throttled) this long may be moved with
-/// `KHAYMALI_AUTOPILOT_BROWNOUT=act`. The default is to report only.
+/// `PEYVAND_AUTOPILOT_BROWNOUT=act`. The default is to report only.
 pub const BROWNOUT_ACT_SECS: u64 = 180;
 /// v0.39: minimum age of the last switch before a *voluntary* switch (brownout, burn-clock).
 pub const VOLUNTARY_DWELL_SECS: u64 = 600;
@@ -83,8 +83,8 @@ pub const DNS_UPGRADE_CHECK_SECS: u64 = 120;
 pub const DNS_UPGRADE_CONFIRM_HITS: u8 = 2;
 /// Minimum verify window for slow DNS-shaped survival carriers.
 pub const DNS_MIN_VERIFY_SECS: u64 = 60;
-/// Cold-start seed written by `khaymali pair-test` so Autopilot starts with proven carriers.
-pub const PAIR_SEED_PATH: &str = "/var/lib/khaymali/pair-seed.state";
+/// Cold-start seed written by `peyvand pair-test` so Autopilot starts with proven carriers.
+pub const PAIR_SEED_PATH: &str = "/var/lib/peyvand/pair-seed.state";
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -96,7 +96,7 @@ pub struct Limits {
     pub quiet: Option<(u8, u8)>,
     /// Allowed carriers: any of `tcp`, `udp`, `ktunnel`, `auto`. Empty = all.
     pub allowed: Vec<String>,
-    /// Minutes east of UTC used for quiet hours (`KHAYMALI_TZ_OFFSET_MIN`, e.g. 210 for Iran).
+    /// Minutes east of UTC used for quiet hours (`PEYVAND_TZ_OFFSET_MIN`, e.g. 210 for Iran).
     pub tz_offset_min: i64,
     /// Only watch and alert (down / up); never switch carriers.
     pub monitor_only: bool,
@@ -129,20 +129,20 @@ pub fn carrier_of(addr: &str) -> &'static str {
         "tufan"
     } else if addr.starts_with("peygham://") {
         "peygham"
-    } else if addr.starts_with("kh-gost-relay-tls://") {
-        "kh-gost-relay-tls"
-    } else if addr.starts_with("kh-gost-relay-wss://") {
-        "kh-gost-relay-wss"
-    } else if addr.starts_with("kh-gost-relay-quic://") {
-        "kh-gost-relay-quic"
-    } else if addr.starts_with("kh-gost-relay-grpc://") {
-        "kh-gost-relay-grpc"
-    } else if addr.starts_with("kh-gost-relay-h2://") {
-        "kh-gost-relay-h2"
-    } else if addr.starts_with("kh-gost-relay-kcp://") {
-        "kh-gost-relay-kcp"
-    } else if addr.starts_with("kh-gost-relay-obfs://") {
-        "kh-gost-relay-obfs"
+    } else if addr.starts_with("peyvand-gost-relay-tls://") {
+        "peyvand-gost-relay-tls"
+    } else if addr.starts_with("peyvand-gost-relay-wss://") {
+        "peyvand-gost-relay-wss"
+    } else if addr.starts_with("peyvand-gost-relay-quic://") {
+        "peyvand-gost-relay-quic"
+    } else if addr.starts_with("peyvand-gost-relay-grpc://") {
+        "peyvand-gost-relay-grpc"
+    } else if addr.starts_with("peyvand-gost-relay-h2://") {
+        "peyvand-gost-relay-h2"
+    } else if addr.starts_with("peyvand-gost-relay-kcp://") {
+        "peyvand-gost-relay-kcp"
+    } else if addr.starts_with("peyvand-gost-relay-obfs://") {
+        "peyvand-gost-relay-obfs"
     } else if addr.starts_with("frp-quic://") {
         "frp-quic"
     } else if addr.starts_with("frp-wss-cdn://") {
@@ -225,13 +225,13 @@ pub fn transport_family(carrier: &str) -> &'static str {
         "nafas" => "quic-h3",
         "tufan" => "multi-bond",
         "peygham" => "h2-doh",
-        "kh-gost-relay-tls" => "gost-tls",
-        "kh-gost-relay-wss" => "gost-wss",
-        "kh-gost-relay-quic" => "gost-quic",
-        "kh-gost-relay-grpc" => "gost-grpc",
-        "kh-gost-relay-h2" => "gost-h2",
-        "kh-gost-relay-kcp" => "gost-kcp",
-        "kh-gost-relay-obfs" => "gost-obfs",
+        "peyvand-gost-relay-tls" => "gost-tls",
+        "peyvand-gost-relay-wss" => "gost-wss",
+        "peyvand-gost-relay-quic" => "gost-quic",
+        "peyvand-gost-relay-grpc" => "gost-grpc",
+        "peyvand-gost-relay-h2" => "gost-h2",
+        "peyvand-gost-relay-kcp" => "gost-kcp",
+        "peyvand-gost-relay-obfs" => "gost-obfs",
         "frp-quic" => "frp-quic",
         "frp-wss-cdn" => "frp-wss",
         "frp-kcp-turbo" => "frp-kcp",
@@ -448,7 +448,7 @@ impl State {
         }
     }
 
-    /// Cold-start seeding from `khaymali pair-test` matrix output (`SEED|carrier|wins|fails|rtt_ms`).
+    /// Cold-start seeding from `peyvand pair-test` matrix output (`SEED|carrier|wins|fails|rtt_ms`).
     /// Only seeds carriers that have no live autopilot history yet.
     pub fn apply_pair_seed(&mut self, path: &str) -> usize {
         let Ok(text) = std::fs::read_to_string(path) else { return 0 };
@@ -1230,6 +1230,7 @@ pub fn format_autopilot_telegram(kind: &str, msg: &str) -> Option<String> {
         "failed" => ("❌", "تلاش جابجایی ناموفق بود (برگشت به مسیر قبلی)", true),
         "canary" => ("📡", "مسیر دوباره باز شد (Canary)", true),
         "recovered" => ("✅", "تونل پایدار و متصل شد", true),
+        "self_heal" => ("🛠️", "بازیابی خودکار سرویس / خودترمیمی", true),
         "brownout" => ("🟠", "هشدار خفگی و افت سرعت لینک (Brownout)", true),
         "thrash" => ("🛡️", "مدارشکن حفاظتی کریر فعال شد (Thrash-Guard)", true),
         "brain" | "omega" => {
@@ -1255,7 +1256,7 @@ pub fn format_autopilot_telegram(kind: &str, msg: &str) -> Option<String> {
     };
     let vanguard = crate::brain::with_vanguard(|v| v.regime().as_str());
     Some(format!(
-        "{icon} خایمالی اتوپایلت | {title_fa}
+        "{icon} پیوند اتوپایلت | {title_fa}
 
          📌 شرح رویداد و اقدام انجام‌شده:
          • [{kind}] {msg}
@@ -1270,28 +1271,41 @@ pub fn format_autopilot_telegram(kind: &str, msg: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod kh_gost_telegram_tests {
+mod peyvand_gost_telegram_tests {
     use super::*;
 
     #[test]
-    fn actionable_telegram_for_kh_gost_and_frp_switches_and_recoveries() {
+    fn actionable_telegram_for_peyvand_gost_and_frp_switches_and_recoveries() {
         let switched = format_autopilot_telegram(
             "switched",
-            "moved to kh-gost-relay-tls (old -> kh-gost-relay-tls) RTT=42 Loss=1.0 Goodput=120 Regime=near-blackout",
+            "moved to peyvand-gost-relay-tls (old -> peyvand-gost-relay-tls) RTT=42 Loss=1.0 Goodput=120 Regime=near-blackout",
         )
         .unwrap();
-        assert!(switched.contains("kh-gost-relay-tls"));
-        assert!(switched.contains("old -> kh-gost-relay-tls"));
+        assert!(switched.contains("peyvand-gost-relay-tls"));
+        assert!(switched.contains("old -> peyvand-gost-relay-tls"));
         let frp = format_autopilot_telegram("switched", "frp-stealth-tls old -> frp-stealth-tls").unwrap();
         assert!(frp.contains("frp-stealth-tls"));
-        let recovered = format_autopilot_telegram("recovered", "kh-gost-relay-quic route recovered").unwrap();
-        assert!(recovered.contains("kh-gost-relay-quic"));
+        let recovered = format_autopilot_telegram("recovered", "peyvand-gost-relay-quic route recovered").unwrap();
+        assert!(recovered.contains("peyvand-gost-relay-quic"));
         let error = format_autopilot_telegram("failed", "frp-quic error").unwrap();
         assert!(error.contains("frp-quic"));
     }
 }
 
 /// The runner. `probe(addr)` must do a real dial + handshake and return its duration.
+
+/// Self-healing recovery for a live tunnel whose network paths are reachable but its
+/// encrypted session is stuck. Clears sticky carrier penalties, releases any forced bad
+/// choice, and restores the healthiest automatically selected carrier. Process-level crashes
+/// are covered by generated `Restart=always` systemd units + explicit menu recovery; an
+/// unexpected *drop* is covered by the normal down/failover path above.
+pub fn apply_self_healing_reset(exits: &Arc<Exits>, st: &mut State, _now: u64, reason: &str) {
+    st.failed.clear();
+    st.bypass_cooldown = true;
+    exits.force(None);
+    st.push("self_heal", reason);
+}
+
 pub async fn run<F, Fut>(exits: Arc<Exits>, l: Limits, state_path: Option<String>, alerts: Option<Arc<Alerts>>, probe: F)
 where
     F: Fn(String) -> Fut + Send + Sync + 'static,
@@ -1323,7 +1337,7 @@ where
     let (mut down_since, mut seen_up, mut was_down, mut last_traffic) = (None::<Instant>, false, false, traffic_total());
     let mut last_wait = String::new();
     let mut next_canary_at = 0u64;
-    let spare_enabled = std::env::var("KHAYMALI_AUTOPILOT_SPARE")
+    let spare_enabled = std::env::var("PEYVAND_AUTOPILOT_SPARE")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let mut next_spare_at = 0u64;
@@ -1334,8 +1348,8 @@ where
     let mut timed_addr: Option<String> = None;
     let mut pending_end: Option<(String, u64)> = None;
     // v0.39 opt-ins that move a tunnel which is still up (both off by default).
-    let brownout_act = std::env::var("KHAYMALI_AUTOPILOT_BROWNOUT").map(|v| v.eq_ignore_ascii_case("act")).unwrap_or(false);
-    let rotate_enabled = std::env::var("KHAYMALI_AUTOPILOT_ROTATE")
+    let brownout_act = std::env::var("PEYVAND_AUTOPILOT_BROWNOUT").map(|v| v.eq_ignore_ascii_case("act")).unwrap_or(false);
+    let rotate_enabled = std::env::var("PEYVAND_AUTOPILOT_ROTATE")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let mut next_voluntary_at = 0u64;
@@ -1438,8 +1452,8 @@ where
                 timed_addr = cur_addr.clone();
             }
             // v0.39 voluntary failover while the tunnel still works: a strangled tunnel (opt-in
-            // `KHAYMALI_AUTOPILOT_BROWNOUT=act`) or a session at its learned burn age (opt-in
-            // `KHAYMALI_AUTOPILOT_ROTATE=on`). Never in the tick the tunnel just recovered.
+            // `PEYVAND_AUTOPILOT_BROWNOUT=act`) or a session at its learned burn age (opt-in
+            // `PEYVAND_AUTOPILOT_ROTATE=on`). Never in the tick the tunnel just recovered.
             if !was_down && !l.monitor_only && tick_now >= next_voluntary_at {
                 let strangled = brownout_act && crate::brain::brownout_strangled_secs(tick_now) >= BROWNOUT_ACT_SECS;
                 let rotate = rotate_enabled && timed_addr.as_deref().is_some_and(|a| crate::brain::burn_should_rotate(a, tick_now));
@@ -1652,7 +1666,8 @@ where
                     continue;
                 }
                 // 2. path test (or configured order)
-                let order = if l.path_test {
+                let mut diag_all_reachable = false;
+                let mut order = if l.path_test {
                     let mut hs = Vec::new();
                     for a in cands.clone() {
                         let (p, a2) = (probe.clone(), a.clone());
@@ -1689,6 +1704,16 @@ where
                     let diag = diagnose(&res);
                     let surv_diag = diagnose_survival(&res);
                     st.push("diagnosis", diag.describe());
+                    if diag == Diagnosis::AllReachable && !l.monitor_only {
+                        apply_self_healing_reset(
+                            &exits,
+                            &mut st,
+                            now,
+                            "all carriers reachable but session stuck; cleared sticky penalties; reconnecting best carrier",
+                        );
+                        say("self_heal", "all carriers reachable but session stuck; reconnecting best carrier");
+                        diag_all_reachable = true;
+                    }
                     if surv_diag == SurvivalDiagnosis::DnsSurvivalOnly {
                         st.push("wartime_dns", surv_diag.describe());
                         say("wartime_dns", surv_diag.describe());
@@ -1735,6 +1760,9 @@ where
                     }
                     cands
                 };
+                if diag_all_reachable {
+                    order = order_candidates_with_health(&l, &st, now, &all_addrs, &health_snaps);
+                }
                 // 3. move, verify 45 s, roll back
                 let mut tried = Vec::new();
                 let mut done = false;
@@ -1997,6 +2025,20 @@ mod tests {
     }
 
     #[test]
+    fn self_healing_reset_clears_penalties_releases_forced_and_reconnects() {
+        let exits = crate::health::Exits::new(vec!["tcp://a".into(), "wss://b".into()]);
+        exits.force(Some("wss://b".into()));
+        let mut st = State::default();
+        st.failed.insert("tcp://a".into(), 1);
+        st.failed.insert("wss://b".into(), 1);
+        apply_self_healing_reset(&exits, &mut st, 2, "test reset");
+        assert!(st.failed.is_empty());
+        assert_eq!(exits.forced(), None);
+        assert!(st.bypass_cooldown);
+        assert!(st.events.iter().any(|e| e.kind == "self_heal"));
+    }
+
+    #[test]
     fn diagnosis_tells_blackout_from_selective_block() {
         let d = |ms: Option<u64>| ms.map(Duration::from_millis);
         let all_bad = vec![("a".to_string(), d(None)), ("b".to_string(), d(None))];
@@ -2111,7 +2153,7 @@ mod tests {
         Limits { down_min: 0, cooldown_min: 1, tick: Duration::from_millis(40), verify: Duration::from_millis(600), ..Limits::default() }
     }
     fn tmp(n: &str) -> String {
-        format!("{}/khaymali-ap-test-{}-{n}", std::env::temp_dir().display(), std::process::id())
+        format!("{}/peyvand-ap-test-{}-{n}", std::env::temp_dir().display(), std::process::id())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

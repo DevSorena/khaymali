@@ -1,9 +1,9 @@
 //! Stealth idle (design idea #6).
 //!
 //! A tunnel that keeps pooled links and keepalives open all day has the shape of "a permanent
-//! connection", which is itself a classifier feature. With `KHAYMALI_STEALTH_IDLE=on` the entry
+//! connection", which is itself a classifier feature. With `PEYVAND_STEALTH_IDLE=on` the entry
 //! closes its idle pooled links once no user traffic has been seen for
-//! `KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS` (default 180, min 30), stops refilling the pool, and
+//! `PEYVAND_STEALTH_IDLE_TIMEOUT_SECS` (default 180, min 30), stops refilling the pool, and
 //! reconnects on the next SOCKS request after a short random delay (0-300 ms, like a freshly
 //! opened browser tab) while the pool refills.
 //!
@@ -39,7 +39,7 @@ pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         matches!(
-            std::env::var("KHAYMALI_STEALTH_IDLE")
+            std::env::var("PEYVAND_STEALTH_IDLE")
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase()
@@ -52,7 +52,7 @@ pub fn enabled() -> bool {
 pub fn idle_timeout() -> Duration {
     static T: OnceLock<u64> = OnceLock::new();
     Duration::from_secs(*T.get_or_init(|| {
-        std::env::var("KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS")
+        std::env::var("PEYVAND_STEALTH_IDLE_TIMEOUT_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(180)
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn disabled_by_default_means_never_idle() {
-        // the test environment does not set KHAYMALI_STEALTH_IDLE
+        // the test environment does not set PEYVAND_STEALTH_IDLE
         if !enabled() {
             assert!(!is_idle());
             assert!(!note_activity());

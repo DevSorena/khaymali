@@ -4,8 +4,8 @@ Status: **design only**. None of this is implemented in v0.3.0; the Rust sources
 Order is chosen so each step is measurable before the next one is built.
 
 ## 0. Measure first (before any new transport)
-1. On the real Iran server run `khaymali-manager doctor <exit-ip> 443` (nc, path, UDP, dig). It decides Direct vs Bridge.
-2. Run `sudo bash tests/netem.sh target/release/khaymali` to get a baseline under loss 5/15 %, jitter, reordering.
+1. On the real Iran server run `peyvand-manager doctor <exit-ip> 443` (nc, path, UDP, dig). It decides Direct vs Bridge.
+2. Run `sudo bash tests/netem.sh target/release/peyvand` to get a baseline under loss 5/15 %, jitter, reordering.
    Record throughput and connect time per profile. Every later item must beat this baseline.
 3. Measure on the *real* link too (loopback + netem is only an approximation).
 
@@ -35,7 +35,7 @@ Do **not** start with all of them. Pick by the numbers from section 0.
 * Padding on the first N records (Vision/AnyTLS-style) to hide TLS-in-TLS size patterns.
 
 ## 4. Operations
-* `khaymali scan-decoy <exit-ip>`: suggest TLS 1.3 sites hosted in the Exit's ASN.
+* `peyvand scan-decoy <exit-ip>`: suggest TLS 1.3 sites hosted in the Exit's ASN.
 * Hot-reload `--allow` (SIGHUP) so key changes don't drop users (manager currently restarts the service).
 * Optional SOCKS5 username/password; TUN mode; mobile client via UniFFI.
 
@@ -53,7 +53,7 @@ An external proposal (Network Weather script, `policy.rs`, `finalmask.rs`, `inte
 
 **Doctor script**
 * Its "16 KB freeze" test fetched `GET /` from a normal site and treated "no more data" as a freeze, so any page
-  smaller than 16 KB (with keep-alive) is reported as frozen. Replaced by `scripts/khaymali-doctor`
+  smaller than 16 KB (with keep-alive) is reported as frozen. Replaced by `scripts/peyvand-doctor`
   (serve/probe) which talks to a server *we* control with exact byte counts, per direction.
 * The SNI scan connected to each site itself. A DPI whitelist is decided on *(SNI, destination IP)*, so the
   scan must connect to **your Exit IP** with each candidate SNI. Fixed. The chosen SNI must also be a name

@@ -1,9 +1,9 @@
 //! Cluster Iran-to-Iran Hub Mesh & DNS Failover (`src/cluster_mesh.rs`).
 //!
-//! Full Rust port of Khaymali's `cluster_mesh.go`, `cluster_dns.go`, `cluster_dns_pick.go`,
+//! Full Rust port of Peyvand's `cluster_mesh.go`, `cluster_dns.go`, `cluster_dns_pick.go`,
 //! and `cluster_sync.go` (`syncSeal`/`syncOpen` AES-256-GCM):
 //!   * Real Tokio HTTP/1.1 Mesh Server & Client on `/_hc/hello`, `/_hc/beat`, `/_hc/adopt`.
-//!   * Khaymali HMAC-SHA256 headers (`X-Khaymali-Ts`, `X-Khaymali-Nonce`, `X-Khaymali-Sig`) over
+//!   * Peyvand HMAC-SHA256 headers (`X-Peyvand-Ts`, `X-Peyvand-Nonce`, `X-Peyvand-Sig`) over
 //!     `ts + "\n" + nonce + "\n" + body` with ±90s clock skew and replay protection.
 //!     Unsigned or invalid requests receive a stealth `404 Not Found`.
 //!   * `hc1_<raw-url-b64(JSON)>` hub join codes, multi-hub `/_hc/adopt` secret handoff
@@ -193,7 +193,7 @@ pub fn compute_dns_records(
 }
 
 /// Commands (printed by `mesh hub-fwd`) that forward `port` to the peer hub.
-/// Fixed: the DNAT rules were appended to the custom chain KHAYMALI-HUBFWD but nothing ever jumped
+/// Fixed: the DNAT rules were appended to the custom chain PEYVAND-HUBFWD but nothing ever jumped
 /// to that chain, so pasting the printed commands forwarded nothing. Now the chain is hooked from
 /// PREROUTING, ip_forward is enabled, and re-running does not pile up duplicate rules (flush our
 /// own chain; delete-then-add for the hook and MASQUERADE rules). The peer must be a valid IPv4.
@@ -219,7 +219,7 @@ pub fn render_hub_forward_rules(port: u16, proto: &str, peer_hub_ip: &str) -> Re
     let port_s = port.to_string();
     let peer_s = peer.to_string();
     let dest = format!("{peer}:{port}");
-    let chain = "KHAYMALI-HUBFWD";
+    let chain = "PEYVAND-HUBFWD";
     let mut cmds: Vec<Vec<String>> = vec![
         vec!["sysctl".into(), "-w".into(), "net.ipv4.ip_forward=1".into()],
         ipt(&["-N", chain]), // fails harmlessly when the chain already exists
@@ -263,11 +263,11 @@ pub fn cloudflare_upsert_curl_config(
 }
 
 // ============================================================================
-// Khaymali Wire Protocol: HMAC-SHA256 Headers + AES-256-GCM syncSeal / syncOpen
+// Peyvand Wire Protocol: HMAC-SHA256 Headers + AES-256-GCM syncSeal / syncOpen
 // ============================================================================
 
-/// Khaymali `meshSign`: HMAC-SHA256(secret, ts + "\n" + nonce + "\n" + body).
-pub fn mesh_sign_khaymali(secret: &str, ts: &str, nonce: &str, body: &[u8]) -> String {
+/// Peyvand `meshSign`: HMAC-SHA256(secret, ts + "\n" + nonce + "\n" + body).
+pub fn mesh_sign_peyvand(secret: &str, ts: &str, nonce: &str, body: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC key");
     mac.update(ts.as_bytes());
     mac.update(b"\n");
@@ -280,19 +280,19 @@ pub fn mesh_sign_khaymali(secret: &str, ts: &str, nonce: &str, body: &[u8]) -> S
 pub fn make_signed_headers(secret: &str, body: &[u8]) -> Vec<(String, String)> {
     let ts = now_unix().to_string();
     let nonce = hex(&rand_bytes::<12>());
-    let sig = mesh_sign_khaymali(secret, &ts, &nonce, body);
+    let sig = mesh_sign_peyvand(secret, &ts, &nonce, body);
     vec![
-        ("X-Khaymali-Ts".into(), ts),
-        ("X-Khaymali-Nonce".into(), nonce),
-        ("X-Khaymali-Sig".into(), sig),
+        ("X-Peyvand-Ts".into(), ts),
+        ("X-Peyvand-Nonce".into(), nonce),
+        ("X-Peyvand-Sig".into(), sig),
     ]
 }
 
-pub struct KhaymaliMeshVerifier {
+pub struct PeyvandMeshVerifier {
     seen_nonces: Mutex<HashMap<String, u64>>,
 }
 
-impl KhaymaliMeshVerifier {
+impl PeyvandMeshVerifier {
     pub fn new() -> Self {
         Self { seen_nonces: Mutex::new(HashMap::new()) }
     }
@@ -307,9 +307,9 @@ impl KhaymaliMeshVerifier {
         if secret.is_empty() {
             bail!("no cluster secret");
         }
-        let ts = headers.get("x-khaymali-ts").map(|s| s.as_str()).unwrap_or("");
-        let nonce = headers.get("x-khaymali-nonce").map(|s| s.as_str()).unwrap_or("");
-        let sig = headers.get("x-khaymali-sig").map(|s| s.as_str()).unwrap_or("");
+        let ts = headers.get("x-peyvand-ts").map(|s| s.as_str()).unwrap_or("");
+        let nonce = headers.get("x-peyvand-nonce").map(|s| s.as_str()).unwrap_or("");
+        let sig = headers.get("x-peyvand-sig").map(|s| s.as_str()).unwrap_or("");
         let sec: u64 = ts.parse().context("unsigned")?;
         if nonce.len() < 16 || sig.is_empty() {
             bail!("unsigned");
@@ -317,7 +317,7 @@ impl KhaymaliMeshVerifier {
         if now_ts.abs_diff(sec) > MESH_HTTP_MAX_SKEW_SECS {
             bail!("clock skew exceeds {MESH_HTTP_MAX_SKEW_SECS}s");
         }
-        let want = mesh_sign_khaymali(secret, ts, nonce, body);
+        let want = mesh_sign_peyvand(secret, ts, nonce, body);
         if !ct_eq(want.as_bytes(), sig.trim().as_bytes()) {
             bail!("bad signature");
         }
@@ -334,10 +334,10 @@ impl KhaymaliMeshVerifier {
     }
 }
 
-/// Derives Khaymali `syncSealKey`: `SHA256("khaymali-hub-bundle-v1\n" + secret)`.
+/// Derives Peyvand `syncSealKey`: `SHA256("peyvand-hub-bundle-v1\n" + secret)`.
 pub fn sync_seal_key(secret: &str) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(b"khaymali-hub-bundle-v1\n");
+    h.update(b"peyvand-hub-bundle-v1\n");
     h.update(secret.as_bytes());
     let d = h.finalize();
     let mut out = [0u8; 32];
@@ -345,7 +345,7 @@ pub fn sync_seal_key(secret: &str) -> [u8; 32] {
     out
 }
 
-/// Khaymali-compatible AES-256-GCM `syncSeal(secret, plain)` -> raw-url-b64(nonce12 || ct || tag16).
+/// Peyvand-compatible AES-256-GCM `syncSeal(secret, plain)` -> raw-url-b64(nonce12 || ct || tag16).
 pub fn sync_seal(secret: &str, plain: &str) -> Result<String> {
     let key = sync_seal_key(secret);
     let nonce = rand_bytes::<12>();
@@ -356,7 +356,7 @@ pub fn sync_seal(secret: &str, plain: &str) -> Result<String> {
     Ok(hjson::b64url_encode(&blob))
 }
 
-/// Khaymali-compatible AES-256-GCM `syncOpen(secret, sealed)`.
+/// Peyvand-compatible AES-256-GCM `syncOpen(secret, sealed)`.
 pub fn sync_open(secret: &str, sealed: &str) -> Result<String> {
     let raw = hjson::b64_decode(sealed.trim())?;
     if raw.len() < 12 + 16 {
@@ -752,7 +752,7 @@ impl ClusterMeshConfig {
 pub struct MeshNode {
     pub cfg: Mutex<ClusterMeshConfig>,
     pub runtime: Mutex<HashMap<String, HubRuntime>>,
-    pub verifier: KhaymaliMeshVerifier,
+    pub verifier: PeyvandMeshVerifier,
     pub state_path: Option<String>,
 }
 
@@ -761,7 +761,7 @@ impl MeshNode {
         Arc::new(Self {
             cfg: Mutex::new(cfg),
             runtime: Mutex::new(HashMap::new()),
-            verifier: KhaymaliMeshVerifier::new(),
+            verifier: PeyvandMeshVerifier::new(),
             state_path,
         })
     }
@@ -1110,7 +1110,7 @@ impl MeshNode {
                     ans.insert("error", err_msg);
                 }
                 let out = ans.to_string_compact();
-                // Sign answer with the OLD secret (the code's secret) just like Khaymali's handleMeshAdopt
+                // Sign answer with the OLD secret (the code's secret) just like Peyvand's handleMeshAdopt
                 let hdrs = make_signed_headers(&secret, out.as_bytes());
                 write_http_response(&mut stream, 200, &hdrs, out.as_bytes()).await?;
             }
@@ -1634,7 +1634,7 @@ mod tests {
         let ct = aes256_gcm_encrypt(&key, &nonce, b"fedcba9876543210fedcba9876543210");
         assert_eq!(
             hex(&ct),
-            "b05c3ee7a418a90cad814569f17950ccd1266c2c7c821231c6a36456c21595608c1d847e0f0d05383c7ed2cdcdced80d"
+            "5b855d04c4f1b300469ca5ddef267c536bb0d40cc196778d21ffd4501bba3be55b64ae92ef2f0ca74040ee9a4334aa7f"
         );
         let pt = aes256_gcm_decrypt(&key, &nonce, &ct).unwrap();
         assert_eq!(pt, b"fedcba9876543210fedcba9876543210");
@@ -1724,10 +1724,10 @@ mod hubfwd_tests {
         let cmds = render_hub_forward_rules(443, "both", "198.51.100.9").unwrap();
         let flat: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
         assert!(flat.iter().any(|c| c == "sysctl -w net.ipv4.ip_forward=1"));
-        assert!(flat.iter().any(|c| c == "iptables -t nat -F KHAYMALI-HUBFWD"));
+        assert!(flat.iter().any(|c| c == "iptables -t nat -F PEYVAND-HUBFWD"));
         for p in ["tcp", "udp"] {
-            let dnat = format!("iptables -t nat -A KHAYMALI-HUBFWD -p {p} --dport 443 -j DNAT --to-destination 198.51.100.9:443");
-            let hook = format!("iptables -t nat -A PREROUTING -p {p} --dport 443 -j KHAYMALI-HUBFWD");
+            let dnat = format!("iptables -t nat -A PEYVAND-HUBFWD -p {p} --dport 443 -j DNAT --to-destination 198.51.100.9:443");
+            let hook = format!("iptables -t nat -A PREROUTING -p {p} --dport 443 -j PEYVAND-HUBFWD");
             let unhook = hook.replace(" -A ", " -D ");
             assert!(flat.contains(&dnat) && flat.contains(&hook), "{p}");
             let (i_del, i_add) = (flat.iter().position(|c| *c == unhook).unwrap(), flat.iter().position(|c| *c == hook).unwrap());

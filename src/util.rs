@@ -11,19 +11,19 @@ use tokio::net::lookup_host;
 use tokio::time::{timeout, Duration};
 
 /// Reserved path for Phase 3 Signed Exit Manifest anti-rollback state (SPEC §2.3).
-pub const MANIFEST_STATE_PATH: &str = "/var/lib/khaymali/manifest.state";
+pub const MANIFEST_STATE_PATH: &str = "/var/lib/peyvand/manifest.state";
 
 /// Safely creates and secures the parent directory for `MANIFEST_STATE_PATH`.
 /// Refuses to `chmod` system/arbitrary directories: the parent directory's leaf name MUST
-/// literally be `"khaymali"` (prevents accidental `chmod 0700` on `/var/lib` or `/tmp`).
+/// literally be `"peyvand"` (prevents accidental `chmod 0700` on `/var/lib` or `/tmp`).
 pub fn ensure_manifest_state_dir(path: &str) -> Result<()> {
     let p = std::path::Path::new(path);
     let Some(parent) = p.parent() else {
         bail!("manifest state path has no parent directory");
     };
-    if parent.file_name() != Some(OsStr::new("khaymali")) {
+    if parent.file_name() != Some(OsStr::new("peyvand")) {
         bail!(
-            "refusing to manage manifest directory '{}': leaf directory must be named 'khaymali'",
+            "refusing to manage manifest directory '{}': leaf directory must be named 'peyvand'",
             parent.display()
         );
     }
@@ -286,11 +286,11 @@ const DNS_CACHE_MAX_ENTRIES: usize = 1024;
 
 static DNS_CACHE: std::sync::OnceLock<DnsCache> = std::sync::OnceLock::new();
 
-/// Positive-result DNS cache TTL. `KHAYMALI_DNS_CACHE_SECS=0` disables the cache.
+/// Positive-result DNS cache TTL. `PEYVAND_DNS_CACHE_SECS=0` disables the cache.
 fn dns_cache_ttl() -> Duration {
     static TTL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     Duration::from_secs(*TTL.get_or_init(|| {
-        std::env::var("KHAYMALI_DNS_CACHE_SECS")
+        std::env::var("PEYVAND_DNS_CACHE_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|v| v.min(3600))
@@ -582,11 +582,11 @@ pub fn parse_utc_offset_min(s: &str) -> Option<i64> {
     Some(sign * (hh * 60 + mm))
 }
 
-/// Local UTC offset in minutes for quiet hours. Order: `KHAYMALI_TZ_OFFSET_MIN`,
+/// Local UTC offset in minutes for quiet hours. Order: `PEYVAND_TZ_OFFSET_MIN`,
 /// then the server clock (`date +%z`), then 210 (the historical default) so
 /// existing deployments behave the same when detection is impossible.
 pub fn detect_tz_offset_min() -> i64 {
-    if let Some(v) = std::env::var("KHAYMALI_TZ_OFFSET_MIN").ok().and_then(|v| v.trim().parse::<i64>().ok()) {
+    if let Some(v) = std::env::var("PEYVAND_TZ_OFFSET_MIN").ok().and_then(|v| v.trim().parse::<i64>().ok()) {
         return v.clamp(-14 * 60, 14 * 60);
     }
     std::process::Command::new("date")
@@ -626,7 +626,7 @@ mod durability_and_dns_tests {
 
     #[test]
     fn write_atomic_replaces_content_and_leaves_no_temp_file() {
-        let dir = std::env::temp_dir().join(format!("khaymali-wa-{}-{}", std::process::id(), now_unix()));
+        let dir = std::env::temp_dir().join(format!("peyvand-wa-{}-{}", std::process::id(), now_unix()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state").to_string_lossy().to_string();
         write_atomic(&path, b"one", 0o600).unwrap();

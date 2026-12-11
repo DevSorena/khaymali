@@ -1,4 +1,4 @@
-# Khaymali v0.24 — وضعیت پیاده‌سازی و ایده‌های بعدی
+# Peyvand v0.24 — وضعیت پیاده‌سازی و ایده‌های بعدی
 
 سند اصلی ایده‌ها: `DESIGN_IDEAS_v0.24_ORIGINAL_FA.md`. این فایل می‌گوید هر ایده تا کجا در کد آمده و شش ایدهٔ مفهومی بعدی را اضافه می‌کند.
 
@@ -8,12 +8,12 @@
 
 | # | ایده | وضعیت | ماژول | فعال‌سازی |
 |---|---|---|---|---|
-| ۱ | Transport Health Ranking | **کامل و متصل** به `auto://` | `transport_rank.rs`، `transport.rs` | پیش‌فرض روشن؛ `KHAYMALI_TRANSPORT_RANK=off`، `KHAYMALI_TRANSPORT_RANK_WINDOW=20` |
-| ۲ | Padding / Chaff | **کامل و متصل** به لایهٔ camo | `camo.rs` | `KHAYMALI_PADDING=off\|light\|heavy` (پیش‌فرض off)، `KHAYMALI_CHAFF_INTERVAL_MS` |
-| ۳ | Day-Zero Discovery | **کامل با دو محدودیت** (پایین) | `bootstrap.rs`، دستورهای `bootstrap-sign` / `bootstrap-fetch` | `KHAYMALI_BOOTSTRAP_KEY`، `KHAYMALI_BOOTSTRAP_CHANNELS`، `KHAYMALI_BOOTSTRAP_OUT` |
-| ۴ | Link Bonding | **فقط هستهٔ پایه، متصل نشده** | `bond.rs` | `KHAYMALI_BOND_MODE` فقط parse می‌شود |
-| ۵ | Predictive Reconnect | **کامل و متصل** به entry | `predict.rs`، `netwatch.rs` | `KHAYMALI_PREDICTIVE_RECONNECT=on` (پیش‌فرض off) |
-| ۶ | Stealth Idle | **کامل و متصل** (حالت pool) | `stealth.rs`، `entry.rs` | `KHAYMALI_STEALTH_IDLE=on`، `KHAYMALI_STEALTH_IDLE_TIMEOUT_SECS=180` |
+| ۱ | Transport Health Ranking | **کامل و متصل** به `auto://` | `transport_rank.rs`، `transport.rs` | پیش‌فرض روشن؛ `PEYVAND_TRANSPORT_RANK=off`، `PEYVAND_TRANSPORT_RANK_WINDOW=20` |
+| ۲ | Padding / Chaff | **کامل و متصل** به لایهٔ camo | `camo.rs` | `PEYVAND_PADDING=off\|light\|heavy` (پیش‌فرض off)، `PEYVAND_CHAFF_INTERVAL_MS` |
+| ۳ | Day-Zero Discovery | **کامل با دو محدودیت** (پایین) | `bootstrap.rs`، دستورهای `bootstrap-sign` / `bootstrap-fetch` | `PEYVAND_BOOTSTRAP_KEY`، `PEYVAND_BOOTSTRAP_CHANNELS`، `PEYVAND_BOOTSTRAP_OUT` |
+| ۴ | Link Bonding | **فقط هستهٔ پایه، متصل نشده** | `bond.rs` | `PEYVAND_BOND_MODE` فقط parse می‌شود |
+| ۵ | Predictive Reconnect | **کامل و متصل** به entry | `predict.rs`، `netwatch.rs` | `PEYVAND_PREDICTIVE_RECONNECT=on` (پیش‌فرض off) |
+| ۶ | Stealth Idle | **کامل و متصل** (حالت pool) | `stealth.rs`، `entry.rs` | `PEYVAND_STEALTH_IDLE=on`، `PEYVAND_STEALTH_IDLE_TIMEOUT_SECS=180` |
 
 ### جزئیات و تصمیم‌های طراحی
 
@@ -24,7 +24,7 @@
 **۳ — Bootstrap.** سه کانال: `dns:NAME[@RESOLVER]` (TXT روی UDP ساده)، `http://HOST/PATH` (متن ساده) و `file:/PATH` (انتقال دستی با USB، بلوتوث یا چت). قالب بسته: `kb1|ts|exit,exit|HMAC`. دو محدودیت مهم:
 - امضا **HMAC با کلید مشترک** است، نه کلید عمومی. جلوی تزریق کسانی را می‌گیرد که کلید ندارند (مسموم‌سازی DNS، آینهٔ دست‌کاری‌شده)، اما اگر سانسورچی یک نسخهٔ کلاینت و کلیدش را بگیرد می‌تواند بستهٔ جعلی بسازد. امضای کلید عمومی نیاز به وابستگی رمزنگاری جدید دارد و عمداً اضافه نشد.
 - DoH پیاده نشد چون کلاینت TLS در پروژه نیست. اگر `doh` یا `https://` بدهید خطای روشن می‌گیرید.
-بسته‌های قدیمی‌تر از ۳۰ روز یا قدیمی‌تر از آخرین بستهٔ پذیرفته‌شده رد می‌شوند. در نقش entry وقتی تانل ۹۰ ثانیه قطع بماند، کشف انجام و نتیجه در `KHAYMALI_BOOTSTRAP_OUT` (پیش‌فرض `/var/lib/khaymali/bootstrap-exits.txt`) نوشته می‌شود؛ ادغام خودکار در لیست exitهای در حال اجرا انجام نمی‌شود (`Exits` در زمان اجرا قابل افزودن نیست).
+بسته‌های قدیمی‌تر از ۳۰ روز یا قدیمی‌تر از آخرین بستهٔ پذیرفته‌شده رد می‌شوند. در نقش entry وقتی تانل ۹۰ ثانیه قطع بماند، کشف انجام و نتیجه در `PEYVAND_BOOTSTRAP_OUT` (پیش‌فرض `/var/lib/peyvand/bootstrap-exits.txt`) نوشته می‌شود؛ ادغام خودکار در لیست exitهای در حال اجرا انجام نمی‌شود (`Exits` در زمان اجرا قابل افزودن نیست).
 
 **۴ — Bonding.** به‌عمد وصل نشده: نیاز به bit قابلیت در handshake و شماره‌توالی در هر فریم دارد که بدون کامپایلر و تست دوطرفه خطر شکستن `mux` را دارد. بخش دشوار و مستقل آماده و تست‌شده است: زمان‌بند WRR وزن‌دار بر اساس throughput اندازه‌گیری‌شده (با کف ۸٪ برای probe)، حالت `dual` ثابت، بافر re-order با حذف تکراری و گزارش gap، و هدر ۹ بایتی. گام بعدی: negotiation در open مالتی‌پلکس، پیشوند `BondFrame`، عبور فریم‌های ورودی از `Reorder`.
 

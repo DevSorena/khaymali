@@ -5,16 +5,16 @@
 # entry->exit AND exit->origin. A request through the tunnel therefore crosses 3 impaired hops.
 # This script measures the same requests two ways under the same profile:
 #   control : client -> relay -> relay -> origin     (3 loopback hops, plain TCP, no tunnel)
-#   tunnel  : client -> SOCKS entry -> exit -> origin (3 loopback hops, Khaymali)
+#   tunnel  : client -> SOCKS entry -> exit -> origin (3 loopback hops, Peyvand)
 # and prints success rate and latency for both, plus an 8 MB download. If the control path is
 # already below 100% or much slower, the profile (not the tunnel) is what a "20/20" rule trips on.
 #
-#   sudo bash tests/netem_control.sh target/release/khaymali          # all profiles
+#   sudo bash tests/netem_control.sh target/release/peyvand          # all profiles
 #   sudo PROFILES="clean loss5" N=40 bash tests/netem_control.sh ...   # subset
 # Needs root + iproute2 (tc) for the impaired profiles; without them only "clean" runs.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BIN="$(readlink -f "${1:-$HERE/../target/release/khaymali}")"
+BIN="$(readlink -f "${1:-$HERE/../target/release/peyvand}")"
 [ -x "$BIN" ] || { echo "binary not found: $BIN"; exit 1; }
 N="${N:-30}"; TO="${REQ_TIMEOUT:-20}"; BULK_MB="${BULK_MB:-8}"
 declare -A P=(
@@ -41,9 +41,9 @@ bg python3 "$RELAY" 127.0.0.1:8012 127.0.0.1:8010 2>/dev/null     # relay B -> o
 
 EX=$("$BIN" keygen); EXPK=$(echo "$EX"|awk '/public/{print $2}'); EXSK=$(echo "$EX"|awk '/private/{print $2}')
 EN=$("$BIN" keygen); ENPK=$(echo "$EN"|awk '/public/{print $2}'); ENSK=$(echo "$EN"|awk '/private/{print $2}')
-KHAYMALI_KEY=$EXSK bg "$BIN" exit --listen 127.0.0.1:5440 --allow "$ENPK" --allow-private 2>exit.log >/dev/null
+PEYVAND_KEY=$EXSK bg "$BIN" exit --listen 127.0.0.1:5440 --allow "$ENPK" --allow-private 2>exit.log >/dev/null
 sleep 1
-KHAYMALI_KEY=$ENSK bg "$BIN" entry --socks 127.0.0.1:5081 --exit-pub "$EXPK" --exit 127.0.0.1:5440 --pool 4 2>entry.log >/dev/null
+PEYVAND_KEY=$ENSK bg "$BIN" entry --socks 127.0.0.1:5081 --exit-pub "$EXPK" --exit 127.0.0.1:5440 --pool 4 2>entry.log >/dev/null
 sleep 3
 
 cat > probe.py <<'PY'

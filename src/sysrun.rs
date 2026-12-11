@@ -1,7 +1,7 @@
 //! System command runner with dry-run recording (`src/sysrun.rs`).
 //!
-//! Every module of the Khaymali port that touches the kernel (ip, iptables, nft, tc, sysctl,
-//! systemctl, wg) goes through [`run`]. With `KHAYMALI_DRY_RUN=1` (or [`set_dry_run`]) nothing
+//! Every module of the Peyvand port that touches the kernel (ip, iptables, nft, tc, sysctl,
+//! systemctl, wg) goes through [`run`]. With `PEYVAND_DRY_RUN=1` (or [`set_dry_run`]) nothing
 //! is executed: commands are recorded and reported as successful, which is what the unit tests
 //! and `--plan` CLI flags use. Commands are never passed through a shell.
 
@@ -35,7 +35,7 @@ fn thread_dry() -> bool {
 }
 
 pub fn is_dry_run() -> bool {
-    thread_dry() || DRY.load(Ordering::SeqCst) || std::env::var("KHAYMALI_DRY_RUN").map(|v| v == "1").unwrap_or(false)
+    thread_dry() || DRY.load(Ordering::SeqCst) || std::env::var("PEYVAND_DRY_RUN").map(|v| v == "1").unwrap_or(false)
 }
 
 fn record(s: String) {
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn missing_binary_is_127() {
-        let o = run_timeout(&crate::v!["/nonexistent/khaymali-bin"], Duration::from_secs(1));
+        let o = run_timeout(&crate::v!["/nonexistent/peyvand-bin"], Duration::from_secs(1));
         if !is_dry_run() {
             assert_eq!(o.code, 127);
             assert!(!o.ok);

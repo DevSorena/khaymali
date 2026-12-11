@@ -10,7 +10,7 @@
 //!      across orthogonal endpoints/paths using `EntangledScheduler`, sending repair shards
 //!      preferentially over secondary lanes so a sudden blackhole on one lane causes zero drops.
 //!   3. **Entropy-Exempt Wire Cloak**: prepends a secret-derived printable cover prefix (via
-//!      `crate::entropy_guard`) on wire datagrams when enabled (`KHAYMALI_ZALZAL_CLOAK`, default on),
+//!      `crate::entropy_guard`) on wire datagrams when enabled (`PEYVAND_ZALZAL_CLOAK`, default on),
 //!      while remaining 100% encrypted (`wire_salt` + stream mask + 16B HMAC-SHA256) with zero
 //!      plaintext magic bytes.
 
@@ -359,14 +359,14 @@ fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 }
 
 fn dir_key(secret: &[u8], label: &[u8]) -> [u8; 32] {
-    hmac_sha256(secret, &[b"khaymali/zalzal/dir/v1", label])
+    hmac_sha256(secret, &[b"peyvand/zalzal/dir/v1", label])
 }
 
 fn xor_keystream(key: &[u8], salt: &[u8; ZALZAL_SALT_LEN], buf: &mut [u8]) {
     let mut off = 0usize;
     let mut ctr = 0u32;
     while off < buf.len() {
-        let blk = hmac_sha256(key, &[b"khaymali/zalzal/ks/v1", salt, &ctr.to_be_bytes()]);
+        let blk = hmac_sha256(key, &[b"peyvand/zalzal/ks/v1", salt, &ctr.to_be_bytes()]);
         let take = (buf.len() - off).min(32);
         for i in 0..take {
             buf[off + i] ^= blk[i];
@@ -378,7 +378,7 @@ fn xor_keystream(key: &[u8], salt: &[u8; ZALZAL_SALT_LEN], buf: &mut [u8]) {
 
 pub fn cloak_enabled() -> bool {
     !matches!(
-        std::env::var("KHAYMALI_ZALZAL_CLOAK")
+        std::env::var("PEYVAND_ZALZAL_CLOAK")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase()
@@ -412,7 +412,7 @@ pub fn seal_frame(key: &[u8], hdr: &ZalzalHeader, payload: &[u8], pad_max: usize
     }
 
     xor_keystream(key, &salt, &mut plain);
-    let tag = hmac_sha256(key, &[b"khaymali/zalzal/mac/v1", &salt, &plain]);
+    let tag = hmac_sha256(key, &[b"peyvand/zalzal/mac/v1", &salt, &plain]);
 
     let mut wire = Vec::with_capacity(ZALZAL_SALT_LEN + plain.len() + ZALZAL_TAG_LEN);
     wire.extend_from_slice(&salt);
@@ -430,7 +430,7 @@ pub fn open_frame(key: &[u8], wire: &[u8]) -> Option<(ZalzalHeader, Vec<u8>)> {
     let ct = &wire[ZALZAL_SALT_LEN..wire.len() - ZALZAL_TAG_LEN];
     let tag = &wire[wire.len() - ZALZAL_TAG_LEN..];
 
-    let expected = hmac_sha256(key, &[b"khaymali/zalzal/mac/v1", &salt, ct]);
+    let expected = hmac_sha256(key, &[b"peyvand/zalzal/mac/v1", &salt, ct]);
     if !ct_eq(tag, &expected[..ZALZAL_TAG_LEN]) {
         return None;
     }

@@ -1,6 +1,6 @@
 # Security policy
 
-Khaymali Tunnel has **not** been independently audited. Treat it as experimental.
+Peyvand Tunnel has **not** been independently audited. Treat it as experimental.
 
 ## Reporting a vulnerability
 Please do not open a public issue for security problems. Use GitHub's private

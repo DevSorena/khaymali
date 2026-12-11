@@ -163,7 +163,7 @@ pub struct SignedConfig {
 impl SignedConfig {
     fn compute_sig(signing_key: &[u8], revision: u64, expires_unix: u64, payload: &str) -> String {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(signing_key).expect("hmac accepts any key");
-        mac.update(b"khaymali/signed-config/v1");
+        mac.update(b"peyvand/signed-config/v1");
         mac.update(&revision.to_be_bytes());
         mac.update(&expires_unix.to_be_bytes());
         mac.update(payload.as_bytes());

@@ -1,4 +1,4 @@
-//! Decoy Parity Watchdog + Khaymali 3-Layer Tunnel Health & Per-Tunnel Watchdog (`src/watchdog.rs`).
+//! Decoy Parity Watchdog + Peyvand 3-Layer Tunnel Health & Per-Tunnel Watchdog (`src/watchdog.rs`).
 
 use crate::alerts::Alerts;
 use crate::health::Exits;

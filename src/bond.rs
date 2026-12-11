@@ -17,7 +17,7 @@
 //! Integration plan: negotiate the capability in `mux` open, prefix each outgoing mux frame with
 //! `BondFrame`, feed incoming frames through `Reorder`, and let `carrier_swap` own path lifetime.
 //!
-//! `KHAYMALI_BOND_MODE=off|dual|auto` is parsed by [`mode_from_env`] for that integration.
+//! `PEYVAND_BOND_MODE=off|dual|auto` is parsed by [`mode_from_env`] for that integration.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -40,7 +40,7 @@ pub fn parse_mode(s: &str) -> BondMode {
 }
 
 pub fn mode_from_env() -> BondMode {
-    parse_mode(&std::env::var("KHAYMALI_BOND_MODE").unwrap_or_default())
+    parse_mode(&std::env::var("PEYVAND_BOND_MODE").unwrap_or_default())
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -49,7 +49,7 @@
 **محدودیت:** پهنای باند کم (ده‌ها KB/s مستقیم، کمتر از طریق resolver) و downlink مبتنی بر poll؛ برای
 پیام‌رسانی/بازکلیدزنی کریرهای دیگر مناسب است نه استریم سنگین. در رتبه‌بندی خودکار آخرین گزینه است.
 
-**فعال‌سازی در `auto://`:** `KHAYMALI_BADSABA_ZONE=t.example.com` (و اختیاری `KHAYMALI_BADSABA_TARGET=ip:53`).
+**فعال‌سازی در `auto://`:** `PEYVAND_BADSABA_ZONE=t.example.com` (و اختیاری `PEYVAND_BADSABA_TARGET=ip:53`).
 
 ## ادعاهای نوآوری — دقیق
 

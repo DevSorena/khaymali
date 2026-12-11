@@ -29,7 +29,7 @@ fn simple_hash(s: &str) -> [u8; 32] {
 
 impl Framer {
     pub fn new(secret: &str) -> Self {
-        let sum = simple_hash(&format!("khaymali-light-tag:{secret}"));
+        let sum = simple_hash(&format!("peyvand-light-tag:{secret}"));
         let mut token = [0u8; TOKEN_LEN];
         token.copy_from_slice(&sum[..TOKEN_LEN]);
         let mut f = Framer {

@@ -319,7 +319,7 @@ impl MuxPool {
 
     /// Keep the configured number of carriers alive even when idle, so the first burst of streams
     /// is spread over all of them instead of piling onto the first carrier that comes up.
-    /// Safely closes every completely idle mux carrier (used by `KHAYMALI_STEALTH_IDLE=on`).
+    /// Safely closes every completely idle mux carrier (used by `PEYVAND_STEALTH_IDLE=on`).
     fn drain_idle_carriers(&self) -> usize {
         let mut list = self.carriers.lock().unwrap_or_else(|e| e.into_inner());
         let mut closed = 0usize;
@@ -465,7 +465,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
         None
     };
 
-    let ctl = ControlState::with_khaymali_extensions(
+    let ctl = ControlState::with_peyvand_extensions(
         "entry",
         transport_name,
         Some(exits.clone()),
@@ -994,7 +994,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
 
     #[cfg(target_os = "linux")]
     let _kernel_fwd_guard = if !kernel_rules.is_empty() {
-        let tun_name = cfg.tun_if.as_deref().unwrap_or("khaymali0");
+        let tun_name = cfg.tun_if.as_deref().unwrap_or("peyvand0");
         let kfwd = KernelTransparentForwarder::new(tun_name, kernel_rules)?;
         kfwd.apply()?;
         eprintln!("[entry] kernel transparent forwarding active via {tun_name} (real client IP preserved)");

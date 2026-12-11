@@ -5,7 +5,7 @@
 Fully integrated into the main **Rust** binary as `src/ltm/`.
 
 ```bash
-sudo khaymali tunnels
+sudo peyvand tunnels
 ```
 
 See [linux-tunnel-manager/README.md](linux-tunnel-manager/README.md).

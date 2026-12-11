@@ -436,26 +436,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "khaymali"
-version = "0.42.0"
-dependencies = [
- "anyhow",
- "bytes",
- "chacha20poly1305",
- "getrandom 0.2.17",
- "hmac",
- "libc",
- "quinn",
- "rcgen",
- "sha2",
- "snow",
- "socket2 0.5.10",
- "thiserror 1.0.69",
- "tokio",
- "tokio-test",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -569,6 +549,26 @@ checksum = "1d30c53c26bc5b31a98cd02d20f25a7c8567146caf63ed593a9d87b2775291be"
 dependencies = [
  "base64",
  "serde_core",
+]
+
+[[package]]
+name = "peyvand"
+version = "0.43.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "chacha20poly1305",
+ "getrandom 0.2.17",
+ "hmac",
+ "libc",
+ "quinn",
+ "rcgen",
+ "sha2",
+ "snow",
+ "socket2 0.5.10",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-test",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-# Khaymali v0.13.0 — Adaptive Network Intelligence
+# Peyvand v0.13.0 — Adaptive Network Intelligence
 
 ## Scope and safety boundary
 
@@ -38,11 +38,11 @@ measured by the current runtime (for example, goodput and jitter when unavailabl
 the implementation does not fabricate measurements. The latest summary is included in
 `AdaptiveSnapshot` and exported through Prometheus metrics:
 
-- `khaymali_intelligence_mode` (0 normal, 1 watch, 2 degraded, 3 critical)
-- `khaymali_intelligence_predicted_severity`
-- `khaymali_intelligence_projected_severity`
-- `khaymali_intelligence_degradation_likely` (0/1)
-- `khaymali_intelligence_path_score_tenths`
+- `peyvand_intelligence_mode` (0 normal, 1 watch, 2 degraded, 3 critical)
+- `peyvand_intelligence_predicted_severity`
+- `peyvand_intelligence_projected_severity`
+- `peyvand_intelligence_degradation_likely` (0/1)
+- `peyvand_intelligence_path_score_tenths`
 
 The live integration is observation-only. Existing recovery logic remains the owner of bounded
 transport changes. The new predictor/controller does not independently trigger handover, route
@@ -50,7 +50,7 @@ switching, survival fallback, or other disruptive operations.
 
 ## Public Rust API
 
-The module is exposed as `khaymali::intelligence`:
+The module is exposed as `peyvand::intelligence`:
 
 - `NetworkSample` — validated numeric observation
 - `PredictiveEngine` — bounded trend projection

@@ -1,16 +1,14 @@
 [Unit]
-Description=Khaymali Tunnel Entry Node
+Description=Peyvand Tunnel Exit Node
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/khaymali/entry.env
-ExecStart=/usr/local/bin/khaymali entry   --socks ${KHAYMALI_SOCKS:-127.0.0.1:1080}   --exit-pub ${KHAYMALI_EXIT_PUB}   --exit ${KHAYMALI_EXIT}   --pool ${KHAYMALI_POOL:-16}   --metrics ${KHAYMALI_METRICS:-127.0.0.1:9109}   --control /run/khaymali/entry.sock
-RuntimeDirectory=khaymali
+EnvironmentFile=/etc/peyvand/exit.env
+ExecStart=/usr/local/bin/peyvand exit   --listen ${PEYVAND_LISTEN:-0.0.0.0:4440}   --allow ${PEYVAND_ALLOW_ENTRY_PUB}   --metrics ${PEYVAND_METRICS:-127.0.0.1:9110}   --control /run/peyvand/exit.sock
+RuntimeDirectory=peyvand
 RuntimeDirectoryMode=0750
-StateDirectory=khaymali
-StateDirectoryMode=0750
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65535
@@ -30,7 +28,7 @@ MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 UMask=0077
 TimeoutStopSec=20
-ReadWritePaths=/var/lib/khaymali /run/khaymali
+ReadWritePaths=/run/peyvand
 
 [Install]
 WantedBy=multi-user.target

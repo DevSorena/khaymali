@@ -14,7 +14,7 @@ Fresh seeds: 83.8 % / 13.0 % / 3.0 % / 0.0 %.
 Fixes on top of v4-harsh:
 * kani_nlp: a fault verdict needs >=1 known network word, an errno token or a magic number
   (hex ids / bare numbers / "new client connected" no longer trigger actions); tests extended.
-* recovery: KHAYMALI_NLP_MODE read once (OnceLock), not std::env::var on every event under the lock.
-* main: `khaymali diagnose --stdin`; eval_nlp_replay.py uses it (1 process instead of 1 fork per line).
+* recovery: PEYVAND_NLP_MODE read once (OnceLock), not std::env::var on every event under the lock.
+* main: `peyvand diagnose --stdin`; eval_nlp_replay.py uses it (1 process instead of 1 fork per line).
 * scripts/ab_compare.py: shadow vs active side by side (ok %, p95) per profile/step.
 NOT compiled in the authoring sandbox (no Rust toolchain).

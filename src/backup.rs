@@ -1,6 +1,6 @@
 //! Encrypted backups (`src/backup.rs`).
 //!
-//! `khaymali backup run --pass-file F` packs the config directories into one `.enc` file:
+//! `peyvand backup run --pass-file F` packs the config directories into one `.enc` file:
 //!
 //!   "KHB1" | salt(16) | nonce(12) | AES-256-GCM(tar.gz) + tag(16)
 //!
@@ -21,7 +21,7 @@ use std::process::{Command, Stdio};
 const MAGIC: &[u8; 4] = b"KHB1";
 pub const PBKDF2_ROUNDS: u32 = 200_000;
 pub const DEFAULT_KEEP: usize = 14;
-pub const DEFAULT_SOURCES: &[&str] = &["/etc/khaymali", "/var/lib/khaymali"];
+pub const DEFAULT_SOURCES: &[&str] = &["/etc/peyvand", "/var/lib/peyvand"];
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -60,7 +60,7 @@ pub fn seal(pass: &str, plain: &[u8], rounds: u32) -> Vec<u8> {
 
 pub fn open(pass: &str, blob: &[u8], rounds: u32) -> Result<Vec<u8>> {
     if blob.len() < 4 + 16 + 12 + 16 || &blob[..4] != MAGIC {
-        bail!("not a Khaymali backup (bad header)");
+        bail!("not a Peyvand backup (bad header)");
     }
     let key = pbkdf2(pass.as_bytes(), &blob[4..20], rounds);
     let mut nonce = [0u8; 12];
@@ -143,7 +143,7 @@ pub fn verify_archive(tgz: &[u8]) -> Result<Vec<String>> {
 }
 
 pub fn file_name(ts: u64) -> String {
-    format!("khaymali-backup-{ts}.enc")
+    format!("peyvand-backup-{ts}.enc")
 }
 
 /// Create one backup file in `dir`; returns its path.
@@ -168,7 +168,7 @@ pub fn list(dir: &str) -> Vec<(String, u64, u64)> {
         .flatten()
         .filter_map(|e| {
             let n = e.file_name().to_string_lossy().to_string();
-            let ts = n.strip_prefix("khaymali-backup-")?.strip_suffix(".enc")?.parse().ok()?;
+            let ts = n.strip_prefix("peyvand-backup-")?.strip_suffix(".enc")?.parse().ok()?;
             Some((n, e.metadata().ok()?.len(), ts))
         })
         .collect();
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn member_paths() {
-        assert!(safe_member("etc/khaymali/a.json") && safe_member("./x"));
+        assert!(safe_member("etc/peyvand/a.json") && safe_member("./x"));
         assert!(!safe_member("/etc/passwd") && !safe_member("../x") && !safe_member("a/../../x") && !safe_member(""));
     }
 

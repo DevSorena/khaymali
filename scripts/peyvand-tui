@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Khaymali Tunnel Pro Interactive TUI Dashboard (zero external dependencies, Python 3 curses).
+"""Peyvand Tunnel Pro Interactive TUI Dashboard (zero external dependencies, Python 3 curses).
 
 Visual design fuses BackPack Premium's dark-crimson dual-pane TUI with C-Tunnel's categorized
-protocol catalog and Khaymali v0.28+ live Censorship Forensics & SBS-X Radio telemetry.
+protocol catalog and Peyvand v0.28+ live Censorship Forensics & SBS-X Radio telemetry.
 
 Usage:
-  khaymali-tui                                 # Auto-detect live control socket + metrics
-  khaymali-tui --metrics http://127.0.0.1:9109/metrics
-  khaymali-tui --control /run/khaymali/entry.sock
-  khaymali-tui --demo                          # Interactive preview with animated live traffic
-  khaymali-tui --tab forensics                 # Start directly on forensics|tunnels|forwards|nodes|catalog
+  peyvand-tui                                 # Auto-detect live control socket + metrics
+  peyvand-tui --metrics http://127.0.0.1:9109/metrics
+  peyvand-tui --control /run/peyvand/entry.sock
+  peyvand-tui --demo                          # Interactive preview with animated live traffic
+  peyvand-tui --tab forensics                 # Start directly on forensics|tunnels|forwards|nodes|catalog
 """
 import argparse
 import collections
@@ -28,13 +28,13 @@ import time
 import urllib.request
 
 DEFAULT_SOCKS = [
-    os.environ.get("KHAYMALI_CONTROL", ""),
-    "/run/khaymali/entry.sock",
-    "/run/khaymali/exit.sock",
-    "/run/khaymali/bridge.sock",
+    os.environ.get("PEYVAND_CONTROL", ""),
+    "/run/peyvand/entry.sock",
+    "/run/peyvand/exit.sock",
+    "/run/peyvand/bridge.sock",
 ]
 DEFAULT_METRICS = [
-    os.environ.get("KHAYMALI_METRICS_URL", ""),
+    os.environ.get("PEYVAND_METRICS_URL", ""),
     "http://127.0.0.1:9109/metrics",
     "http://127.0.0.1:9110/metrics",
     "http://127.0.0.1:9111/metrics",
@@ -93,7 +93,7 @@ CATALOG_DIRECT = [
         "polyframe+dtls", "tcp+camo", "wss+camo", "ws-stealth", "ktunnel+mux", "spoof-wg", "ssh-bagher",
     ]),
     ("LINUX TUNNEL MANAGER (LTM L3 + L2)", [
-        "kmlight:2096", "gre", "ipip", "sit (6in4)", "gretap (L2)",
+        "peyvand_light:2096", "gre", "ipip", "sit (6in4)", "gretap (L2)",
         "vxlan:4789", "geneve:6081", "l2tpv3:5000", "wireguard", "tun-l3",
     ]),
 ]
@@ -103,8 +103,8 @@ CATALOG_REVERSE = [
         "reverse-entry", "bridge-relay", "egress-bridge", "frp:tcp/ws/kcp",
         "frp-quic", "frp-wss-cdn", "frp-kcp-turbo", "frp-tcpmux-sni",
         "frp-xtcp", "frp-sudp", "frp-stealth-tls",
-        "kh-gost-relay-tls", "kh-gost-relay-wss", "kh-gost-relay-quic", "kh-gost-relay-grpc",
-        "kh-gost-relay-h2", "kh-gost-relay-kcp", "kh-gost-relay-obfs",
+        "peyvand-gost-relay-tls", "peyvand-gost-relay-wss", "peyvand-gost-relay-quic", "peyvand-gost-relay-grpc",
+        "peyvand-gost-relay-h2", "peyvand-gost-relay-kcp", "peyvand-gost-relay-obfs",
         "backhaul:tcpmux", "backhaul:wss", "gre-backhaul", "ssh-fwd",
     ]),
     ("INTELLIGENCE, ORACLE & SURVIVAL", [
@@ -170,15 +170,15 @@ def parse_prometheus(text: str):
     for line in text.splitlines():
         if not line or line.startswith("#"):
             continue
-        m = re.match(r'^khaymali_exit_([a-z0-9_]+)\{addr="([^"]+)"\}\s+([0-9.\-]+)$', line)
+        m = re.match(r'^peyvand_exit_([a-z0-9_]+)\{addr="([^"]+)"\}\s+([0-9.\-]+)$', line)
         if m:
             exits.setdefault(m.group(2), {})[m.group(1)] = float(m.group(3))
             continue
-        m = re.match(r'^khaymali_transport_rank_([a-z0-9_]+)\{carrier="([^"]+)"\}\s+([0-9.\-]+)$', line)
+        m = re.match(r'^peyvand_transport_rank_([a-z0-9_]+)\{carrier="([^"]+)"\}\s+([0-9.\-]+)$', line)
         if m:
             ranks.setdefault(m.group(2), {})[m.group(1)] = float(m.group(3))
             continue
-        m = re.match(r'^khaymali_([a-z0-9_]+)\s+([0-9.\-]+)$', line)
+        m = re.match(r'^peyvand_([a-z0-9_]+)\s+([0-9.\-]+)$', line)
         if m:
             scalars[m.group(1)] = float(m.group(2))
     return scalars, exits, ranks
@@ -359,7 +359,7 @@ class DataStore:
                 })
         elif sc or self.status:
             tunnels.append({
-                "name": "khaymali-local",
+                "name": "peyvand-local",
                 "addr": self.active_metrics or self.active_sock or "127.0.0.1",
                 "port": "443",
                 "role": role_tag,
@@ -412,7 +412,7 @@ class DataStore:
             "udp":     {"score": 54.0, "ok_ratio": 0.620},
             "tcp":     {"score": 28.0, "ok_ratio": 0.240},
         }
-        self.status = {"role": "entry", "transport": "zalzal+rlnc", "version": "0.42.0", "uptime_secs": 10800 + self._demo_tick}
+        self.status = {"role": "entry", "transport": "zalzal+rlnc", "version": "0.43.0", "uptime_secs": 10800 + self._demo_tick}
         self.recovery = {
             "pattern": "early_reset", "action": "enable_pacing", "confidence": 94,
             "chunk_bytes": 4096, "pacing_us": 450, "loss_pct": 1.40,
@@ -565,7 +565,7 @@ def draw_bar(win, y: int, x: int, width: int, frac: float, fg_attr, bg_attr):
 
 
 def manager(stdscr, *args):
-    mgr = shutil.which("khaymali-manager") or "/usr/local/bin/khaymali-manager"
+    mgr = shutil.which("peyvand-manager") or "/usr/local/bin/peyvand-manager"
     if not os.path.exists(mgr):
         return
     run_shell_interactive(stdscr, [mgr, *args], pause=False)
@@ -582,7 +582,7 @@ def run_shell_interactive(stdscr, cmd_list, pause=True):
     try:
         subprocess.run(cmd_list)
         if pause:
-            input("\nPress Enter to return to Khaymali Pro TUI...")
+            input("\nPress Enter to return to Peyvand Pro TUI...")
     finally:
         curses.reset_prog_mode()
         stdscr.refresh()
@@ -612,7 +612,7 @@ def load_autopilot_summary(demo: bool = False):
     """Reads autopilot.state (or demo fixture) for the AUTOPILOT tab."""
     if demo:
         return {
-            "path": "/var/lib/khaymali/autopilot.state (demo)",
+            "path": "/var/lib/peyvand/autopilot.state (demo)",
             "fail_streak": 0,
             "carriers": [
                 ("simorgh", "swarm", 21, 0, 96, "1s"),
@@ -630,7 +630,7 @@ def load_autopilot_summary(demo: bool = False):
                 ("canary", "baran passed canary (rtt=48ms loss=1.4%) -> PROMOTE"),
             ],
         }
-    path = os.environ.get("KHAYMALI_AUTOPILOT_STATE", "/var/lib/khaymali/autopilot.state")
+    path = os.environ.get("PEYVAND_AUTOPILOT_STATE", "/var/lib/peyvand/autopilot.state")
     info = {"path": path, "fail_streak": 0, "carriers": [], "hours": [], "events": []}
     if not os.path.exists(path):
         return info
@@ -738,8 +738,8 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
         # ---- Top Header Bar ----
         safe_add(stdscr, 1, 2, "■", c_red)
-        ver = store.status.get("version") or "0.42.0"
-        title = f"KHAYMALI PRO v{ver}"
+        ver = store.status.get("version") or "0.43.0"
+        title = f"PEYVAND PRO v{ver}"
         safe_add(stdscr, 1, 4, title, c_bold)
 
         # Live Censorship Forensics Pill in top bar
@@ -837,7 +837,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                     safe_add(stdscr, y, mx + 91, fmt_rate(t["rx_bps"]), c_red, max(0, w - (mx + 91) - 2))
 
             if not store.tunnels:
-                safe_add(stdscr, 8, mx + 2, "No live tunnel detected. Start khaymali or run: khaymali-tui --demo", c_warn, mw)
+                safe_add(stdscr, 8, mx + 2, "No live tunnel detected. Start peyvand or run: peyvand-tui --demo", c_warn, mw)
             else:
                 cur = store.tunnels[sel_tunnel]
                 dy = 8 + max(list_rows, 3)
@@ -1086,7 +1086,7 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
             if h - 5 > y:
                 draw_box_hline(stdscr, h - 5, mx, mw, c_dim)
-                safe_add(stdscr, h - 4, mx, f"Telegram: {TG_CHANNEL}  ·  github.com/DevSorena/khaymali  ·  LTM + SBS-X", c_dim, mw)
+                safe_add(stdscr, h - 4, mx, f"Telegram: {TG_CHANNEL}  ·  github.com/DevSorena/peyvand  ·  LTM + SBS-X", c_dim, mw)
 
         elif tab_idx == 0:
             # ================= TAB: NODES & INTELLIGENCE =================
@@ -1118,14 +1118,14 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                     safe_add(stdscr, ry_n, mx + 26, v, vc, mw - 26)
 
         elif tab_idx == 1:
-            # ================= TAB: CONNECTION TEST & 23-PROTOCOL FULL MATRIX =================
-            safe_add(stdscr, 6, mx, "2-SERVER FULL-MATRIX CONNECTION TEST (23 PROTOCOLS: DAILY + ANTI-DPI + WARTIME/DNS)", c_bold, mw)
+            # ================= TAB: CONNECTION TEST & FULL REGISTERED MATRIX =================
+            safe_add(stdscr, 6, mx, "2-SERVER FULL-MATRIX CONNECTION TEST (ALL REGISTERED TUNNELS: DAILY + ANTI-DPI + WARTIME/DNS)", c_bold, mw)
             draw_box_hline(stdscr, 7, mx, mw, c_dim)
-            safe_add(stdscr, 8, mx, "Press 'w' for 2-server 23-protocol test / wartime sweep, or 't' for quick local doctor.", c_norm, mw)
+            safe_add(stdscr, 8, mx, "Press 'w' for 2-server registered-protocol test / wartime sweep, or 't' for quick local doctor.", c_norm, mw)
             lines_ct = store.conn_test_log
-            if not lines_ct and os.path.exists("/tmp/khaymali-pair-last.txt"):
+            if not lines_ct and os.path.exists("/tmp/peyvand-pair-last.txt"):
                 try:
-                    with open("/tmp/khaymali-pair-last.txt", "r", encoding="utf-8", errors="replace") as pf:
+                    with open("/tmp/peyvand-pair-last.txt", "r", encoding="utf-8", errors="replace") as pf:
                         lines_ct = [ln.rstrip("\n") for ln in pf if ln.strip()]
                 except Exception:
                     lines_ct = []
@@ -1244,13 +1244,13 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
                 sel_fwd = (sel_fwd + 1) % len(store.forwards)
         elif ch == ord(" ") and focus == "main" and not store.demo:
             role = current_role(store)
-            act = "stop" if subprocess.run(["systemctl", "is-active", "-q", f"khaymali-{role}"]).returncode == 0 else "start"
-            subprocess.run(["systemctl", act, f"khaymali-{role}"])
-            toast = f"{act} khaymali-{role}"
+            act = "stop" if subprocess.run(["systemctl", "is-active", "-q", f"peyvand-{role}"]).returncode == 0 else "start"
+            subprocess.run(["systemctl", act, f"peyvand-{role}"])
+            toast = f"{act} peyvand-{role}"
             toast_until = time.monotonic() + 3.0
         elif ch == ord("R") and not store.demo:
-            subprocess.run(["systemctl", "restart", f"khaymali-{current_role(store)}"])
-            toast = f"restarted khaymali-{current_role(store)}"
+            subprocess.run(["systemctl", "restart", f"peyvand-{current_role(store)}"])
+            toast = f"restarted peyvand-{current_role(store)}"
             toast_until = time.monotonic() + 3.0
         elif ch in (ord("m"), ord("M")) and not store.demo:
             manager(stdscr, "menu")
@@ -1265,10 +1265,10 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
             toast_until = time.monotonic() + 2.5
         elif ch in (ord("t"), ord("T")):
             tab_idx = 1
-            out_lines = [f"[{datetime.datetime.now().strftime('%H:%M:%S')}] Running khaymali doctor + forensics..."]
+            out_lines = [f"[{datetime.datetime.now().strftime('%H:%M:%S')}] Running peyvand doctor + forensics..."]
             pt, _ = censor_pill(store)
             out_lines.append(f"Forensics status: {pt} (recommended carrier: {store.censor.get('recommended_carrier', 'auto')})")
-            kbin = shutil.which("khaymali") or "/usr/local/bin/khaymali"
+            kbin = shutil.which("peyvand") or "/usr/local/bin/peyvand"
             if os.path.exists(kbin):
                 try:
                     res = subprocess.run([kbin, "doctor"], capture_output=True, text=True, timeout=5)
@@ -1329,10 +1329,10 @@ def run_tui(stdscr, store: DataStore, start_tab: int = 2):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Khaymali Tunnel Pro Interactive TUI")
+    ap = argparse.ArgumentParser(description="Peyvand Tunnel Pro Interactive TUI")
     ap.add_argument("--demo", action="store_true", help="Run with animated demo data")
     ap.add_argument("--ascii", action="store_true", help="ASCII-only drawing")
-    ap.add_argument("--control", default="", help="Path to Khaymali Unix control socket")
+    ap.add_argument("--control", default="", help="Path to Peyvand Unix control socket")
     ap.add_argument("--metrics", default="", help="URL of Prometheus /metrics endpoint")
     ap.add_argument("--tab", default="tunnels", choices=["nodes", "test", "tunnels", "forwards", "forensics", "catalog", "autopilot"], help="Initial tab")
     args = ap.parse_args()
