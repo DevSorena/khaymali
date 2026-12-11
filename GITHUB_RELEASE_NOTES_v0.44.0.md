@@ -29,6 +29,10 @@
 - Connection test scheme renamed to `peyvand-pair://`; `23` hardcoded counts replaced with all registered methods.
 
 ### 4. Autopilot core + tunnel intelligence
+- **QualityDropDetector:** confirmed sustained latency / jitter / packet-loss / goodput regression detection with baseline EWMA, non-finite rejection, three consecutive bad samples to trigger, three consecutive healthy samples to recover, event latching, and recovery hysteresis.
+- Sustained `quality-drop` events feed existing `voluntary_switch`, which verifies a better alternative and rolls back; all anti-flapping, dwell, retry, hourly budget, emission, thrash, failover, verify, rollback, self-healing guards remain.
+- Connection Test adds explicit `AVAIL` + clearer `STAB`, `LOSS`, `RTT`, `JITTER`, `SPEED`, `SCR`, `VERDICT`; availability `received/sent`, stability from measured availability + jitter + loss, `score_pct`, per-tunnel real metrics.
+- Auto-setup ranking prefers score, real stability, jitter, loss, latency; currently blocked candidates remain enrolled; honest `NOT_TESTED`, `BLOCKED`, probe-only results.
 - Added `apply_self_healing_reset`: clear sticky failure penalties, release forced bad carrier, automatic best reconnect, re-scan + re-rank, `self_heal` event + Telegram.
 - `Diagnosis::AllReachable` triggers self-healing reconnection when network paths answer but encrypted session is stuck.
 - Retained + verified continuous active + candidate health/quality; RTT; jitter; loss; CUSUM; regime FSM; brownout; throttle; stalls; resets; intelligence; candidate scoring; spare checks.
