@@ -40,7 +40,7 @@ tests/e2e/
 
 ### How it works
 
-1. **TestMain** (`main_test.go`) compiles the gost binary from `../../cmd/gost` (unless `-gost-bin` is provided) and creates a shared Docker network for all containers.
+1. **TestMain** (`main_test.go`) compiles the gost binary from `../../cmd/peyvand-gost` (unless `-gost-bin` is provided) and creates a shared Docker network for all containers.
 2. Each test suite starts echo server containers (TCP/UDP), then launches separate gost containers for server and client roles.
 3. Client configs use Go template syntax (`{{.ServerAddr}}`) so the server address is injected at runtime.
 4. Tests verify end-to-end connectivity by sending traffic through the gost proxy chain and checking that the echo server responds correctly.

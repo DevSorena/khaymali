@@ -89,7 +89,7 @@ bash <(curl -fsSL https://github.com/go-gost/gost/raw/master/install.sh)
 
 ```
 git clone https://github.com/go-gost/gost.git
-cd gost/cmd/gost
+cd peyvand-gost/cmd/peyvand-gost
 go build
 ```
 

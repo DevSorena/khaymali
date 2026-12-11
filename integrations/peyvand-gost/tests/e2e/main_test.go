@@ -20,13 +20,13 @@ func TestMain(m *testing.M) {
 	shouldCleanup := false
 
 	if GostBinPath == "" {
-		GostBinPath = "/tmp/gost-test-bin"
-		cmd := exec.Command("go", "build", "-o", GostBinPath, "../../cmd/gost")
+		GostBinPath = "/tmp/peyvand-gost-test-bin"
+		cmd := exec.Command("go", "build", "-o", GostBinPath, "../../cmd/peyvand-gost")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
-			fmt.Printf("Failed to compile gost: %v\n", err)
+			fmt.Printf("Failed to compile peyvand-gost: %v\n", err)
 			os.Exit(1)
 		}
 		shouldCleanup = true
