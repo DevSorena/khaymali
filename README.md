@@ -1,4 +1,4 @@
-نسخهٔ سورس این راهنما: **0.44.0 (Complete Rebranding + Full Connection Test + Autopilot)** · مجوز: **MIT** · کانال تلگرام: [t.me/nullroutedev](https://t.me/nullroutedev)
+نسخهٔ سورس این راهنما: **0.45.0 (Complete Rebranding + Full Connection Test + Autopilot)** · مجوز: **MIT** · کانال تلگرام: [t.me/nullroutedev](https://t.me/nullroutedev)
 
 این فایل برای کسی نوشته شده که هیچ چیز از تانل، لینوکس و فیلترینگ بلد نیست. هر دستور را خط به خط توضیح می‌دهد. اگر فقط همین را بخوانید و دستورها را کپی کنید، تانل بالا می‌آید.
 
@@ -128,7 +128,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/DevSorena/peyvand/main/insta
 
 ## ۴. ساخت کلید — خط به خط
 
-> **راه سریع‌تر در v0.44.0:** اگر نمی‌خواهید دستی کلید و سرویس بسازید، مستقیم `peyvand-manager` را اجرا کنید و از گزینه **1) Setup Wizard** (ستاپ تمام‌خودکار با تست زندهٔ تمام روش‌ها) یا گزینه **3) 2-Server Conn Test → 1-Click Auto-Setup** استفاده کنید.
+> **راه سریع‌تر در v0.45.0:** اگر نمی‌خواهید دستی کلید و سرویس بسازید، مستقیم `peyvand-manager` را اجرا کنید و از گزینه **1) Setup Wizard** (ستاپ تمام‌خودکار با تست زندهٔ تمام روش‌ها) یا گزینه **3) 2-Server Conn Test → 1-Click Auto-Setup** استفاده کنید.
 
 برای ساخت دستی روی هر سرور جدا یک جفت کلید بسازید (کلید Exit و کلید Entry یکی نیستند):
 
@@ -596,7 +596,7 @@ cargo build --release --locked --features full
 *(برای خلاصهٔ قابلیت‌های v0.40.0 شامل ZALZAL، SHABNAM، SANGAR و هستهٔ Vanguard، فایل [CHANGELOG.md](CHANGELOG.md) و [IDEAS_v0.40_FA.md](IDEAS_v0.40_FA.md) را ببینید.)*
 ---
 
-## v0.44.0: Complete Rebranding + Full Connection Test + Autopilot
+## v0.45.0: Complete Rebranding + Full Connection Test + Autopilot
 
 ### Four novel next-gen tunneling methods
 

@@ -579,7 +579,8 @@ fn run_pair_matrix_interactive() {
     println!("  4) Quick Matrix Test (paste peyvand-pair:// link)");
     println!("  5) View Last Saved Matrix Report");
     println!("  0) Back");
-    match read_line("ConnTest> ").as_str() {
+    let conn_choice = read_line("ConnTest> ");
+    match conn_choice.as_str() {
         "1" => {
             let ip = read_line("Public IP of this server: ");
             let port = {
@@ -590,10 +591,10 @@ fn run_pair_matrix_interactive() {
                 .args(["pair-test", "server", "--ip", &ip, "--port", &port, "--wait", "600"])
                 .status();
         }
-        "2" | "3" | "4" => {
-            let mode = match read_line("Confirm mode [full|wartime|quick]: ").as_str() {
-                "wartime" | "war" => "wartime",
-                "quick" | "fast" => "quick",
+        choice @ ("2" | "3" | "4") => {
+            let mode = match choice {
+                "3" => "wartime",
+                "4" => "quick",
                 _ => "full",
             };
             let uri = read_line("Paste peyvand-pair:// link: ");

@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 pub const VERIFY_WINDOW: Duration = Duration::from_secs(45);
 pub const PENALTY_SECS: u64 = 6 * 3600;
 pub const MAX_TRIES_PER_RUN: usize = 8;
+/// Hard wall-clock budget per autopilot run; prevents 8 x 45s verification from taking minutes.
+pub const RUN_DEADLINE_SECS: u64 = 90;
 const HISTORY_CAP: usize = 100;
 /// A carrier that connected after a switch but dropped again within this window is "flapping":
 /// the switch is not counted as a success and the carrier is penalised.
@@ -126,6 +128,10 @@ pub struct QualityDropDetector {
     pub event_latched: bool,
 }
 
+impl QualityDropDetector {
+    pub fn reset(&mut self) { *self = Self::default(); }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QualitySample {
     pub reachable: bool,
@@ -207,6 +213,8 @@ pub fn carrier_of(addr: &str) -> &'static str {
         "tufan"
     } else if addr.starts_with("peygham://") {
         "peygham"
+    } else if addr.starts_with("gost://") {
+        "gost"
     } else if addr.starts_with("peyvand-gost-relay-tls://") {
         "peyvand-gost-relay-tls"
     } else if addr.starts_with("peyvand-gost-relay-wss://") {
@@ -303,6 +311,7 @@ pub fn transport_family(carrier: &str) -> &'static str {
         "nafas" => "quic-h3",
         "tufan" => "multi-bond",
         "peygham" => "h2-doh",
+        "gost" => "gost-relay-tls",
         "peyvand-gost-relay-tls" => "gost-tls",
         "peyvand-gost-relay-wss" => "gost-wss",
         "peyvand-gost-relay-quic" => "gost-quic",
@@ -1267,7 +1276,7 @@ where
     let mut connected = false;
     while Instant::now() < deadline {
         tokio::time::sleep(l.tick.min(Duration::from_secs(3))).await;
-        if exits.snapshot().iter().any(|s| s.addr == best && s.up) {
+        if exits.fresh_up(&best) {
             connected = true;
             break;
         }
@@ -1379,8 +1388,11 @@ mod peyvand_gost_telegram_tests {
 /// unexpected *drop* is covered by the normal down/failover path above.
 pub fn apply_self_healing_reset(exits: &Arc<Exits>, st: &mut State, _now: u64, reason: &str) {
     st.failed.clear();
+    st.fail_streak = 0;
+    st.spare.retain(|_, t| _now.saturating_sub(*t) <= SPARE_FRESH_SECS);
     st.bypass_cooldown = true;
     exits.force(None);
+    crate::transport_engine::TransportRegistry::global().force_reselect(std::time::Instant::now());
     st.push("self_heal", reason);
 }
 
@@ -1458,7 +1470,13 @@ where
         let tu = traffic_up_total();
         let delta_up = tu.saturating_sub(last_traffic_up).max(0) as f64;
         last_traffic_up = tu;
-        let up = snap.iter().any(|s| s.up) || moving;
+        // Global byte counters can move on a different exit; only a fresh successful link
+        // on the active/forced carrier may suppress outage handling.
+        let forced = exits.forced();
+        let active_addr = forced.filter(|a| snap.iter().any(|s| &s.addr == a))
+            .or_else(|| snap.iter().find(|s| s.up).map(|s| s.addr.clone()));
+        let active_up = active_addr.as_deref().map(|a| exits.fresh_up(a)).unwrap_or(false);
+        let up = active_up || (active_addr.is_none() && moving);
         let tick_now = now_unix();
         for m in crate::brain::tick(tick_now, up) {
             say("brain", &m);
@@ -1624,7 +1642,7 @@ where
                             let mut ok_fast = false;
                             while Instant::now() < deadline {
                                 tokio::time::sleep(l.tick.min(Duration::from_secs(3))).await;
-                                if exits.snapshot().iter().any(|s| s.addr == best_fast && s.up) {
+                                if exits.fresh_up(&best_fast) {
                                     ok_fast = true;
                                     break;
                                 }
@@ -1674,6 +1692,7 @@ where
             say("down", "no carrier is answering");
             let t_now = now_unix();
             st.record_down_hour(local_hour(t_now, l.tz_offset_min));
+            quality_drop.reset(); // a hard outage is handled by failover, not quality-drop hysteresis
             if let Some((addr, at)) = last_switch.take() {
                 if in_probation(at, t_now) {
                     let c = carrier_of(&addr);
@@ -1855,18 +1874,23 @@ where
                 if diag_all_reachable {
                     order = order_candidates_with_health(&l, &st, now, &all_addrs, &health_snaps);
                 }
-                // 3. move, verify 45 s, roll back
+                // 3. move, verify with bounded per-try and total-run deadlines, roll back
                 let mut tried = Vec::new();
                 let mut done = false;
+                let run_deadline = Instant::now() + Duration::from_secs(RUN_DEADLINE_SECS);
                 for a in order.into_iter().take(MAX_TRIES_PER_RUN) {
+                    if Instant::now() >= run_deadline {
+                        st.push("run_timeout", "autopilot run deadline reached before all candidates");
+                        break;
+                    }
                     let prev = exits.forced();
                     exits.force(Some(a.clone()));
                     let try_started = Instant::now();
-                    let deadline = try_started + st.verify_for(l.verify, carrier_of(&a));
+                    let deadline = (try_started + st.verify_for(l.verify, carrier_of(&a))).min(run_deadline);
                     let mut connected = false;
                     while Instant::now() < deadline {
-                        tokio::time::sleep(l.tick.min(Duration::from_secs(3))).await;
-                        if exits.snapshot().iter().any(|s| s.addr == a && s.up) {
+                        tokio::time::sleep(l.tick.min(Duration::from_secs(1))).await;
+                        if exits.fresh_up(&a) {
                             connected = true;
                             break;
                         }
@@ -2326,6 +2350,8 @@ mod tests {
             }
         };
         e.force(Some("keep-me".into())); // an earlier choice must come back after rollback
+        // A real successful link is required before a forced carrier counts as up.
+        for a in ["1.1.1.1:443", "udp://1.1.1.1:444"] { e.ok(a, Duration::from_millis(10)); }
         let h = tokio::spawn(run(e.clone(), fast(), Some(path.clone()), None, probe));
         tokio::time::sleep(Duration::from_millis(200)).await;
         open_all(&e);
@@ -2571,6 +2597,7 @@ mod learning_tests {
         assert_eq!(carrier_of("media://turn.example:3478/opus"), "media");
         assert_eq!(carrier_of("siphon://s.example.net"), "siphon");
         assert_eq!(carrier_of("chrono://1.2.3.4:443"), "chrono");
+        assert_eq!(carrier_of("gost://1.2.3.4:2443?target=1.2.3.4:443"), "gost");
     }
 
     #[test]

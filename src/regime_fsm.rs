@@ -61,18 +61,18 @@ impl VanguardRegime {
 
     pub fn carrier_priority(self) -> &'static [&'static str] {
         match self {
-            Self::Normal => &["sbsx", "zalzal", "tcp", "sangar", "wss", "shabnam", "sarab"],
-            Self::BurstLoss => &["zalzal", "sbsx", "kavir", "fnt", "sangar", "wss"],
+            Self::Normal => &["sbsx", "zalzal", "tcp", "sangar", "wss", "gost", "shabnam", "sarab"],
+            Self::BurstLoss => &["zalzal", "sbsx", "kavir", "fnt", "sangar", "wss", "gost"],
             // SARAB's rotating-cover + chaff pair well with active-UDP-probing throttles; ranked
             // just behind SANGAR's TCP-443 baton (which survives even where UDP itself is dead).
-            Self::UdpThrottle => &["sangar", "sarab", "wss", "tcp", "zalzal", "shabnam", "badsaba"],
-            Self::FlowGuillotine => &["sangar", "zalzal", "shabnam", "sarab", "wss", "sbsx"],
+            Self::UdpThrottle => &["sangar", "sarab", "wss", "gost", "tcp", "zalzal", "shabnam", "badsaba"],
+            Self::FlowGuillotine => &["sangar", "zalzal", "shabnam", "sarab", "wss", "gost", "sbsx"],
             // Per-packet PolyFrame rotation defeats exactly the fixed-fingerprint matching an
             // entropy/probe wall relies on; SARAB sits beside SHABNAM at the top of this list.
-            Self::EntropyOrProbeWall => &["shabnam", "sarab", "sangar", "wss", "zalzal", "sbsx"],
+            Self::EntropyOrProbeWall => &["shabnam", "sarab", "sangar", "wss", "gost", "zalzal", "sbsx"],
             // BADSABA (DNS-shaped survival carrier) leads in NearBlackout because name resolution
             // is the last channel censors can afford to kill; fast stealth carriers follow right behind.
-            Self::NearBlackout => &["badsaba", "shabnam", "sangar", "sarab", "zalzal", "wss", "sbsx", "fnt", "peygham"],
+            Self::NearBlackout => &["badsaba", "shabnam", "sangar", "sarab", "zalzal", "wss", "gost", "sbsx", "fnt", "peygham"],
         }
     }
 

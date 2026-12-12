@@ -38,7 +38,7 @@ pub const FRP_PROTOCOLS: &[&str] = &[
     "frp-stealth-tls",
 ];
 pub const BACKHAUL_TRANSPORTS: &[&str] = &["tcp", "tcpmux", "ws", "wss", "wsmux", "wssmux", "udp"];
-pub const PEYVAND_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "sbsx", "tcp"];
+pub const PEYVAND_TRANSPORTS: &[&str] = &["ws", "wss", "ssh", "spoof", "udp", "sbsx", "tcp", "gost", "peyvand-gost-relay-tls", "peyvand-gost-relay-wss", "peyvand-gost-relay-quic", "peyvand-gost-relay-grpc", "peyvand-gost-relay-h2", "peyvand-gost-relay-kcp", "peyvand-gost-relay-obfs"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CarrierChoice {

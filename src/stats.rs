@@ -76,11 +76,13 @@ pub static RANK_SCORE_UDP: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_SCORE_KTUNNEL: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_SCORE_WSS: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_SCORE_TCP: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_SCORE_GOST: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_OK_PM_SBSX: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_OK_PM_UDP: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_OK_PM_KTUNNEL: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_OK_PM_WSS: AtomicI64 = AtomicI64::new(-1);
 pub static RANK_OK_PM_TCP: AtomicI64 = AtomicI64::new(-1);
+pub static RANK_OK_PM_GOST: AtomicI64 = AtomicI64::new(-1);
 
 pub fn update_transport_rank_metric(kind: &str, score_tenths: i64, ok_per_mille: i64) {
     match kind {
@@ -103,6 +105,10 @@ pub fn update_transport_rank_metric(kind: &str, score_tenths: i64, ok_per_mille:
         "tcp" => {
             RANK_SCORE_TCP.store(score_tenths, Relaxed);
             RANK_OK_PM_TCP.store(ok_per_mille, Relaxed);
+        }
+        "gost" => {
+            RANK_SCORE_GOST.store(score_tenths, Relaxed);
+            RANK_OK_PM_GOST.store(ok_per_mille, Relaxed);
         }
         _ => {}
     }
@@ -317,12 +323,13 @@ pub fn render(exits: Option<&Exits>) -> String {
         line("decoy_up", decoy_up);
         line("decoy_rtt_ms", DECOY_RTT_MS.load(Relaxed) as i64);
     }
-    let rank_rows: [(&str, i64, i64); 5] = [
+    let rank_rows: [(&str, i64, i64); 6] = [
         ("sbsx", RANK_SCORE_SBSX.load(Relaxed), RANK_OK_PM_SBSX.load(Relaxed)),
         ("udp", RANK_SCORE_UDP.load(Relaxed), RANK_OK_PM_UDP.load(Relaxed)),
         ("ktunnel", RANK_SCORE_KTUNNEL.load(Relaxed), RANK_OK_PM_KTUNNEL.load(Relaxed)),
         ("wss", RANK_SCORE_WSS.load(Relaxed), RANK_OK_PM_WSS.load(Relaxed)),
         ("tcp", RANK_SCORE_TCP.load(Relaxed), RANK_OK_PM_TCP.load(Relaxed)),
+        ("gost", RANK_SCORE_GOST.load(Relaxed), RANK_OK_PM_GOST.load(Relaxed)),
     ];
     for (carrier, score_t, ok_pm) in rank_rows {
         if score_t >= 0 {

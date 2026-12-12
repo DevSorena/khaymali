@@ -240,6 +240,9 @@ fn emit_hop(
         "wss" | "mws" => {
             let _ = writeln!(out, "        tls:");
             let _ = writeln!(out, "          secure: true");
+            // Self-signed relay certs are generated on the relay; Peyvand Noise authenticates
+            // the inner session end-to-end, so TLS pinning here would only break connectivity.
+            let _ = writeln!(out, "          insecure: true");
             let host = cover_host.unwrap_or("www.cloudflare.com");
             let _ = writeln!(out, "          serverName: {}", yaml_quote(host));
             let _ = writeln!(out, "        metadata:");
@@ -249,6 +252,9 @@ fn emit_hop(
         "tls" | "quic" | "grpc" | "h2" | "otls" => {
             let _ = writeln!(out, "        tls:");
             let _ = writeln!(out, "          secure: true");
+            // Self-signed relay certs are generated on the relay; Peyvand Noise authenticates
+            // the inner session end-to-end, so TLS pinning here would only break connectivity.
+            let _ = writeln!(out, "          insecure: true");
             let host = cover_host.unwrap_or("www.cloudflare.com");
             let _ = writeln!(out, "          serverName: {}", yaml_quote(host));
         }
@@ -332,7 +338,7 @@ pub fn build_install_script() -> String {
 # Peyvand-Gost build/install + health check. Rebranded go-gost/gost v3 (MIT).
 set -euo pipefail
 
-PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.44.0}"
+PEYVAND_GOST_VERSION="${PEYVAND_GOST_VERSION:-peyvand-0.45.0}"
 PEYVAND_GOST_REPO_DIR="${PEYVAND_GOST_REPO_DIR:-$(pwd)/integrations/peyvand-gost}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 BIN="peyvand-gost"
@@ -437,6 +443,16 @@ mod tests {
             assert!(unit.contains(&format!("ExecStart=peyvand-gost -C /etc/peyvand/peyvand-relay-")));
             assert!(unit.contains("WantedBy=multi-user.target"));
             let _ = render_relay_service(t, "0.0.0.0:443", "peyvand", "x", None).unwrap();
+        }
+    }
+
+    #[test]
+    fn tls_client_accepts_generated_self_signed_relay_cert() {
+        for t in PEYVAND_GOST_RELAY_TRANSPORTS {
+            let y = render(t);
+            if y.contains("tls:") {
+                assert!(y.contains("insecure: true"), "self-signed relay cert must be accepted: {t}");
+            }
         }
     }
 

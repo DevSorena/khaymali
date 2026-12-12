@@ -389,7 +389,7 @@ pub fn ensure_full_carrier_coverage(results: &mut Vec<ProtoProbeResult>) {
     // even when no `transport::dial` implementation exists; we report them, not hide them.
     for extra in [
         "sbsx+morph", "sbsx-pmtu", "pulse", "phantom", "ghost", "masque", "media", "siphon",
-        "chrono", "peyvand-gost-relay", "frp", "backhaul", "xray", "sshfwd", "cluster",
+        "chrono", "gost-tls", "peyvand-gost-relay", "frp", "backhaul", "xray", "sshfwd", "cluster",
         "mesh", "lb", "rescue", "revpath", "pathtest", "gre", "ipip", "sit", "gretap",
         "vxlan", "geneve", "l2tp", "wireguard", "peyvand_light",
     ] {
@@ -421,6 +421,8 @@ fn carrier_result_present(results: &[ProtoProbeResult], name: &str) -> bool {
         "udp+arq" => Some("udp"),
         "ws-h2" => Some("ws"),
         "wss" => Some("wss"),
+        "gost" => Some("gost"),
+        "gost-tls" => Some("gost"),
         "tcp+camo" => Some("tcp+camo"),
         "ktunnel" => Some("ktunnel"),
         _ => None,
@@ -498,6 +500,7 @@ impl PairMatrixReport {
             matches!(
                 n,
                 "zalzal" | "sangar" | "shabnam" | "sarab" | "sbsx+morph" | "sbsx" | "wss" | "fnt" | "ktunnel"
+                | "gost"
             )
         };
         let best_harsh = results
@@ -510,7 +513,7 @@ impl PairMatrixReport {
         let is_wartime_carrier = |n: &str| {
             matches!(
                 n,
-                "badsaba" | "shabnam" | "sangar" | "sarab" | "wss" | "ssh" | "sbsx+morph" | "zalzal"
+                "badsaba" | "shabnam" | "sangar" | "sarab" | "wss" | "ssh" | "sbsx+morph" | "zalzal" | "gost"
             )
         };
 
@@ -1535,6 +1538,69 @@ async fn probe_spoof(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     probe_tcp_variant(addr, token, "spoof", "spoof", "HARSH", true, "TCP echo reachable; external spoof/WireGuard relay required for full carrier").await
 }
 
+
+async fn probe_gost(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
+    let name = "gost";
+    let family = transport_family(name);
+    let mut rtts = Vec::new();
+    let mut ok = 0usize;
+    let mut err_note = String::new();
+    let relay = std::env::var("PEYVAND_GOST_TEST_RELAY").ok()
+        .or_else(|| std::env::var("PEYVAND_GOST_RELAY_ADDRS").ok().and_then(|v| v.split(|c| c == ',' || c == ' ').find(|s| !s.is_empty()).map(|s| s.to_string())))
+        .unwrap_or_default();
+    if relay.is_empty() {
+        return blocked_result(name, name, "HARSH", true,
+            "no Gost relay configured for Connection Test; set PEYVAND_GOST_TEST_RELAY=gost://RELAY or PEYVAND_GOST_RELAY_ADDRS".into());
+    }
+    let target = std::env::var("PEYVAND_GOST_TEST_TARGET").unwrap_or_else(|_| addr.to_string());
+    let uri = if relay.contains("://") {
+        let sep = if relay.contains('?') { '&' } else { '?' };
+        format!("{relay}{sep}target={target}")
+    } else {
+        format!("gost://{relay}?target={target}")
+    };
+    let secret = token.to_vec();
+    let mut stream = match timeout(Duration::from_secs(8), crate::gost_transport::connect_gost(&uri, &secret, Duration::from_secs(5))).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return blocked_result(name, name, "HARSH", true, format!("gost connect: {e}")),
+        Err(_) => return blocked_result(name, name, "HARSH", true, "gost connect timeout".into()),
+    };
+    for _ in 0..3 {
+        let t0 = Instant::now();
+        let nonce = rand_bytes::<16>();
+        let tag = mac16(&token, b"tcp", &nonce);
+        let mut req = Vec::with_capacity(36);
+        req.extend_from_slice(b"KTCP");
+        req.extend_from_slice(&nonce);
+        req.extend_from_slice(&tag);
+        if timeout(TCP_TIMEOUT, stream.write_all(&req)).await.is_err() { err_note="write blocked".into(); break; }
+        let mut rep = [0u8; 20];
+        match timeout(TCP_TIMEOUT, stream.read_exact(&mut rep)).await {
+            Ok(Ok(_n)) if &rep[0..4] == b"KTOK" && ct_eq(&rep[4..20], &mac16(&token, b"tcp-ok", &nonce)) => { rtts.push(t0.elapsed().as_secs_f64() * 1000.0); ok += 1; }
+            _ => { err_note = "no authenticated echo through Gost relay".into(); break; }
+        }
+    }
+    let loss = 100.0 * (1.0 - ok as f64 / 3.0);
+    let (rtt, jit) = rtt_stats(&rtts);
+    let (score, verdict) = compute_proto_score(ok > 0, loss, rtt, jit, 0.0, 4.0);
+    ProtoProbeResult {
+        name: name.into(),
+        family,
+        tier: "HARSH",
+        dialable: true,
+        reachable: ok > 0,
+        sent: 3,
+        received: ok,
+        loss_pct: loss,
+        rtt_ms: rtt,
+        jitter_ms: jit,
+        throughput_mbps: 0.0,
+        score,
+        verdict,
+        note: if ok > 0 { "Gost relay + target authenticated echo OK".into() } else if err_note.is_empty() { "Gost relay/target blocked".into() } else { err_note },
+    }
+}
+
 async fn probe_tcp_raw(addr: SocketAddr, token: [u8; 16]) -> ProtoProbeResult {
     let mut rtts = Vec::new();
     let mut mbps = 0.0;
@@ -2165,7 +2231,7 @@ pub async fn run_pair_client_with_opts(
     };
     let speed = opts.mode != PairTestMode::Quick;
     let wartime_only = opts.mode == PairTestMode::Wartime;
-    let total_plan = if wartime_only { 11 } else { 23 };
+    let total_plan = if wartime_only { 13 } else { 26 };
     let mut step = 0usize;
     let mut results = Vec::with_capacity(total_plan);
     let mut push_res = |r: ProtoProbeResult| {
@@ -2186,6 +2252,7 @@ pub async fn run_pair_client_with_opts(
         push_res(probe_ktunnel_mux(tcp_addr, tok).await);
     }
     push_res(probe_sangar(tcp_addr, tok).await);
+    push_res(probe_gost(tcp_addr, tok).await);
     push_res(probe_sadaf().await);
     push_res(probe_nafas().await);
     push_res(probe_tufan().await);
@@ -2619,6 +2686,7 @@ fn auto_probe_tier(carrier: &str) -> &'static str {
         // Novel anti-DPI methods (v0.42)
         "sadaf" | "nafas" | "tufan" => "HARSH",
         "peygham" => "WARTIME", // ultra-stealth CDN/DoH fragmented-H2 fallback
+        "gost" => "HARSH",
         _ if carrier.starts_with("peyvand-gost-relay-") => "HARSH",
         _ if carrier.starts_with("frp-") => "HARSH",
         _ => "DAILY",
@@ -2631,6 +2699,7 @@ fn auto_probe_bonus(carrier: &str) -> f64 {
         "nafas" => 5.0,
         "tufan" => 5.4,
         "peygham" => 5.0,
+        "gost" => 4.0,
         _ if carrier.starts_with("peyvand-gost-relay-") => 3.8,
         _ if carrier.starts_with("frp-") => 3.5,
         "zalzal" => 5.8,
@@ -3260,6 +3329,9 @@ mod tests {
         for r in &report.results {
             if r.name == "ssh" {
                 continue; // sshd may not run on port 22 in CI containers
+            }
+            if r.name == "gost" && crate::gost_transport::find_binary_for_test().is_none() {
+                continue; // peyvand-gost binary/relay may not be installed in CI containers
             }
             if !r.dialable {
                 continue;

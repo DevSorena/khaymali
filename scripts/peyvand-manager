@@ -3,7 +3,7 @@
 # v0.16.0: one-command join, automatic key exchange, clock-skew guard (ktime),
 #          de-duplicated keys, case-insensitive input, multi-bridge, larger initial pool.
 set -uo pipefail
-VERSION_MGR="0.44.0"
+VERSION_MGR="0.45.0"
 REPO="${PEYVAND_REPO:-DevSorena/peyvand}"
 TG_CHAN="${PEYVAND_TG_CHAN:-https://t.me/nullroutedev}"
 BIN="${PEYVAND_BINPATH:-${PEYVAND_BIN:-/usr/local/bin/peyvand}}"
@@ -143,8 +143,13 @@ write_unit(){ (
   set -f; set -a; . "$ETC/$role.conf"; set +a
   mp=$(metrics_port "$role"); [ -n "${METRICS:-}" ] && mp=${METRICS##*:}
   case $role in
+    exit)  [ -n "${LISTEN:-}" ] || { err "$role.conf missing LISTEN"; return 1; } ;;
+    entry) [ -n "${EXIT_PUB:-}" ] || { err "$role.conf missing EXIT_PUB"; return 1; } ;;
+    bridge) [ -n "${ENTRY:-}" ] && [ -n "${ENTRY_PUB:-}" ] || { err "$role.conf missing ENTRY/ENTRY_PUB"; return 1; } ;;
+  esac
+  case $role in
     exit)
-      args="exit --listen ${LISTEN}"
+      args="exit --listen ${LISTEN:-0.0.0.0:443}"
       [ -n "${SBSX_LISTEN:-}" ] && args+=" --sbsx-listen ${SBSX_LISTEN}"
       [ -n "${ZALZAL_LISTEN:-}" ] && args+=" --zalzal-listen ${ZALZAL_LISTEN}"
       [ -n "${SHABNAM_LISTEN:-}" ] && args+=" --shabnam-listen ${SHABNAM_LISTEN}"
@@ -170,7 +175,7 @@ write_unit(){ (
       [ -n "${REVERSE_ENTRY:-}" ] && { args+=" --reverse-entry ${REVERSE_ENTRY}"; [ -n "${REVERSE_POOL:-}" ] && args+=" --reverse-pool ${REVERSE_POOL}"; }
       [ -n "${TUN_IF:-}" ] && { args+=" --tun ${TUN_IF}"; [ -n "${TUN_CIDR:-}" ] && args+=" --tun-cidr ${TUN_CIDR}"; } ;;
     entry)
-      args="entry --exit-pub ${EXIT_PUB} --socks ${SOCKS} --pool ${POOL:-$POOL_DEFAULT} --pool-max ${POOL_MAX:-128}"
+      args="entry --exit-pub ${EXIT_PUB:-} --socks ${SOCKS:-127.0.0.1:1080} --pool ${POOL:-$POOL_DEFAULT} --pool-max ${POOL_MAX:-128}"
       args+=" --max-age ${MAX_AGE:-120} --mux-carriers ${MUX_CARRIERS:-4}"
       [ "$(lc "${MUX:-on}")" = off ] && args+=" --no-mux"
       [ "$(lc "${SESSION_RESUME:-on}")" = off ] && args+=" --no-session-resume"
@@ -179,7 +184,7 @@ write_unit(){ (
       [ -n "${LISTEN_EXIT:-}" ] && args+=" --listen-exit ${LISTEN_EXIT}"
       [ -n "${TUN_IF:-}" ] && args+=" --tun ${TUN_IF}"
       if [ "$(lc "${MODE:-direct}")" = bridge ]; then
-        args+=" --bridge-listen ${BRIDGE_LISTEN}"
+        args+=" --bridge-listen ${BRIDGE_LISTEN:-0.0.0.0:4443}"
         for k in $(list_dedup "${ALLOW_BRIDGE:-}"); do args+=" --allow-bridge $k"; done
       else
         for x in ${EXIT:-${EXITS:-}}; do args+=" --exit ${x//,/ --exit }"; done
@@ -208,13 +213,13 @@ write_unit(){ (
         args+=" --dial-mode ${DIAL_MODE} --dial-gre-addr ${DIAL_GRE_ADDR} --dial-public-addr ${DIAL_PUBLIC_ADDR}"
       fi ;;
     bridge)
-      args="bridge --entry ${ENTRY} --entry-pub ${ENTRY_PUB} --pool ${POOL:-$POOL_DEFAULT}"
+      args="bridge --entry ${ENTRY:-} --entry-pub ${ENTRY_PUB:-} --pool ${POOL:-$POOL_DEFAULT}"
       if [ -n "${CAMO:-}" ]; then
         args+=" --camo-secret ${CAMO} --camo-sni ${SNI:-www.microsoft.com}"
         [ -n "${CAMO_PAD:-}" ] && args+=" --camo-pad ${CAMO_PAD}"
       fi
       [ "$(lc "${ADAPT:-on}")" = off ] && args+=" --no-adapt"
-      for x in ${EXIT//,/ }; do args+=" --exit $x"; done ;;
+      for x in ${EXIT:-}; do args+=" --exit $x"; done ;;
   esac
   args+=" --metrics 127.0.0.1:$mp --control /run/peyvand/$role.sock --adapt-state ${ADAPT_STATE:-/var/lib/peyvand-$role/adapt.state}"
   mkdir -p "$UNIT" /var/lib/peyvand
@@ -303,7 +308,7 @@ setup_exit(){
   mkdir -p "$ETC" /var/lib/peyvand; chmod 700 "$ETC"
   local port sbsx_port zal_p="" shb_p="" sar_p="" udp_p="" sgr_p="" wss_p="" ws_p="" kt_p="" bs_p="" bs_z=""
   local sadaf_p="" nafas_p="" tufan_p="" peygham_p=""
-  local fnt_p="" spoof_p=""
+  local fnt_p="" spoof_p="" gost_p="" gost_token=""
   local fb ip priv pub camo epriv epub bpriv bpub full_mc opt_kern
   port=$(ask "Listen main TCP+Camo port" 443)
   sbsx_port=$(ask "SBS-X radio/stealth UDP port (same port recommended, empty=off)" "$port")
@@ -312,7 +317,7 @@ setup_exit(){
     zal_p="4444"; shb_p="4445"; sar_p="4446"; udp_p="4447"
     sgr_p="8443"; wss_p="2053"; ws_p="2052"; kt_p="2083"
     sadaf_p="2084"; nafas_p="2085"; tufan_p="2086"; peygham_p="2087"
-    fnt_p="2088"; spoof_p="2089"
+    fnt_p="2088"; spoof_p="2089"; gost_p="2443"
     bs_z=$(ask "Optional BADSABA DNS wartime zone delegated to this server (blank=skip)" "")
     [ -n "$bs_z" ] && bs_p=$(ask "BADSABA DNS UDP listen port" "53")
   fi
@@ -343,6 +348,10 @@ setup_exit(){
   conf_set exit ZALZAL_CLOAK "on"; conf_set exit NLP_MODE "active"; conf_set exit PATH_INTEL "active"
   conf_set exit PUBLIC_IP "$ip"; conf_set exit PUB "$pub"; conf_set exit ALLOW "$epub $bpub"
   local extra=""
+  if [ -n "$gost_p" ]; then
+    gost_token=$("$BIN" secret | tail -1); gost_token="${gost_token:-peyvand-relay-token}"
+    conf_set exit GOST_TOKEN "$gost_token"
+  fi
   [ -n "$sbsx_port" ] && extra+="&sbsx=$sbsx_port"
   [ -n "$zal_p" ] && extra+="&zal=$zal_p"
   [ -n "$shb_p" ] && extra+="&shb=$shb_p"
@@ -355,6 +364,8 @@ setup_exit(){
   [ -n "$peygham_p" ] && extra+="&peygham=$peygham_p"
   [ -n "$fnt_p" ] && extra+="&fnt=$fnt_p"
   [ -n "$spoof_p" ] && extra+="&spoof=$spoof_p"
+  [ -n "$gost_p" ] && extra+="&gost=$gost_p"
+  [ -n "$gost_p" ] && extra+="&gost_token=$gost_token"
   [ -n "$wss_p" ] && extra+="&wss=$wss_p"
   [ -n "$ws_p" ] && extra+="&ws=$ws_p"
   [ -n "$kt_p" ] && extra+="&kt=$kt_p"
@@ -376,7 +387,15 @@ setup_exit(){
   [ -n "$kt_p" ] && open_port "$kt_p/tcp"
   [ -n "$fnt_p" ] && open_port "$fnt_p/udp"
   [ -n "$spoof_p" ] && open_port "$spoof_p/tcp"
+  [ -n "$gost_p" ] && open_port "$gost_p/tcp"
   [ -n "$bs_p" ] && open_port "$bs_p/udp"
+  if [ -n "$gost_p" ]; then
+    if command -v peyvand-gost >/dev/null 2>&1; then
+      "$BIN" peyvand-gost-relay peyvand-gost-relay-tls --listen "0.0.0.0:$gost_p" --username peyvand --password "$gost_token" --apply || warn "Gost relay render/apply failed; native tunnels unaffected"
+    else
+      warn "Gost relay listener prepared in join code, but peyvand-gost binary is not installed; run scripts/peyvand-gost-install.sh install or use Gost + Peyvand-Gost Relay"
+    fi
+  fi
   opt_kern=$(lc "$(ask "Apply kernel BBR/FQ optimization now? [y/n]" "y")")
   [ "$opt_kern" = y ] && tune
   ensure_clock
@@ -413,7 +432,7 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   local code="${1:-}" mode="${2:-}" priv pub ep host main_p pk sni sec
   local sbsx_p zal_p shb_p sar_p udp_p sgr_p wss_p ws_p kt_p bs_z bs_p tg_spec opt_kern
   local sadaf_p nafas_p tufan_p peygham_p
-  local fnt_p spoof_p
+  local fnt_p spoof_p gost_p gost_token
   [ -z "$code" ] && code=$(ask "Paste Exit join code")
   join_check "$code" || return 1
   ep=$(qparam "$code" ep); pk=$(qparam "$code" pk); sni=$(qparam "$code" sni); sec=$(qparam "$code" sec)
@@ -423,6 +442,8 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
   sadaf_p=$(qparam "$code" sadaf); nafas_p=$(qparam "$code" nafas)
   tufan_p=$(qparam "$code" tufan); peygham_p=$(qparam "$code" peygham)
   fnt_p=$(qparam "$code" fnt); spoof_p=$(qparam "$code" spoof)
+  gost_p=$(qparam "$code" gost); gost_token=$(qparam "$code" gost_token)
+  [ -n "$gost_token" ] && { conf_set entry GOST_TOKEN "$gost_token"; env_set "$(envf entry)" PEYVAND_GOST_TOKEN "$gost_token"; }
   bs_z=$(qparam "$code" bz); bs_p=$(qparam "$code" bp)
   host="${ep%:*}"; main_p="${ep##*:}"
   valid_key "$pk" || { err "join code has no valid exit key"; return 1; }
@@ -446,6 +467,7 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
     [ -n "$peygham_p" ] && cand_args+=(--candidate "peygham://$host:$peygham_p")
     [ -n "$fnt_p" ] && cand_args+=(--candidate "fnt://$host:$fnt_p")
     [ -n "$spoof_p" ] && cand_args+=(--candidate "spoof://$host:$spoof_p")
+    [ -n "$gost_p" ] && cand_args+=(--candidate "gost://$host:$gost_p?target=$host:$main_p")
 
     # Optional Peyvand-Gost relay + advanced FRP relays already deployed on the remote host:
     # PEYVAND_GOST_RELAY_ADDRS="peyvand-gost-relay-tls://HOST:443 peyvand-gost-relay-quic://HOST:443 ..."
@@ -554,10 +576,11 @@ setup_entry(){ # $1 = join code (optional), $2 = mode (optional)
 # ---------- Full Live Optimization & Re-Probe on Existing Entry Server ----------
 auto_optimize_entry(){
   has_role entry || { warn "Entry role not configured yet. Run Setup Wizard -> Auto-Setup Entry first."; return 1; }
-  local key_hex pk sec sni cur_exit host bsz bst
+  local key_hex pk sec sni cur_exit host bsz bst gost_token
   key_hex=$(grep -E '^PEYVAND_KEY=' "$ETC/entry.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)
   pk=$(conf_get entry EXIT_PUB); sec=$(conf_get entry CAMO); sni=$(conf_get entry SNI)
-  cur_exit=$(conf_get entry EXIT); bsz=$(conf_get entry BADSABA_ZONE); bst=$(conf_get entry BADSABA_TARGET)
+  cur_exit=$(conf_get entry EXIT); bsz=$(conf_get entry BADSABA_ZONE); bst=$(conf_get entry BADSABA_TARGET); gost_token=$(conf_get entry GOST_TOKEN)
+  [ -n "$gost_token" ] && env_set "$(envf entry)" PEYVAND_GOST_TOKEN "$gost_token"
   [ -n "$key_hex" ] && [ -n "$pk" ] || { err "missing Entry key or EXIT_PUB"; return 1; }
   host=$(strip_uri_host "${cur_exit%%,*}")
   local main_p; main_p=$(strip_uri_port "${cur_exit%%,*}")
@@ -579,6 +602,7 @@ auto_optimize_entry(){
     "nafas://$host:2085" \
     "tufan://$host:2086" \
     "peygham://$host:2087" \
+    "gost://$host:2443?target=$host:$main_p" \
     "wss://$host:2053" \
     "ws://$host:2052" \
     "ktunnel://$host:2083" \
@@ -704,12 +728,21 @@ manage_keys(){
   conf_set "$r" "$var" "$(list_dedup "$(conf_get "$r" "$var")")"   # cleans old duplicates
   echo "Allowed keys for $r:"; local i=1 k; for k in $(conf_get "$r" "$var"); do echo "  $i) $k"; i=$((i+1)); done
   echo "  a) add   d) delete   s) show my key / join code   n) new bridge code   b) back"
-  case $(lc "$(ask "Choice" b)") in
+  local action; action=$(lc "$(ask "Choice" b)")
+  case "$action" in
     a) k=$(lc "$(ask "Public key (64 hex)")"); valid_key "$k" || { err "invalid key"; return; }
        grep -qw "$k" <<<"$(conf_get "$r" "$var")" && { warn "key already allowed"; return; }
        conf_set "$r" "$var" "$(list_add "$(conf_get "$r" "$var")" "$k")"; apply_role "$r" ;;
-    d) local n; n=$(ask "Number"); [[ "$n" =~ ^[0-9]+$ ]] || return
+    d|del|delete) local n; n=$(ask "Number"); [[ "$n" =~ ^[0-9]+$ ]] || return
        conf_set "$r" "$var" "$(conf_get "$r" "$var" | tr ' ' '\n' | sed '/^$/d' | sed "${n}d" | xargs)"; apply_role "$r" ;;
+    [1-9]*)
+       local picked; picked=$(conf_get "$r" "$var" | tr ' ' '\n' | sed '/^$/d' | sed -n "${action}p")
+       [ -n "$picked" ] || { warn "no key $action"; return; }
+       if ask "Remove key $action ($picked)? [y/n]" n | grep -qiE '^(y|yes)$'; then
+         conf_set "$r" "$var" "$(conf_get "$r" "$var" | tr ' ' '\n' | sed '/^$/d' | sed "${action}d" | xargs)"; apply_role "$r"
+       else
+         echo "  key: $picked"
+       fi ;;
     s) echo "public: $(conf_get "$r" PUB)"; [ "$r" = exit ] && show_join ;;
     n) [ "$r" = entry ] || { warn "only on the Entry (bridge mode)"; return; }
        local bpriv bpub; read -r bpriv bpub < <(keypair)
@@ -1367,6 +1400,7 @@ conntest_apply_best(){
       peygham)                    echo "peygham://$h:2087" ;;
       fnt)                        echo "fnt://$h:2088" ;;
       spoof)                      echo "spoof://$h:2089" ;;
+      gost)                       echo "gost://$h:2443?target=$h:$pt" ;;
       ktunnel)                    echo "ktunnel://$h:2083" ;;
       udp)                        echo "udp://$h:4447" ;;
       wss)                        echo "wss://$h:2053" ;;
@@ -1491,7 +1525,7 @@ menu_manage(){ while true; do header "Service, Keys & Ports"
   section "CONFIGURATION"
   item 7 "Keys / Join Code"    "allowed keys, add/delete, new bridge"
   item 8 "Port Forwards"       "443 | 2053/udp | 8080=80 | ranges"
-  item 9 "Edit Config"         "open editor with auto-rollback"
+  item 9 "Edit Config"         "in-menu config key editor"
   item 0 "Back"                ""
   footer
   case $(choice "[0-9]") in
@@ -1813,11 +1847,12 @@ menu_optimize(){ while true; do header "Optimize, Backup & Update"
   item 7 "Disk Cleanup"           "vacuum logs, keep 5 newest backups"
   item 8 "Update Peyvand"        "latest GitHub release + re-apply"
   item 9 "Uninstall"              "remove services (backup kept)"
+  item 10 "Clock Status"           "show current skew / time source"
   item 0 "Back"                   ""
   footer
-  case $(choice "[0-9]") in
+  case $(choice "[0-10]") in
     1) tune;; 2) tune_revert;; 3) fix_clock;; 4) timers;;
-    5) backup;; 6) restore;; 7) cleanup;; 8) update;; 9) uninstall;;
+    5) backup;; 6) restore;; 7) cleanup;; 8) update;; 9) uninstall;; 10) clock_report;;
     0|b|"") return;; *) warn "unknown choice";;
   esac; pause; done; }
 
@@ -2121,7 +2156,30 @@ menu_tunnel_suite(){ while true; do header "Peyvand Tunneling Suite"
        else warn "all IPs must be valid IPv4"; fi;;
     5) "$BIN" ops doctor; read -rp "  Apply BBR/FQ kernel tuning now? [y/N]: " yn
        [ "$(lc "$yn")" = y ] && "$BIN" ops tune --apply;;
-    6) "$BIN" carrier pair;;
+    6) local cw; read -rp "  [pair|wrap|mtu]: " cw; cw=${cw:-pair}
+       case "$cw" in
+         pair) "$BIN" carrier pair || true ;;
+         wrap)
+           local kind iface li pi lv rv rem port sni
+           read -rp "  wrap kind [direct|wss|6to4|4in6]: " kind; kind=${kind:-direct}
+           read -rp "  iface [gre-tunnel]: " iface; iface=${iface:-gre-tunnel}
+           read -rp "  local inner IP: " li; read -rp "  peer inner IP: " pi
+           case "$kind" in
+             direct|6to4) read -rp "  local IPv4: " lv; read -rp "  remote IPv4: " rv
+               "$BIN" carrier wrap "$kind" --iface "$iface" --local-inner "${li:-10.99.1.1}" --peer-inner "${pi:-10.99.1.2}" --local-v4 "${lv:-}" --remote-v4 "${rv:-}" || true ;;
+             4in6) read -rp "  local IPv6: " lv; read -rp "  remote IPv6: " rv
+               "$BIN" carrier wrap "$kind" --iface "$iface" --local-inner "${li:-10.99.1.1}" --peer-inner "${pi:-10.99.1.2}" --local-v6 "${lv:-}" --remote-v6 "${rv:-}" || true ;;
+             wss) read -rp "  WSS remote host: " rem; read -rp "  port [8443]: " port; read -rp "  SNI [www.cloudflare.com]: " sni
+               "$BIN" carrier wrap wss --iface "$iface" --local-inner "${li:-10.99.1.1}" --peer-inner "${pi:-10.99.1.2}" --remote "${rem:-}" --port "${port:-8443}" --sni "${sni:-www.cloudflare.com}" || true ;;
+             *) warn "unknown wrap kind" ;;
+           esac ;;
+         mtu)
+           local ma mv; read -rp "  mtu action [show|set|step-down]: " ma; ma=${ma:-show}
+           if [ "$ma" = set ]; then read -rp "  MTU 1280-1420: " mv; "$BIN" carrier mtu set "${mv:-1380}" || true
+           elif [ "$ma" = step-down ]; then "$BIN" carrier mtu step-down || true
+           else "$BIN" carrier mtu || true; fi ;;
+         *) warn "pair|wrap|mtu required" ;;
+       esac ;;
     7) "$BIN" spoof status || true;;
     8) read -rp "  Paste hsh1_/bh1_/gh1_ bundle (empty to skip): " b
        [ -n "$b" ] && "$BIN" setup from-bundle "$b" --plan;;
@@ -2140,7 +2198,7 @@ menu_tunnel_suite(){ while true; do header "Peyvand Tunneling Suite"
 PV_TRANSPORTS=(
   tcp tcp+camo udp ktunnel ws wss ssh spoof zalzal shabnam sarab badsaba sangar
   sadaf nafas tufan peygham sbsx sbsx+morph fnt auto
-  peyvand-gost-relay-tls peyvand-gost-relay-wss peyvand-gost-relay-quic peyvand-gost-relay-grpc
+  gost peyvand-gost-relay-tls peyvand-gost-relay-wss peyvand-gost-relay-quic peyvand-gost-relay-grpc
   peyvand-gost-relay-h2 peyvand-gost-relay-kcp peyvand-gost-relay-obfs
   frp-quic frp-wss-cdn frp-kcp-turbo frp-tcpmux-sni frp-xtcp frp-sudp frp-stealth-tls
   masque media phantom ghost siphon chrono
@@ -2202,7 +2260,7 @@ menu_role_config(){
       echo "  (no keys set)"
     fi
     echo
-    echo "  s) set key   u) unset key   e) runtime env   a) apply/restart   p) show raw safe keys   b) back"
+    echo "  s) set key   u) unset key   e) runtime env   a) apply/restart   p) validate config   N) edit listed key   b) back"
     case $(choice) in
       s|set)
         key=$(ask "Key (A-Z, _; e.g. EXIT, SOCKS, AUTOPILOT_DOWN)" ""); key=$(lc "$key"); key=$(tr '[:lower:]' '[:upper:]' <<<"$key")
@@ -2214,6 +2272,12 @@ menu_role_config(){
       a|apply|restart) apply_role "$r" ;;
       p) conf_valid "$f" && ok "config syntax valid" || warn "config syntax invalid" ;;
       b|back|0|q) return 0 ;;
+      [1-9]*)
+        key=$(sed -n "${choice}p" <<<"$keys")
+        if [ -z "$key" ]; then warn "no key $choice"; else
+          val=$(ask "Value for $key" "$(conf_get "$r" "$key")")
+          conf_set "$r" "$key" "$val" && ok "set $r.$key"
+        fi ;;
       "") continue ;;
       *) warn "unknown choice" ;;
     esac; pause
@@ -2221,14 +2285,9 @@ menu_role_config(){
 }
 
 menu_runtime_env(){
-  local r="${1:-}" key val ef known
+  local r="${1:-}" key val ef known action
   [ -n "$r" ] || r=$(role_pick) || return 1
   ef=$(envf "$r")
-  header "Runtime Environment: $r"
-  echo "  EnvironmentFile: $ef"
-  echo "  Currently set:"
-  if [ -s "$ef" ]; then sed -E 's/(KEY|SECRET|TOKEN|PASSWORD|PASS)="[^"]*"/\1="********"/' "$ef" | sed 's/^/    /'; else echo "    (none)"; fi
-  echo
   known='PEYVAND_KEY PEYVAND_NLP_MODE PEYVAND_SBSX_PROFILE PEYVAND_SBSX_POLICY PEYVAND_SBSX_CLOAK
 PEYVAND_SBSX_JUNK PEYVAND_MORPH PEYVAND_MORPH_EPOCH_SECS PEYVAND_PADDING PEYVAND_CHAFF_INTERVAL_MS
 PEYVAND_STEALTH_IDLE PEYVAND_STEALTH_IDLE_TIMEOUT_SECS PEYVAND_PREDICTIVE_RECONNECT PEYVAND_PREDICT_STATE
@@ -2244,13 +2303,31 @@ PEYVAND_AUTOPILOT_BROWNOUT PEYVAND_AUTOPILOT_ROTATE PEYVAND_AUTOPILOT_SPARE PEYV
 PEYVAND_AUTO_VANGUARD PEYVAND_BADSABA_ZONE PEYVAND_BADSABA_TARGET PEYVAND_ALERT_TELEGRAM PEYVAND_ALERT_WEBHOOK
 PEYVAND_ALERT_PROXY PEYVAND_CENSOR_ALERT_COOLDOWN_SECS PEYVAND_AUTO_PROBE_GOODPUT_TARGET PEYVAND_AUTO_PROBE_GOODPUT_HOST
 PEYVAND_AUTO_PROBE_GOODPUT_PORT PEYVAND_AUTO_PROBE_GOODPUT_PATH PEYVAND_CAMO_SECRET'
-  echo "  Known Peyvand knobs (set any PEYVAND_* / transport knob; blank value clears nothing, use u to unset):"
-  tr ' ' '\n' <<<"$known" | sort -u | sed 's/^/    /' | head -80
-  echo
-  key=$(ask "Variable name (PEYVAND_* or transport knob)" ""); key=$(tr '[:lower:]' '[:upper:]' <<<"$(trim "$key")")
-  [ -n "$key" ] || return 0
-  val=$(ask "Value" ""); env_set "$ef" "$key" "$val" && ok "set runtime env $key"
-  if ask "Restart service to apply? [y/n]" y | grep -qiE '^(y|yes)$'; then apply_role "$r"; fi; }
+  while true; do
+    header "Runtime Environment: $r"
+    echo "  EnvironmentFile: $ef"
+    echo "  Currently set:"
+    if [ -s "$ef" ]; then sed -E 's/(KEY|SECRET|TOKEN|PASSWORD|PASS)="[^"]*"/\1="********"/' "$ef" | sed 's/^/    /'; else echo "    (none)"; fi
+    echo
+    echo "  Known knobs: $(tr '\n' ' ' <<<"$known" | tr -s ' ' | cut -c1-120)..."
+    echo "  s) set   u) unset   a) apply/restart   b) back"
+    action=$(lc "$(ask "Action" s)")
+    case "$action" in
+      s|set)
+        key=$(ask "Variable name (PEYVAND_* or transport knob)" ""); key=$(tr '[:lower:]' '[:upper:]' <<<"$(trim "$key")")
+        [ -n "$key" ] || continue
+        val=$(ask "Value" ""); env_set "$ef" "$key" "$val" && ok "set runtime env $key" ;;
+      u|unset)
+        key=$(ask "Variable name to unset" ""); key=$(tr '[:lower:]' '[:upper:]' <<<"$(trim "$key")")
+        [ -n "$key" ] || continue
+        env_unset "$ef" "$key" && ok "unset runtime env $key" ;;
+      a|apply|restart) apply_role "$r" ;;
+      b|back|0|q) return 0 ;;
+      "") continue ;;
+      *) warn "unknown choice" ;;
+    esac; pause
+  done
+}
 
 menu_choose_tunnel(){
   local schemes=("${PV_TRANSPORTS[@]}") i pick scheme="" host port uri zone query target
@@ -2267,14 +2344,16 @@ menu_choose_tunnel(){
     scheme=$(lc "$pick")
   fi
   if [ -n "${uri:-}" ]; then :; else
-    case "$scheme" in
-      tcp+camo-sni) scheme=tcp+camo ;;
-    esac
     host=$(ask "Remote host / address (or blank if scheme needs custom syntax)" "$(strip_uri_host "$(conf_get entry EXIT 2>/dev/null || echo 127.0.0.1)")"); host="${host:-127.0.0.1}"
     port=$(ask "Remote port" "443"); [[ "$port" =~ ^[0-9]+$ ]] || port=443
     case "$scheme" in
       tcp) uri="$host:$port" ;;
       tcp+camo) uri="$host:$port" ;;
+      gost)
+        target=$(ask "Final target HOST:PORT relayed by Gost" "$host:443"); target="${target:-$host:443}"
+        uri="gost://$host:$port?target=$target"
+        local gtok; gtok=$(ask "Gost relay token (blank=use existing)" "$(conf_get entry GOST_TOKEN 2>/dev/null || true)")
+        [ -n "$gtok" ] && { conf_set entry GOST_TOKEN "$gtok"; env_set "$(envf entry)" PEYVAND_GOST_TOKEN "$gtok"; } ;;
       badsaba)
         zone=$(ask "DNS zone delegated to Exit" "t.example.com"); target="${host}:${port}"; uri="badsaba://$target/$zone" ;;
       shabnam)
@@ -2340,10 +2419,12 @@ menu_candidate_pool(){
       rebuilt[$((idx-1))]="$base${policy:+;$policy}"
       cur=""; for x in "${rebuilt[@]:-}"; do [ -n "$x" ] && cur="${cur:+$cur,}$x"; done; conf_set entry EXIT "$cur";;
     pool-mode)
-      mode=$(lc "$(ask "Pool mode [failover|balance|sticky|latency|least]" "$(conf_get entry POOL_MODE || echo failover)")")
+      local pm; pm=$(conf_get entry POOL_MODE); pm=${pm:-failover}
+      mode=$(lc "$(ask "Pool mode [failover|balance|sticky|latency|least]" "$pm")")
       case "$mode" in failover|balance|sticky|latency|least) conf_set entry POOL_MODE "$mode";; *) warn invalid; return 1;; esac;;
     failback)
-      mode=$(lc "$(ask "Failback [auto|manual]" "$(conf_get entry FAILBACK || echo auto)")"); [ "$mode" = manual ] || mode=auto; conf_set entry FAILBACK "$mode";;
+      local fb; fb=$(conf_get entry FAILBACK); fb=${fb:-auto}
+      mode=$(lc "$(ask "Failback [auto|manual]" "$fb")"); [ "$mode" = manual ] || mode=auto; conf_set entry FAILBACK "$mode";;
     *) warn unknown; return 1 ;;
   esac
   if [ "$pick" != show ]; then apply_role entry; fi
@@ -2370,6 +2451,36 @@ menu_autopilot_settings(){
   v=$(lc "$(ask "Stealth idle [off|on]" "$(conf_get entry STEALTH_IDLE || echo off)")"); [ "$v" = on ] && conf_set entry STEALTH_IDLE on || conf_set entry STEALTH_IDLE ""
   v=$(lc "$(ask "Predictive reconnect [off|on]" "$(conf_get entry PREDICT || echo on)")"); [ "$v" = on ] && conf_set entry PREDICT on || conf_set entry PREDICT ""
   apply_role entry
+}
+
+menu_gost(){
+  local listen relay target username password render_only r cur uri
+  header "Gost Tunnel (gost://) - Peyvand-Gost relay+tls"
+  echo "  gost://RELAY_HOST:RELAY_PORT?target=FINAL_HOST:FINAL_PORT[&sni=NAME]"
+  echo "  Server side renders Peyvand-Gost relay+tls on this server; client side appends a gost:// candidate."
+  echo
+  listen=$(ask "Relay listen address" "0.0.0.0:2443"); relay=$(ask "Client relay address HOST:PORT" "${listen/0.0.0.0/127.0.0.1}")
+  target=$(ask "Final target HOST:PORT" "127.0.0.1:443"); username=$(ask "Relay username" "peyvand")
+  password=$(ask "Relay token (blank=auto-generate)" ""); if [ -z "$password" ]; then password=$("$BIN" secret 2>/dev/null || printf ''); password="${password:-peyvand-relay-token}"; password="${password##*$'\n'}"; fi
+  render_only=$(lc "$(ask "Render only (do not install server)? [y/n]" y)")
+  if [ "$render_only" = y ] || [ "$render_only" = yes ]; then
+    "$BIN" peyvand-gost-relay peyvand-gost-relay-tls --listen "$listen" --username "$username" --password "$password" --render || return 1
+  else
+    "$BIN" peyvand-gost-relay peyvand-gost-relay-tls --listen "$listen" --username "$username" --password "$password" --apply || return 1
+    r=$(role_pick 2>/dev/null || true); [ -n "$r" ] && env_set "$(envf "$r")" PEYVAND_GOST_TOKEN "$password" || true
+    # relay server uses shared token; rendered client uses PEYVAND_GOST_TOKEN on Entry
+    if has_role entry; then env_set "$(envf entry)" PEYVAND_GOST_TOKEN "$password"; conf_set entry GOST_TOKEN "$password"; fi
+  fi
+  uri="gost://$relay?target=$target"
+  echo; echo "  Client URI: $uri"
+  echo "  Shared token: $password"
+  echo "  Entry runtime env: PEYVAND_GOST_TOKEN=$password"
+  if ask "Append gost:// candidate to Entry + restart? [y/n]" n | grep -qiE '^(y|yes)$'; then
+    has_role entry || { warn "Entry role required"; return 1; }
+    cur=$(conf_get entry EXIT); conf_set entry EXIT "${cur:+$cur,}$uri"
+    env_set "$(envf entry)" PEYVAND_GOST_TOKEN "$password"
+    apply_role entry
+  fi
 }
 
 menu_peyvand_gost_relay(){
@@ -2439,10 +2550,10 @@ menu_advanced(){ while true; do header "Complete Feature Console - no manual edi
   item 6  "Self-Healing Service"       "check, restart, verify, recover active role"
   item 7  "Smart Connection Tests"     "full matrix + auto-probe + auto-optimize + auto-setup"
   section "RELAY ENGINES & ADVANCED FEATURES"
-  item 8  "Peyvand-Gost Relay"         "7 transports, render/apply, relay, chaining, TCP+UDP"
-  item 9  "Advanced FRP + Backhaul"    "7 advanced + classic FRP, backhaul, GRE, bundles"
-  item 10 "Xray / SSH / Cluster / Mesh" "REALITY, VLESS, SSHFwd, LB, hub mesh, fleet"
-  item 11 "Carrier Swap & Discovery"   "swap, bundles, bootstrap, rescue, path test, revpath"
+  item 8  "Gost + Peyvand-Gost Relay"  "gost:// + 7 relays, render/apply, multi-hop, TCP+UDP"
+  item 9  "Advanced FRP + Backhaul"    "FRP renderer + full setup/bundles/GRE/backhaul suite"
+  item 10 "Xray / SSH / Cluster / Mesh" "full tunnel suite: Xray, SSHFwd, LB, hub mesh, fleet"
+  item 11 "Carrier Swap & Discovery"   "full tunnel suite: swap, bundles, rescue, revpath, path test"
   section "COMPLETE CONFIGURATION"
   item 12 "Role Configuration Editor"   "view/set/unset every key + runtime env + restart"
   item 13 "CLI Command Runner"         "every peyvand subcommand + flags, no shell needed"
@@ -2474,7 +2585,7 @@ menu_advanced(){ while true; do header "Complete Feature Console - no manual edi
          recover) systemctl reset-failed "$svc" 2>/dev/null || true; apply_role "$r" || true; "$BIN" health || true;;
        esac ;;
     7) menu_conntest ;;  # returns only after user exits; nested menu renders current state
-    8) menu_peyvand_gost_relay;;
+    8) menu_gost; menu_peyvand_gost_relay;;
     9) menu_advanced_frp; menu_tunnel_suite;;
     10) menu_tunnel_suite ;;  # Xray, SSH-Fwd, Cluster Mesh, LB + bundles
     11) menu_tunnel_suite;;
@@ -2540,7 +2651,7 @@ case "$(lc "${1:-menu}")" in
   status) status;; doctor) shift; doctor "$@";; logs) logs;;
   catalog) show_catalog;;
   censor|forensics) show_censor_live;;
-  fix-clock) fix_clock;; clock) clock_report;;
+  fix-clock) fix_clock;; clock) clock_report;; uninstall) uninstall;; forwards) forwards;;
   update) update;; update-manager) update_manager;; backup) backup;; restore) shift; restore "${1:-}";;
   tune) tune;; tune-revert) tune_revert;; tune-status) sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc;;
   suite|ts) menu_tunnel_suite;;

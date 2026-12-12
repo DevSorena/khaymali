@@ -330,6 +330,7 @@ pub fn needs_multi_transport(exits: &[String]) -> bool {
             || e.starts_with("nafas://")
             || e.starts_with("tufan://")
             || e.starts_with("peygham://")
+            || e.starts_with("gost://")
             || e.starts_with("peyvand-gost-relay-tls://")
             || e.starts_with("peyvand-gost-relay-wss://")
             || e.starts_with("peyvand-gost-relay-quic://")
@@ -367,6 +368,14 @@ pub fn requires_carrier_secret(exits: &[String]) -> bool {
             || e.starts_with("nafas://")
             || e.starts_with("tufan://")
             || e.starts_with("peygham://")
+            || e.starts_with("gost://")
+            || e.starts_with("peyvand-gost-relay-tls://")
+            || e.starts_with("peyvand-gost-relay-wss://")
+            || e.starts_with("peyvand-gost-relay-quic://")
+            || e.starts_with("peyvand-gost-relay-grpc://")
+            || e.starts_with("peyvand-gost-relay-h2://")
+            || e.starts_with("peyvand-gost-relay-kcp://")
+            || e.starts_with("peyvand-gost-relay-obfs://")
             || e.starts_with("fnt://")
             || e.starts_with("udp://")
             || e.starts_with("ktunnel://")
@@ -599,7 +608,10 @@ impl Transport for AutoTransport {
             if addr.starts_with("peygham://") {
                 return crate::peygham::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
             }
-            // `peyvand-gost-relay-*://` external Peyvand-Gost relay transports
+            // `gost://` first-class Peyvand-Gost relay shorthand + `peyvand-gost-relay-*://` relays
+            if addr.starts_with("gost://") {
+                return crate::gost_transport::connect_gost(addr, &self.udp_auth_key, self.connect_timeout).await;
+            }
             if crate::gost_transport::scheme_of(addr).is_some() {
                 return crate::gost_transport::connect(addr, &self.udp_auth_key, self.connect_timeout).await;
             }

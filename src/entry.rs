@@ -631,7 +631,7 @@ pub async fn run(cfg: EntryCfg) -> Result<()> {
     let direct_dialer: Option<Arc<DirectDialer>> = if !cfg.exits.is_empty() {
         let tx_impl: Arc<dyn Transport> = if has_multi_exit {
             if transport::requires_carrier_secret(&cfg.exits) && cfg.camo.is_none() {
-                bail!("sbsx://, udp://, ktunnel://, and wss:// exits require --camo-secret");
+                bail!("sbsx://, udp://, ktunnel://, wss://, fnt://, gost:// and peyvand-gost-relay-* exits require --camo-secret");
             }
             let udp_auth_key = cfg.camo.as_ref().map(|c| c.secret.clone()).unwrap_or_default();
             Arc::new(AutoTransport {

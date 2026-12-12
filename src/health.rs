@@ -65,6 +65,8 @@ struct St {
     down_until: Option<Instant>,
     half_open_probe_sent: bool,
     intel_score: Option<(f64, u64)>,
+    /// Last real successful link on this exit (monotonic time).
+    last_ok: Option<Instant>,
 }
 
 fn path_intel_active() -> bool {
@@ -133,6 +135,7 @@ pub struct Exits {
     inflight: Arc<Mutex<std::collections::HashMap<String, u32>>>,
     last_served: Mutex<Option<String>>,
     forced: Mutex<Option<String>>,
+    forced_at: Mutex<Option<Instant>>,
 }
 
 /// Counts one live link against an Exit; dropping it (link closed) releases the count.
@@ -175,6 +178,7 @@ impl Exits {
                 down_until: None,
                 half_open_probe_sent: false,
                 intel_score: None,
+                last_ok: None,
             })
             .collect();
         Arc::new(Exits {
@@ -191,12 +195,26 @@ impl Exits {
             inflight: Arc::new(Mutex::new(std::collections::HashMap::new())),
             last_served: Mutex::new(None),
             forced: Mutex::new(None),
+            forced_at: Mutex::new(None),
         })
     }
 
     /// Autopilot override: send every new link to `addr` (when selectable) until cleared.
     pub fn force(&self, addr: Option<String>) {
+        *self.forced_at.lock().unwrap_or_else(|e| e.into_inner()) = if addr.is_some() { Some(Instant::now()) } else { None };
         *self.forced.lock().unwrap_or_else(|e| e.into_inner()) = addr;
+    }
+
+    /// Fresh-link check used by Autopilot verify windows: a stale circuit-Closed state
+    /// must not count as a successful switch until a real link succeeds after the force.
+    pub fn fresh_up(&self, addr: &str) -> bool {
+        let forced_at = *self.forced_at.lock().unwrap_or_else(|e| e.into_inner());
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.exits.iter().any(|s| {
+            s.addr == addr
+                && s.circuit == CircuitState::Closed
+                && forced_at.map_or(true, |t| s.last_ok.is_some_and(|ok| ok >= t))
+        })
     }
 
     pub fn forced(&self) -> Option<String> {
@@ -522,6 +540,7 @@ impl Exits {
                 }
             }
             s.samples = s.samples.saturating_add(1);
+            s.last_ok = Some(Instant::now());
             let drift = sample - s.min_rtt_ms - CUSUM_SLACK_MS;
             s.cusum = (s.cusum + drift).clamp(0.0, 500.0);
             s.fails = 0;
@@ -735,6 +754,7 @@ mod tests {
             down_until: None,
             half_open_probe_sent: false,
             intel_score: Some((100.0, 10)),
+            last_ok: None,
         };
         assert!((Exits::apply_intel_tiebreaker(100.0, &s, false) - 100.0).abs() < 1e-6);
         assert!((Exits::apply_intel_tiebreaker(100.0, &s, true) - 80.0).abs() < 1e-6);

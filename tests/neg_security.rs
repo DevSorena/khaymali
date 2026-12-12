@@ -590,7 +590,7 @@ fn neg_17_transport_fec_and_signed_config_anti_rollback() {
         1,
         10_000_000,
         Duration::from_secs(1),
-        100,
+        peyvand::util::now_unix(),
     );
     reg.record_benchmark(CarrierKind::UdpArq, sample);
     assert_eq!(reg.select_best(Instant::now()), CarrierKind::UdpArq);

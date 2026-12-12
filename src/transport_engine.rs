@@ -51,6 +51,8 @@ pub enum CarrierKind {
     Tufan,
     /// `peygham://` ultra-stealth CDN / DoH / fragmented-H2 fallback.
     Peygham,
+    /// `gost://` first-class shorthand for Peyvand-Gost `relay+tls`.
+    Gost,
     /// `peyvand-gost-relay-tls://` Peyvand-Gost relay over TLS.
     PeyvandGostRelayTls,
     /// `peyvand-gost-relay-wss://` Peyvand-Gost relay over WebSocket/TLS + multiplexed MWS.
@@ -115,6 +117,7 @@ impl CarrierKind {
             CarrierKind::Nafas => "nafas",
             CarrierKind::Tufan => "tufan",
             CarrierKind::Peygham => "peygham",
+            CarrierKind::Gost => "gost",
             CarrierKind::PeyvandGostRelayTls => "peyvand-gost-relay-tls",
             CarrierKind::PeyvandGostRelayWss => "peyvand-gost-relay-wss",
             CarrierKind::PeyvandGostRelayQuic => "peyvand-gost-relay-quic",
@@ -164,6 +167,7 @@ impl CarrierKind {
             "nafas" => Some(CarrierKind::Nafas),
             "tufan" | "entangled-multi" => Some(CarrierKind::Tufan),
             "peygham" | "cdn-h2" | "doh-fallback" => Some(CarrierKind::Peygham),
+            "gost" | "go-gost" | "gost-relay" | "gost-tls" => Some(CarrierKind::Gost),
             "peyvand-gost-relay-tls" => Some(CarrierKind::PeyvandGostRelayTls),
             "peyvand-gost-relay-wss" => Some(CarrierKind::PeyvandGostRelayWss),
             "peyvand-gost-relay-quic" => Some(CarrierKind::PeyvandGostRelayQuic),
@@ -211,6 +215,7 @@ impl CarrierKind {
                 | CarrierKind::Nafas
                 | CarrierKind::Tufan
                 | CarrierKind::Peygham
+                | CarrierKind::Gost
                 | CarrierKind::PeyvandGostRelayTls
                 | CarrierKind::PeyvandGostRelayWss
                 | CarrierKind::PeyvandGostRelayQuic
@@ -348,11 +353,17 @@ impl TransportBenchmark {
 }
 
 /// Registry storing every tunnel method, live benchmarks, and the adaptive path selector.
+/// Live benchmark samples older than this are treated as a cold start rather than truth.
+pub const SAMPLE_TTL_SECS: u64 = 180;
+/// Learned bias half-life; old rewards fade so a recovered carrier can climb back.
+pub const BIAS_HALF_LIFE_SECS: u64 = 3600;
+
 pub struct TransportRegistry {
     descriptors: Mutex<HashMap<CarrierKind, CarrierDescriptor>>,
     results: Mutex<HashMap<CarrierKind, BenchmarkSample>>,
     /// Online EWMA reward bias learned from live dial/session outcomes (-15.0..=+15.0).
     learned_bias: Mutex<HashMap<CarrierKind, f64>>,
+    learned_bias_ts: Mutex<HashMap<CarrierKind, u64>>,
     selected: Mutex<Option<(CarrierKind, Instant)>>,
     /// Observed network context used to bias selection (loss / rtt pressure).
     context: Mutex<NetworkContext>,
@@ -418,6 +429,7 @@ impl TransportRegistry {
             (CarrierKind::Nafas,      true,  true,  true,   1200, 96.5, 0.45, 0.25, 0.96),
             (CarrierKind::Tufan,      true,  true,  false,  1200, 95.0, 0.30, 0.30, 0.985),
             (CarrierKind::Peygham,    true,  false, false,  1200, 95.0, 0.25, 0.40, 0.995),
+            (CarrierKind::Gost,       true,  true,  false, 14336, 93.5, 0.20, 0.35, 0.97),
             (CarrierKind::PeyvandGostRelayTls,   true, true, false, 14336, 93.0, 0.20, 0.35, 0.97),
             (CarrierKind::PeyvandGostRelayWss,   true, true, false, 14336, 94.0, 0.25, 0.40, 0.98),
             (CarrierKind::PeyvandGostRelayQuic,  true, true, false,  1200, 93.5, 0.40, 0.30, 0.96),
@@ -456,6 +468,7 @@ impl TransportRegistry {
             descriptors: Mutex::new(map),
             results: Mutex::new(HashMap::new()),
             learned_bias: Mutex::new(HashMap::new()),
+            learned_bias_ts: Mutex::new(HashMap::new()),
             selected: Mutex::new(None),
             context: Mutex::new(NetworkContext::default()),
             hysteresis_margin: 0.12, // slightly tighter than before for faster reaction
@@ -500,113 +513,44 @@ impl TransportRegistry {
         let mut g = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner());
         let e = g.entry(kind).or_insert(0.0);
         *e = (*e + 0.25 * (target - *e)).clamp(-15.0, 15.0);
+        drop(g);
+        self.learned_bias_ts.lock().unwrap_or_else(|e| e.into_inner()).insert(kind, crate::util::now_unix());
     }
 
     pub fn learned_bias_for(&self, kind: CarrierKind) -> f64 {
-        self.learned_bias
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&kind)
-            .copied()
-            .unwrap_or(0.0)
+        let bias = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner()).get(&kind).copied().unwrap_or(0.0);
+        let ts = self.learned_bias_ts.lock().unwrap_or_else(|e| e.into_inner()).get(&kind).copied().unwrap_or(0);
+        let age = crate::util::now_unix().saturating_sub(ts);
+        if age == 0 || bias == 0.0 { return bias; }
+        // Exponential decay toward zero; old rewards never pin a carrier forever.
+        let kept = 0.5_f64.powf(age as f64 / BIAS_HALF_LIFE_SECS as f64);
+        bias * kept
     }
 
     /// Core optimization entry-point.
     /// Selects the best carrier using adaptive scoring + hysteresis.
     pub fn select_best(&self, now: Instant) -> CarrierKind {
-        let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
-        let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
-        let biases = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner());
-        let ctx = *self.context.lock().unwrap_or_else(|e| e.into_inner());
-
-        let mut best: Option<(CarrierKind, f64)> = None;
-
-        for (k, d) in descs.iter() {
-            if !d.enabled {
-                continue;
-            }
-
-            let score = if let Some(sample) = results.get(k) {
-                // Live benchmark with carrier-aware scoring
-                let mut s = sample.quality_score_for(Some(d));
-                // Extra bias from current network context
-                if ctx.observed_loss_per_mille > 40 && d.supports_fec {
-                    s += 12.0 * d.loss_resilience;
-                }
-                if ctx.censor_pressure > 0.6 {
-                    s += 10.0 * d.censor_resistance;
-                }
-                if ctx.observed_rtt_ms > 180.0 {
-                    s -= 8.0 * d.rtt_sensitivity;
-                }
-                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
-                    if *k == CarrierKind::Badsaba { s += 68.0; }
-                    else if *k == CarrierKind::Beacon { s += 55.0; }
-                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
-                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
-                    s -= 15.0;
-                }
-                s
-            } else {
-                // Cold-start preference, still modulated by context
-                let mut s = d.preference_base;
-                if ctx.observed_loss_per_mille > 30 && d.supports_fec {
-                    s += 9.0;
-                }
-                if ctx.censor_pressure > 0.5 {
-                    s += 7.0 * d.censor_resistance;
-                }
-                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
-                    if *k == CarrierKind::Badsaba { s += 68.0; }
-                    else if *k == CarrierKind::Beacon { s += 55.0; }
-                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
-                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
-                    s -= 15.0;
-                }
-                s
-            };
-
-            let score = (score + biases.get(k).copied().unwrap_or(0.0)).max(0.0);
-            if best.map_or(true, |(_, bs)| score > bs) {
-                best = Some((*k, score));
-            }
-        }
-
-        let (cand_kind, cand_score) = best.unwrap_or((CarrierKind::TcpCamo, 50.0));
+        let scored = self.score_all();
+        let (cand_kind, cand_score) = scored.first().copied().unwrap_or((CarrierKind::TcpCamo, 50.0));
 
         let mut sel = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((cur_kind, since)) = *sel {
-            if cur_kind == cand_kind {
-                return cur_kind;
-            }
-            if descs.get(&cur_kind).is_some_and(|d| d.enabled) {
-                let cur_score = results
-                    .get(&cur_kind)
-                    .map(|s| {
-                        let d = descs.get(&cur_kind).unwrap();
-                        s.quality_score_for(Some(d))
-                    })
-                    .unwrap_or_else(|| {
-                        descs
-                            .get(&cur_kind)
-                            .map(|d| d.preference_base)
-                            .unwrap_or(90.0)
-                    });
-
+            if cur_kind == cand_kind { return cur_kind; }
+            if cur_kind.is_dialable() {
+                let cur_score = self.score_of(cur_kind);
                 let elapsed = now.saturating_duration_since(since);
-                // Adaptive hysteresis: when the candidate is dramatically better, switch faster
+                // Adaptive hysteresis: a dramatic improvement shortens the guard; like-for-like
+                // scoring keeps the incumbent and the challenger comparable.
                 let margin = if cand_score > cur_score * 1.35 {
                     self.hysteresis_margin * 0.55
                 } else {
                     self.hysteresis_margin
                 };
-
                 if elapsed < self.cooldown || cand_score <= cur_score * (1.0 + margin) {
                     return cur_kind;
                 }
             }
         }
-
         *sel = Some((cand_kind, now));
         cand_kind
     }
@@ -618,58 +562,54 @@ impl TransportRegistry {
     }
 
     /// Score every enabled carrier (used by multi-path and diagnostics).
+    fn context_score(kind: CarrierKind, d: &CarrierDescriptor, sample: Option<&BenchmarkSample>, ctx: NetworkContext) -> f64 {
+        let mut score = if let Some(s) = sample {
+            s.quality_score_for(Some(d))
+        } else {
+            d.preference_base
+        };
+        if ctx.observed_loss_per_mille > 40 && d.supports_fec {
+            score += if sample.is_some() { 12.0 } else { 9.0 } * d.loss_resilience;
+        }
+        if ctx.censor_pressure > 0.6 {
+            score += if sample.is_some() { 10.0 } else { 7.0 } * d.censor_resistance;
+        }
+        if ctx.observed_rtt_ms > 180.0 {
+            score -= 8.0 * d.rtt_sensitivity;
+        }
+        if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
+            if kind == CarrierKind::Badsaba { score += 68.0; }
+            else if kind == CarrierKind::Beacon { score += 55.0; }
+            else if matches!(kind, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab | CarrierKind::Gost) { score += 14.0; }
+        } else if kind == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
+            score -= 15.0;
+        }
+        score
+    }
+
+    fn fresh_sample<'a>(results: &'a HashMap<CarrierKind, BenchmarkSample>, kind: CarrierKind) -> Option<&'a BenchmarkSample> {
+        results.get(&kind).filter(|s| crate::util::now_unix().saturating_sub(s.timestamp_secs) <= SAMPLE_TTL_SECS)
+    }
+
     fn score_all(&self) -> Vec<(CarrierKind, f64)> {
         let descs = self.descriptors.lock().unwrap_or_else(|e| e.into_inner());
         let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
-        let biases = self.learned_bias.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = *self.context.lock().unwrap_or_else(|e| e.into_inner());
         let mut scored = Vec::with_capacity(descs.len());
-
         for (k, d) in descs.iter() {
-            if !d.enabled {
-                continue;
-            }
-            let score = if let Some(sample) = results.get(k) {
-                let mut s = sample.quality_score_for(Some(d));
-                if ctx.observed_loss_per_mille > 40 && d.supports_fec {
-                    s += 12.0 * d.loss_resilience;
-                }
-                if ctx.censor_pressure > 0.6 {
-                    s += 10.0 * d.censor_resistance;
-                }
-                if ctx.observed_rtt_ms > 180.0 {
-                    s -= 8.0 * d.rtt_sensitivity;
-                }
-                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
-                    if *k == CarrierKind::Badsaba { s += 68.0; }
-                    else if *k == CarrierKind::Beacon { s += 55.0; }
-                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
-                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
-                    s -= 15.0;
-                }
-                s
-            } else {
-                let mut s = d.preference_base;
-                if ctx.observed_loss_per_mille > 30 && d.supports_fec {
-                    s += 9.0;
-                }
-                if ctx.censor_pressure > 0.5 {
-                    s += 7.0 * d.censor_resistance;
-                }
-                if ctx.censor_pressure >= 0.92 && ctx.observed_loss_per_mille >= 800 {
-                    if *k == CarrierKind::Badsaba { s += 68.0; }
-                    else if *k == CarrierKind::Beacon { s += 55.0; }
-                    else if matches!(k, CarrierKind::Shabnam | CarrierKind::Sangar | CarrierKind::Sarab) { s += 14.0; }
-                } else if *k == CarrierKind::Badsaba && ctx.censor_pressure < 0.75 {
-                    s -= 15.0;
-                }
-                s
-            };
-            let score = (score + biases.get(k).copied().unwrap_or(0.0)).max(0.0);
+            if !d.enabled { continue; }
+            let sample = Self::fresh_sample(&results, *k);
+            let bias = self.learned_bias_for(*k);
+            let score = (Self::context_score(*k, d, sample, ctx) + bias).max(0.0);
             scored.push((*k, score));
         }
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         scored
+    }
+
+    /// Score one carrier using exactly the same scoring path as `score_all`.
+    pub fn score_of(&self, kind: CarrierKind) -> f64 {
+        self.score_all().into_iter().find(|(k, _)| *k == kind).map(|(_, s)| s).unwrap_or(0.0)
     }
 
     /// Multi-path: return the top-N carriers ordered by adaptive score.
@@ -891,13 +831,14 @@ mod tests {
     fn benchmark_and_hysteresis_selector_prevent_flapping() {
         let reg = TransportRegistry::new();
         let t0 = Instant::now();
+        let ts = crate::util::now_unix();
 
         let s_camo = TransportBenchmark::evaluate_rtts_and_bytes(
             &[Duration::from_millis(40), Duration::from_millis(42)],
             2,
             2_000_000,
             Duration::from_secs(1),
-            100,
+            ts,
         );
         reg.record_benchmark(CarrierKind::TcpCamo, s_camo);
         assert_eq!(reg.select_best(t0), CarrierKind::TcpCamo);
@@ -908,7 +849,7 @@ mod tests {
             2,
             2_050_000,
             Duration::from_secs(1),
-            105,
+            ts + 1,
         );
         reg.record_benchmark(CarrierKind::UdpArq, s_udp_marginal);
         assert_eq!(reg.select_best(t0 + Duration::from_secs(5)), CarrierKind::TcpCamo);
@@ -919,7 +860,7 @@ mod tests {
             2,
             25_000_000,
             Duration::from_secs(1),
-            125,
+            ts + 2,
         );
         reg.record_benchmark(CarrierKind::UdpArq, s_udp_strong);
         assert_eq!(reg.select_best(t0 + Duration::from_secs(20)), CarrierKind::UdpArq);
@@ -928,6 +869,7 @@ mod tests {
     #[test]
     fn adaptive_scoring_prefers_fec_under_loss() {
         let reg = TransportRegistry::new();
+        let ts = crate::util::now_unix();
         reg.update_context(NetworkContext {
             observed_loss_per_mille: 80,
             observed_rtt_ms: 60.0,
@@ -939,19 +881,20 @@ mod tests {
             10,
             800_000,
             Duration::from_secs(1),
-            200,
+            ts,
         );
         // Simulate same raw sample for both carriers
         reg.record_benchmark(CarrierKind::Tcp, lossy);
-        reg.record_benchmark(CarrierKind::KcpFec, lossy);
+        reg.record_benchmark(CarrierKind::Zalzal, lossy);
 
         let chosen = reg.select_best(Instant::now());
-        assert_eq!(chosen, CarrierKind::KcpFec, "FEC carrier must win under high loss");
+        assert_eq!(chosen, CarrierKind::Zalzal, "dialable FEC carrier must win under high loss");
     }
 
     #[test]
     fn adaptive_scoring_prefers_camo_under_censor_pressure() {
         let reg = TransportRegistry::new();
+        let ts = crate::util::now_unix();
         reg.update_context(NetworkContext {
             observed_loss_per_mille: 5,
             observed_rtt_ms: 45.0,
@@ -963,7 +906,7 @@ mod tests {
             5,
             3_000_000,
             Duration::from_secs(1),
-            300,
+            ts,
         );
         reg.record_benchmark(CarrierKind::Tcp, clean);
         reg.record_benchmark(CarrierKind::WssCamo, clean);
@@ -996,6 +939,9 @@ mod tests {
     fn sbsx_registered_and_online_outcome_learning_adapts_selection() {
         let reg = TransportRegistry::new();
         assert_eq!(CarrierKind::from_str("sbsx"), Some(CarrierKind::Sbsx));
+        assert_eq!(CarrierKind::from_str("gost"), Some(CarrierKind::Gost));
+        assert_eq!(CarrierKind::Gost.as_str(), "gost");
+        assert!(CarrierKind::Gost.is_dialable());
         reg.update_context(NetworkContext {
             observed_loss_per_mille: 120,
             observed_rtt_ms: 90.0,

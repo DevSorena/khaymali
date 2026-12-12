@@ -2348,7 +2348,7 @@ action:     {}",
 
             let tx_impl: Box<dyn transport::Transport> = if transport::needs_multi_transport(std::slice::from_ref(&exit_addr)) {
                 if transport::requires_carrier_secret(std::slice::from_ref(&exit_addr)) && camo.is_none() {
-                    bail!("sbsx://, udp://, ktunnel://, and wss:// exits require --camo-secret");
+                    bail!("sbsx://, udp://, ktunnel://, wss://, fnt://, gost:// and peyvand-gost-relay-* exits require --camo-secret");
                 }
                 let udp_key = camo.as_ref().map(|c| c.secret.clone()).unwrap_or_default();
                 Box::new(transport::AutoTransport {

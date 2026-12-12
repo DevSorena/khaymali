@@ -1,4 +1,4 @@
-Peyvand Tunnel v0.44.0 — Complete Rebranding + Full Connection Test + Autopilot
+Peyvand Tunnel v0.45.0 — Complete Rebranding + Full Connection Test + Autopilot
 =====================================================================
 STATUS: COMPILED & VERIFIED locally (0 errors, 0 warnings)
   - cargo check --all-targets --features full: PASS

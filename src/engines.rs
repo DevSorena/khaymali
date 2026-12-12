@@ -21,7 +21,7 @@ use crate::carrier_swap::{CarrierChoice, UnitSwitchTx, BACKHAUL_TRANSPORTS, FRP_
 use crate::hjson::{self, Json};
 use crate::setup_bundle::{self, SetupBundle};
 use crate::sysrun;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::fmt::Write as _;
 use std::collections::BTreeSet;
 
@@ -1392,26 +1392,42 @@ pub fn apply_peyvand_gost_relay(
     let conf_path = format!("{}/{}.yaml", paths.config_dir.trim_end_matches('/'), svc_short);
     let unit_path = format!("{}/{}", paths.unit_dir.trim_end_matches('/'), unit_name);
 
-    let conf = peyvand_gost_render_relay_service(transport, listen_addr, username, password, Some(&svc_short))?;
+    let conf_dir = paths.config_dir.trim_end_matches('/').to_string();
+    let conf = peyvand_gost_render_relay_service(transport, listen_addr, username, password, Some(&svc_short))?
+        .replace(crate::gost_engine::CONFIG_DIR, &conf_dir);
     let bin = format!("{}/{}", paths.bin_dir.trim_end_matches('/'), crate::gost_engine::PEYVAND_GOST_BIN);
     let mut unit = peyvand_gost_render_systemd_unit(transport)?;
     // Re-point generated unit at caller-provided dirs + binary + service name.
-    unit = unit.replace(crate::gost_engine::CONFIG_DIR, paths.config_dir.trim_end_matches('/'));
+    unit = unit.replace(crate::gost_engine::CONFIG_DIR, &conf_dir);
     unit = unit.replace(
         &format!("ExecStart={} -C", crate::gost_engine::PEYVAND_GOST_BIN),
         &format!("ExecStart={bin} -C"),
     );
     debug_assert!(unit.contains(&format!("ExecStart={bin} -C {conf_path}")));
 
-    std::fs::create_dir_all(&paths.config_dir)?;
+    std::fs::create_dir_all(&conf_dir)?;
     std::fs::create_dir_all(&paths.unit_dir)?;
+    // Self-signed relay certs for TLS/WSS/H2/gRPC/QUIC/OTLS listeners (no manual openssl step).
+    let cert_path = format!("{conf_dir}/peyvand-relay-cert.pem");
+    let key_path = format!("{conf_dir}/peyvand-relay-key.pem");
+    if !std::path::Path::new(&cert_path).exists() || !std::path::Path::new(&key_path).exists() {
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["www.cloudflare.com".to_string()])?;
+        write_file_atomic_bytes(&cert_path, cert.pem().as_bytes())?;
+        write_file_atomic_bytes(&key_path, signing_key.serialize_pem().as_bytes())?;
+    }
     write_file_atomic_bytes(&conf_path, conf.as_bytes())?;
     write_file_atomic_bytes(&unit_path, unit.as_bytes())?;
 
     let _ = sysrun::run(&crate::v!["systemctl", "daemon-reload"]);
-    let _ = sysrun::run(&crate::v![bin.as_str(), "-V"]); // health check
+    sysrun::must(&crate::v![bin.as_str(), "-V"]).with_context(|| format!("{bin} health check failed"))?;
     if start {
-        let _ = sysrun::run(&crate::v!["systemctl", "restart", svc_short.as_str()]);
+        sysrun::must(&crate::v!["systemctl", "enable", unit_name.as_str()])?;
+        sysrun::must(&crate::v!["systemctl", "restart", unit_name.as_str()])?;
+        let active = sysrun::run(&crate::v!["systemctl", "is-active", unit_name.as_str()]);
+        if !active.ok {
+            bail!("{} failed to become active: {}", unit_name, active.stderr.trim());
+        }
     }
     Ok(PeyvandGostOutput { unit_name, config_path: conf_path, service_name: svc_short })
 }
